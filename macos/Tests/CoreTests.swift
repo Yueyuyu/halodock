@@ -32,6 +32,9 @@ enum CoreTests {
         let result: JSONObject = ["rateLimitsByLimitId": ["extras": ["primary": extra], "codex": ["primary": short, "secondary": weekly]]]
         let quota = WeeklyQuota.parse(result, now: now)
         try check(quota?.remaining == 68 && quota?.reset == now.addingTimeInterval(60), "weekly pool / reset")
+        try check(quota?.windows.count == 2 && quota?.windows[0].shortTag == "5h" && quota?.windows[0].remaining == 100 && quota?.windows[1].shortTag == "周" && quota?.windows[1].remaining == 68, "Codex Plus keeps both 5h and weekly windows")
+        let proOnly = WeeklyQuota.parse(["rateLimits": ["limitId": "codex", "secondary": weekly]], now: now)
+        try check(proOnly?.windows.count == 1 && proOnly?.windows[0].shortTag == "周", "Codex Pro weekly-only stays single window")
         for invalid: JSONObject in [short, ["windowDurationMins": 10080], ["usedPercent": true, "windowDurationMins": 10080],
                                     ["usedPercent": 101, "windowDurationMins": 10080], ["usedPercent": 5, "windowDurationMins": 10080, "resetsAt": 2]] {
             try check(WeeklyQuota.parse(["rateLimits": ["primary": invalid]], now: now) == nil, "invalid windows must not be 100%")
@@ -243,14 +246,37 @@ enum CoreTests {
         let disconnected = FloatingPlacement.resolveRailOrigin(saved: FloatingPoint(x: 1800, y: 300), railSize: railSize, screens: [primary])
         try check(disconnected?.origin == FloatingPlacement.defaultRailOrigin(visibleFrame: primary), "falls back cleanly when monitor unplugged")
 
-        // 方案 A 多应用侧轨高度与环心定位
+        // 方案 A 多应用侧轨高度与环心定位（底端项含速率时增加 4pt 底部圆弧留白）
         let singleSpeed = FloatingPlacement.multiAppLayout(hasSpeeds: [true], attached: false)
-        try check(singleSpeed.railHeight == 116 && singleSpeed.slots[0].ringCenterY == 40, "single app Option A height=116, ringCenter=40")
+        try check(singleSpeed.railHeight == 120 && singleSpeed.slots[0].ringCenterY == 40, "single app Option A height=120 (with 4pt bottom speed cushion), ringCenter=40")
         let threeApps = FloatingPlacement.multiAppLayout(hasSpeeds: [true, false, false], attached: false)
         try check(threeApps.railHeight == 268 && threeApps.slots.count == 3, "three apps floating with Option A speed=268")
         try check(FloatingPlacement.slotIndex(atYFromTop: 35, layout: threeApps) == 0, "hit slot 0 (Codex)")
         try check(FloatingPlacement.slotIndex(atYFromTop: 130, layout: threeApps) == 1, "hit slot 1 (Antigravity)")
         try check(FloatingPlacement.slotIndex(atYFromTop: 220, layout: threeApps) == 2, "hit slot 2 (Grok Bot)")
+
+        // 应用展示顺序规范化与拖拽重排（保持未打开应用的相对位置）
+        let normOrder = PulseAppOrdering.normalize(["antigravity", "invalid", "codex", "antigravity"])
+        try check(normOrder.count == PulseAppID.allCases.count && normOrder[0] == .antigravity && normOrder[1] == .codex, "app order normalized with dedup and missing defaults")
+        let reordered = PulseAppOrdering.reorder(order: PulseAppID.allCases, visible: [.codex, .grokBot, .antigravity], moving: .antigravity, toVisibleIndex: 0)
+        let visibleAfter = reordered.filter { [.codex, .grokBot, .antigravity].contains($0) }
+        try check(visibleAfter == [.antigravity, .codex, .grokBot], "moving Antigravity to slot 0 updates visible order cleanly")
+        try check(reordered.firstIndex(of: .cursor) == 1, "hidden apps preserve their relative slots")
+
+        // 防回弹中心阈值校验（58pt 与 84pt 不等高槽位互换后在原位置不来回抖动）
+        let unevenBefore = FloatingPlacement.multiAppLayout(
+            slots: [RailSlotSpec(hasSpeed: true, hasDualQuota: false), RailSlotSpec(hasSpeed: false, hasDualQuota: false), RailSlotSpec(hasSpeed: true, hasDualQuota: true)],
+            attached: false
+        )
+        // slot1 (58pt: 112..170), slot2 (84pt: 188..272, center=230)
+        try check(FloatingPlacement.reorderTargetIndex(currentIndex: 1, yFromTop: 195, layout: unevenBefore) == 1, "does not prematurely swap before crossing next slot center")
+        try check(FloatingPlacement.reorderTargetIndex(currentIndex: 1, yFromTop: 235, layout: unevenBefore) == 2, "swaps downward cleanly once crossing next slot center")
+        let unevenAfter = FloatingPlacement.multiAppLayout(
+            slots: [RailSlotSpec(hasSpeed: true, hasDualQuota: false), RailSlotSpec(hasSpeed: true, hasDualQuota: true), RailSlotSpec(hasSpeed: false, hasDualQuota: false)],
+            attached: false
+        )
+        // After swap: slot1 is 84pt (112..196, center=154), slot2 is 58pt (214..272); cursor at y=235 stays stably at slot 2
+        try check(FloatingPlacement.reorderTargetIndex(currentIndex: 2, yFromTop: 235, layout: unevenAfter) == 2, "no ping-pong after uneven slot swap")
     }
 
     static func multiAppQuotaTests() throws {
@@ -434,6 +460,27 @@ enum CoreTests {
         let histTel = AntigravityTelemetryParser.parseUsageHistoryCache(histData)
         try check(histTel != nil, "usage-history-cache fallback decoded")
         try check(abs((histTel?.tokensPerSecond ?? 0) - 120.0) < 0.1 && abs((histTel?.cacheHitRatio ?? 0) - 0.9875) < 0.01, "usage-history-cache latest conversation parsed")
+
+        // Multi-group auto bottleneck & pinned group selection + dual-ring layout math
+        let agyDual = AppQuotaSnapshot(
+            id: .antigravity, isOpen: true, quotaState: .ready, readMode: .auto,
+            windows: [
+                QuotaWindow(id: "g-5h", label: "Gemini 5 小时剩余", remaining: 78, reset: now.addingTimeInterval(3600), group: "Gemini", shortTag: "5h"),
+                QuotaWindow(id: "g-wk", label: "Gemini 周剩余", remaining: 89, reset: now.addingTimeInterval(86400), group: "Gemini", shortTag: "周"),
+                QuotaWindow(id: "c-5h", label: "Claude and GPT 5 小时剩余", remaining: 42, reset: now.addingTimeInterval(3600), group: "Claude and GPT", shortTag: "5h"),
+                QuotaWindow(id: "c-wk", label: "Claude and GPT 周剩余", remaining: 95, reset: now.addingTimeInterval(86400), group: "Claude and GPT", shortTag: "周")
+            ],
+            sourceLabel: "官方 agy CLI", notice: nil, hasStoredCredential: false, updatedAt: now
+        )
+        let autoPick = agyDual.railDisplay(pinnedGroup: nil)
+        try check(autoPick.isDual && autoPick.activeGroup == "Claude and GPT" && !autoPick.isGroupPinned && autoPick.outer?.remaining == 42 && autoPick.inner?.remaining == 95, "auto selects lowest-remaining model group")
+        let pinnedPick = agyDual.railDisplay(pinnedGroup: "Gemini")
+        try check(pinnedPick.isDual && pinnedPick.activeGroup == "Gemini" && pinnedPick.isGroupPinned && pinnedPick.outer?.remaining == 78 && pinnedPick.inner?.remaining == 89, "pinned group overrides auto bottleneck")
+        let dualLayout = FloatingPlacement.multiAppLayout(
+            slots: [RailSlotSpec(hasSpeed: true, hasDualQuota: false), RailSlotSpec(hasSpeed: true, hasDualQuota: true), RailSlotSpec(hasSpeed: false, hasDualQuota: false)],
+            attached: false, hasPager: false
+        )
+        try check(dualLayout.railHeight == 22 + 72 + 18 + 84 + 18 + 58 + 22, "dual-ring + speed layout height exact")
     }
 
     static func transportTest(executable: URL) throws {

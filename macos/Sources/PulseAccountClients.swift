@@ -3,7 +3,6 @@ import CFNetwork
 import CryptoKit
 import Darwin
 import Foundation
-import Security
 import SQLite3
 
 enum PulseAccountError: Error, Equatable {
@@ -32,27 +31,83 @@ struct StoredAccountCredential: Codable, Equatable {
     }
 }
 
-/// 仅保存 Pulse Companion 自己经官方网页授权获得的凭据，使用 macOS Keychain，不落盘明文、不读第三方应用凭据。
-final class KeychainCredentialVault {
-    private let service = "io.github.yueyuyu.pulse-companion.accounts"
+/// 仅保存 Pulse Companion 自己经官方网页授权获得的凭据。
+/// 使用当前用户私有目录（0700）与 0600 权限文件 + AES-GCM 密封存储，
+/// 不调用旧版登录钥匙串 ACL，避免临时签名应用在启动或升级后反复弹窗索要系统密码。
+final class LocalAccountCredentialVault: @unchecked Sendable {
+    private let directory: URL
+    private let keyFile: URL
+    private let lock = NSLock()
+    private var cache: [PulseAppID: StoredAccountCredential] = [:]
+
+    init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.directory = appSupport.appendingPathComponent("PulseCompanion/accounts", isDirectory: true)
+        }
+        self.keyFile = self.directory.appendingPathComponent(".vault.key")
+    }
+
+    private func fileURL(for id: PulseAppID) -> URL {
+        directory.appendingPathComponent("\(id.rawValue).vault")
+    }
+
+    private func ensurePrivateDirectory() throws {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: directory.path) {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    }
+
+    private func writePrivateAtomically(_ data: Data, to target: URL) throws {
+        try ensurePrivateDirectory()
+        let tmp = directory.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: tmp) }
+        guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(target, withItemAt: tmp)
+        } else {
+            try fm.moveItem(at: tmp, to: target)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+    }
+
+    private func loadOrCreateKey(createIfMissing: Bool) -> SymmetricKey? {
+        if let existing = try? Data(contentsOf: keyFile), existing.count == 32 {
+            return SymmetricKey(data: existing)
+        }
+        guard createIfMissing else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        let raw = key.withUnsafeBytes { Data($0) }
+        guard (try? writePrivateAtomically(raw, to: keyFile)) != nil else { return nil }
+        return key
+    }
 
     func load(id: PulseAppID) -> StoredAccountCredential? {
         guard id.canAuthorize else { return nil }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.rawValue,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data,
-              let decoded = try? JSONDecoder().decode(StoredAccountCredential.self, from: data),
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = cache[id] { return cached }
+        let url = fileURL(for: id)
+        guard FileManager.default.fileExists(atPath: url.path),
+              let combined = try? Data(contentsOf: url),
+              let key = loadOrCreateKey(createIfMissing: false),
+              let box = try? AES.GCM.SealedBox(combined: combined),
+              let plain = try? AES.GCM.open(box, using: key),
+              let decoded = try? JSONDecoder().decode(StoredAccountCredential.self, from: plain),
               PulseTokenValidation.isSafeToken(decoded.accessToken),
               decoded.refreshToken == nil || PulseTokenValidation.isSafeToken(decoded.refreshToken) else {
             return nil
         }
+        cache[id] = decoded
         return decoded
     }
 
@@ -61,27 +116,27 @@ final class KeychainCredentialVault {
         guard id.canAuthorize,
               PulseTokenValidation.isSafeToken(credential.accessToken),
               credential.refreshToken == nil || PulseTokenValidation.isSafeToken(credential.refreshToken),
-              let data = try? JSONEncoder().encode(credential) else { return false }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.rawValue
-        ]
-        SecItemDelete(query as CFDictionary)
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+              let plain = try? JSONEncoder().encode(credential) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let key = loadOrCreateKey(createIfMissing: true),
+              let sealed = try? AES.GCM.seal(plain, using: key),
+              let combined = sealed.combined else { return false }
+        do {
+            try writePrivateAtomically(combined, to: fileURL(for: id))
+            cache[id] = credential
+            return true
+        } catch {
+            return false
+        }
     }
 
     func delete(id: PulseAppID) {
         guard id.canAuthorize else { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.rawValue
-        ]
-        SecItemDelete(query as CFDictionary)
+        lock.lock()
+        defer { lock.unlock() }
+        cache.removeValue(forKey: id)
+        try? FileManager.default.removeItem(at: fileURL(for: id))
     }
 }
 
@@ -777,7 +832,7 @@ final class AntigravityTelemetryReader: @unchecked Sendable {
 @MainActor
 final class MultiAppQuotaCoordinator {
     private let defaults: UserDefaults
-    private let vault = KeychainCredentialVault()
+    private let vault = LocalAccountCredentialVault()
     private let http = PulseAccountHTTP()
     private let telemetryQueue = DispatchQueue(label: "io.github.yueyuyu.pulse-companion.telemetry", qos: .utility)
     private let agyTelemetry = AntigravityTelemetryReader()
@@ -1092,7 +1147,7 @@ final class MultiAppQuotaCoordinator {
             readMode: .off, windows: [],
             sourceLabel: Self.sourceLabel(for: id),
             notice: id.canAuthorize
-                ? "已停止读取并清除本机 Keychain 授权，不影响原应用登录。"
+                ? "已停止读取并清除本机授权文件，不影响原应用登录。"
                 : "已停止调用官方 agy CLI，重启后保持停止。",
             hasStoredCredential: false, updatedAt: nil
         )

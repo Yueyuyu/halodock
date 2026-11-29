@@ -74,6 +74,43 @@ enum PulseAppID: String, CaseIterable, Identifiable, Equatable, Hashable {
     var supportsTasks: Bool { self == .codex }
 }
 
+/// 纯函数应用顺序规范化与重排逻辑（支持在可见应用子集内重排，并保持未打开应用的相对位置）。
+enum PulseAppOrdering {
+    static func normalize(_ raw: [String]?) -> [PulseAppID] {
+        var result: [PulseAppID] = []
+        var seen: Set<PulseAppID> = []
+        for item in raw ?? [] {
+            if let id = PulseAppID(rawValue: item), !seen.contains(id) {
+                seen.insert(id)
+                result.append(id)
+            }
+        }
+        for id in PulseAppID.allCases where !seen.contains(id) {
+            result.append(id)
+        }
+        return result
+    }
+
+    static func reorder(order: [PulseAppID], visible: [PulseAppID], moving id: PulseAppID, toVisibleIndex targetIndex: Int) -> [PulseAppID] {
+        guard visible.count > 1,
+              let fromVisible = visible.firstIndex(of: id) else { return order }
+        let clampedTarget = min(max(targetIndex, 0), visible.count - 1)
+        guard fromVisible != clampedTarget else { return order }
+
+        var nextVisible = visible
+        let moved = nextVisible.remove(at: fromVisible)
+        nextVisible.insert(moved, at: clampedTarget)
+
+        let visibleSet = Set(visible)
+        var cursor = 0
+        return order.map { item in
+            guard visibleSet.contains(item) else { return item }
+            defer { cursor += 1 }
+            return cursor < nextVisible.count ? nextVisible[cursor] : item
+        }
+    }
+}
+
 enum AppQuotaState: String, Equatable {
     case ready
     case loading
@@ -96,6 +133,53 @@ struct QuotaWindow: Equatable, Identifiable {
     let label: String
     let remaining: Int
     let reset: Date?
+    let group: String?
+    let shortTag: String
+
+    init(
+        id: String,
+        label: String,
+        remaining: Int,
+        reset: Date?,
+        group: String? = nil,
+        shortTag: String? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.remaining = remaining
+        self.reset = reset
+        self.group = group
+        self.shortTag = shortTag ?? Self.inferShortTag(from: label)
+    }
+
+    static func inferShortTag(from label: String) -> String {
+        if label.contains("Auto") { return "Auto" }
+        if label.contains("API") { return "API" }
+        if label.contains("5 小时") || label.lowercased().contains("5h") { return "5h" }
+        if let range = label.range(of: #"(\d+)\s*小时"#, options: .regularExpression) {
+            let digits = label[range].filter { $0.isNumber }
+            if !digits.isEmpty { return "\(digits)h" }
+        }
+        if label.contains("每日") { return "日" }
+        if let range = label.range(of: #"(\d+)\s*天"#, options: .regularExpression) {
+            let digits = label[range].filter { $0.isNumber }
+            if !digits.isEmpty { return "\(digits)d" }
+        }
+        if label.contains("周") { return "周" }
+        if label.contains("月") { return "月" }
+        return ""
+    }
+}
+
+/// 侧轨双同心环展示决议：单窗口退化为单环，双周期（如 5h + 周）展示外环 + 内环；多模型组默认追踪最低剩余组，并支持置顶。
+struct RailQuotaDisplay: Equatable {
+    let outer: QuotaWindow?
+    let inner: QuotaWindow?
+    let activeGroup: String?
+    let availableGroups: [String]
+    let isGroupPinned: Bool
+
+    var isDual: Bool { outer != nil && inner != nil }
 }
 
 struct AppQuotaSnapshot: Equatable {
@@ -110,11 +194,66 @@ struct AppQuotaSnapshot: Equatable {
     let updatedAt: Date?
 
     var primaryWindow: QuotaWindow? {
-        windows.first
+        railDisplay(pinnedGroup: nil).outer
     }
 
     var primaryRemaining: Int? {
         quotaState == .ready ? primaryWindow?.remaining : nil
+    }
+
+    func railDisplay(pinnedGroup: String?) -> RailQuotaDisplay {
+        guard quotaState == .ready, !windows.isEmpty else {
+            return RailQuotaDisplay(outer: nil, inner: nil, activeGroup: nil, availableGroups: [], isGroupPinned: false)
+        }
+
+        var groups: [String] = []
+        for w in windows {
+            if let g = w.group, !g.isEmpty, !groups.contains(g) {
+                groups.append(g)
+            }
+        }
+
+        if groups.count > 1 {
+            let chosenGroup: String
+            let isPinned: Bool
+            if let pinned = pinnedGroup, groups.contains(pinned) {
+                chosenGroup = pinned
+                isPinned = true
+            } else {
+                // 默认自动聚焦当前最低剩余比例（最活跃/最紧张）的模型组，平局保持原始顺序（如 Gemini 在前）。
+                var bestGroup = groups[0]
+                var bestMin = Int.max
+                for g in groups {
+                    let groupMin = windows.filter { $0.group == g }.map(\.remaining).min() ?? Int.max
+                    if groupMin < bestMin {
+                        bestMin = groupMin
+                        bestGroup = g
+                    }
+                }
+                chosenGroup = bestGroup
+                isPinned = false
+            }
+            let groupWindows = windows.filter { $0.group == chosenGroup }
+            let outer = groupWindows.first
+            let inner = groupWindows.count >= 2 ? groupWindows[1] : nil
+            return RailQuotaDisplay(
+                outer: outer,
+                inner: inner,
+                activeGroup: chosenGroup,
+                availableGroups: groups,
+                isGroupPinned: isPinned
+            )
+        }
+
+        let outer = windows.first
+        let inner = windows.count >= 2 ? windows[1] : nil
+        return RailQuotaDisplay(
+            outer: outer,
+            inner: inner,
+            activeGroup: groups.first,
+            availableGroups: groups,
+            isGroupPinned: false
+        )
     }
 }
 
@@ -299,12 +438,22 @@ enum PulseAntigravityParser {
                     id: "\(displayName)-\(bucketID)-\(seconds)",
                     label: label,
                     remaining: Int((fraction * 100.0).rounded()),
-                    reset: resetDate
+                    reset: resetDate,
+                    group: displayName,
+                    shortTag: formatShortTag(seconds: seconds)
                 ))
                 if result.count >= 8 { return result }
             }
         }
         return result
+    }
+
+    private static func formatShortTag(seconds: Int) -> String {
+        if seconds == 604800 { return "周" }
+        if seconds == 86400 { return "日" }
+        if seconds == 2592000 { return "月" }
+        if seconds % 86400 == 0 { return "\(seconds / 86400)d" }
+        return "\(seconds / 3600)h"
     }
 
     private static func finiteNumber(_ value: Any?) -> Double? {

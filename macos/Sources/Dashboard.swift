@@ -12,6 +12,8 @@ final class Dashboard: ObservableObject {
     @Published private(set) var favorites: Favorites
     @Published private(set) var extraApps: [PulseAppID: AppQuotaSnapshot] = [:]
     @Published private(set) var extraTelemetry: [PulseAppID: ThreadTelemetry] = [:]
+    @Published private(set) var pinnedQuotaGroups: [PulseAppID: String] = [:]
+    @Published private(set) var appOrder: [PulseAppID] = PulseAppID.allCases
     @Published private(set) var codexRunning = false
     @Published private(set) var paused: Bool
     @Published private(set) var alerts: Bool
@@ -37,10 +39,10 @@ final class Dashboard: ObservableObject {
     var onFloatingSettingsChange: (() -> Void)?
     var onResetFloatingPosition: (() -> Void)?
 
-    /// 侧轨按固定顺序展示当前已打开的受支持应用（最多 9 项，与 Windows 顺序完全一致）；若都未打开，保留 Codex 作为离线入口。
+    /// 侧轨按用户自定义顺序（默认 9 应用顺序）展示当前已打开的受支持应用；若都未打开，保留 Codex 作为离线入口。
     var visibleApps: [PulseAppID] {
         var list: [PulseAppID] = []
-        for id in PulseAppID.allCases {
+        for id in appOrder {
             if id == .codex {
                 if codexRunning || connected || quota != nil { list.append(.codex) }
             } else if extraApps[id]?.isOpen == true {
@@ -50,6 +52,30 @@ final class Dashboard: ObservableObject {
         return list.isEmpty ? [.codex] : list
     }
 
+    func canMoveVisibleApp(_ id: PulseAppID, by offset: Int) -> Bool {
+        let visible = visibleApps
+        guard visible.count > 1, let idx = visible.firstIndex(of: id) else { return false }
+        let target = idx + offset
+        return target >= 0 && target < visible.count
+    }
+
+    @discardableResult
+    func moveVisibleApp(_ id: PulseAppID, toVisibleIndex targetIndex: Int) -> Bool {
+        let visible = visibleApps
+        let updated = PulseAppOrdering.reorder(order: appOrder, visible: visible, moving: id, toVisibleIndex: targetIndex)
+        guard updated != appOrder else { return false }
+        appOrder = updated
+        defaults.set(updated.map(\.rawValue), forKey: "pulseAppOrder")
+        return true
+    }
+
+    @discardableResult
+    func moveVisibleApp(_ id: PulseAppID, by offset: Int) -> Bool {
+        let visible = visibleApps
+        guard let idx = visible.firstIndex(of: id) else { return false }
+        return moveVisibleApp(id, toVisibleIndex: idx + offset)
+    }
+
     func snapshot(for id: PulseAppID) -> AppQuotaSnapshot {
         if id == .codex {
             let state: AppQuotaState
@@ -57,17 +83,19 @@ final class Dashboard: ObservableObject {
             else if quota != nil { state = .ready }
             else if connected { state = .unavailable }
             else { state = .signedOut }
-            let windows: [QuotaWindow] = quota.map {
-                [QuotaWindow(id: "codex-weekly", label: "周剩余额度", remaining: $0.remaining, reset: $0.reset)]
+            let now = Date()
+            let windows: [QuotaWindow] = quota?.windows.compactMap { w in
+                if let reset = w.reset, reset <= now { return nil }
+                return QuotaWindow(id: w.id, label: w.label, remaining: w.remaining, reset: w.reset, shortTag: w.shortTag)
             } ?? []
             return AppQuotaSnapshot(
                 id: .codex,
                 isOpen: codexRunning || connected,
-                quotaState: state,
+                quotaState: windows.isEmpty ? (paused ? .unavailable : (connected ? .unavailable : .signedOut)) : state,
                 readMode: paused ? .off : .auto,
                 windows: windows,
                 sourceLabel: paused ? "已暂停" : (connected ? "Codex 只读" : "离线"),
-                notice: quota == nil ? (connected ? "未取得有效的周额度；请确认 Codex 已登录。" : status) : nil,
+                notice: windows.isEmpty ? (connected ? "未取得有效的额度窗口；请确认 Codex 已登录。" : status) : nil,
                 hasStoredCredential: false,
                 updatedAt: nil
             )
@@ -85,6 +113,25 @@ final class Dashboard: ObservableObject {
         return extraTelemetry[id]
     }
 
+    func pinnedQuotaGroup(for id: PulseAppID) -> String? {
+        pinnedQuotaGroups[id]
+    }
+
+    func togglePinnedQuotaGroup(for id: PulseAppID, group: String) {
+        let key = "pulsePinnedQuotaGroup.\(id.rawValue)"
+        if pinnedQuotaGroups[id] == group {
+            pinnedQuotaGroups.removeValue(forKey: id)
+            defaults.removeObject(forKey: key)
+        } else {
+            pinnedQuotaGroups[id] = group
+            defaults.set(group, forKey: key)
+        }
+    }
+
+    func railDisplay(for id: PulseAppID) -> RailQuotaDisplay {
+        snapshot(for: id).railDisplay(pinnedGroup: pinnedQuotaGroups[id])
+    }
+
     func applyExtraSnapshots(_ updated: [PulseAppID: AppQuotaSnapshot], codexOpen: Bool? = nil, telemetry: [PulseAppID: ThreadTelemetry]? = nil) {
         extraApps = updated
         if let codexOpen { codexRunning = codexOpen }
@@ -100,6 +147,14 @@ final class Dashboard: ObservableObject {
         floatingAlwaysOnTop = defaults.object(forKey: "floatingAlwaysOnTop") as? Bool ?? true
         // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
         floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
+        var restoredGroups: [PulseAppID: String] = [:]
+        for id in PulseAppID.allCases {
+            if let saved = defaults.string(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)"), !saved.isEmpty {
+                restoredGroups[id] = saved
+            }
+        }
+        pinnedQuotaGroups = restoredGroups
+        appOrder = PulseAppOrdering.normalize(defaults.stringArray(forKey: "pulseAppOrder"))
     }
 
     func start() {

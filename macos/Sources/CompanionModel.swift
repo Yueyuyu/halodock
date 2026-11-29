@@ -23,9 +23,27 @@ private func number(_ value: Any?) -> Double? {
     return value.doubleValue
 }
 
+struct CodexRateWindow: Equatable {
+    let id: String
+    let label: String
+    let shortTag: String
+    let durationMins: Int
+    let remaining: Int
+    let reset: Date?
+}
+
 struct WeeklyQuota: Equatable {
     let remaining: Int
     let reset: Date?
+    let windows: [CodexRateWindow]
+
+    init(remaining: Int, reset: Date?, windows: [CodexRateWindow]? = nil) {
+        self.remaining = remaining
+        self.reset = reset
+        self.windows = windows ?? [
+            CodexRateWindow(id: "codex-weekly", label: "周剩余额度", shortTag: "周", durationMins: 10080, remaining: remaining, reset: reset)
+        ]
+    }
 
     static func parse(_ result: JSONObject, now: Date = Date()) -> WeeklyQuota? {
         var buckets: [(String, JSONObject)] = []
@@ -33,8 +51,8 @@ struct WeeklyQuota: Equatable {
             for key in keyed.keys.sorted() { if let bucket = keyed[key] { buckets.append((key, bucket)) } }
         }
         if let single = result["rateLimits"] as? JSONObject { buckets.append(("", single)) }
-        var best: (rank: Int, quota: WeeklyQuota)?
-        for (key, bucket) in buckets {
+        var best: (rank: Int, remaining: Int, reset: Date?, bucketIndex: Int)?
+        for (bucketIndex, (key, bucket)) in buckets.enumerated() {
             let codex = ((bucket["limitId"] as? String) ?? key).lowercased() == "codex"
             for name in ["secondary", "primary"] {
                 guard let window = bucket[name] as? JSONObject,
@@ -49,11 +67,55 @@ struct WeeklyQuota: Equatable {
                 }
                 let rank = Int(abs(duration - 10080)) * 4 + (codex ? 0 : 2) + (name == "secondary" ? 0 : 1)
                 if best == nil || rank < best!.rank {
-                    best = (rank, WeeklyQuota(remaining: Int((100 - used).rounded()), reset: reset))
+                    best = (rank, Int((100 - used).rounded()), reset, bucketIndex)
                 }
             }
         }
-        return best?.quota
+        guard let winner = best else { return nil }
+
+        // 从同一命中桶保留所有有效窗口（Plus 同时返回 5h + 周，Pro 仅返回周），按周期由短到长排序。
+        let winningBucket = buckets[winner.bucketIndex].1
+        var seenDurations: Set<Int> = []
+        var parsedWindows: [CodexRateWindow] = []
+        for name in ["primary", "secondary"] {
+            guard let window = winningBucket[name] as? JSONObject,
+                  let duration = number(window["windowDurationMins"]), duration.rounded() == duration,
+                  duration >= 1, duration <= 44640,
+                  let used = number(window["usedPercent"]), (0...100).contains(used) else { continue }
+            var reset: Date?
+            if let raw = window["resetsAt"], !(raw is NSNull) {
+                guard let timestamp = number(raw), timestamp > now.timeIntervalSince1970,
+                      timestamp < 253402300800 else { continue }
+                reset = Date(timeIntervalSince1970: timestamp)
+            }
+            let mins = Int(duration)
+            if seenDurations.contains(mins) { continue }
+            seenDurations.insert(mins)
+            let (label, shortTag) = Self.formatDuration(mins)
+            parsedWindows.append(CodexRateWindow(
+                id: "codex-\(name)-\(mins)",
+                label: label,
+                shortTag: shortTag,
+                durationMins: mins,
+                remaining: Int((100 - used).rounded()),
+                reset: reset
+            ))
+        }
+        parsedWindows.sort { $0.durationMins < $1.durationMins }
+        if parsedWindows.isEmpty {
+            parsedWindows = [
+                CodexRateWindow(id: "codex-weekly", label: "周剩余额度", shortTag: "周", durationMins: 10080, remaining: winner.remaining, reset: winner.reset)
+            ]
+        }
+        return WeeklyQuota(remaining: winner.remaining, reset: winner.reset, windows: parsedWindows)
+    }
+
+    private static func formatDuration(_ mins: Int) -> (String, String) {
+        if (8640...11520).contains(mins) { return ("周剩余额度", "周") }
+        if mins == 1440 { return ("每日剩余额度", "日") }
+        if mins % 1440 == 0 { let d = mins / 1440; return ("\(d) 天剩余额度", "\(d)d") }
+        if mins % 60 == 0 { let h = mins / 60; return ("\(h) 小时剩余额度", "\(h)h") }
+        return ("\(mins) 分钟剩余额度", "\(mins)m")
     }
 }
 

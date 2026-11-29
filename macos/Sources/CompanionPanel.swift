@@ -227,21 +227,32 @@ private struct CompanionPanelView: View {
 
     @ViewBuilder
     private var codexPanelBody: some View {
+        let codexSnap = model.snapshot(for: .codex)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("本周剩余额度").font(.subheadline.weight(.semibold))
-                Spacer()
-                if let quota = model.quota {
-                    Text(verbatim: String(quota.remaining) + "%").font(.title2.weight(.semibold)).monospacedDigit()
-                } else { Text("不可用").font(.callout).foregroundStyle(.secondary) }
-            }
-            if let quota = model.quota {
-                ProgressView(value: Double(quota.remaining), total: 100).tint(.orange)
-                if let reset = quota.reset {
-                    Text("重置：" + reset.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                } else { Text("未提供重置时间").font(.caption).foregroundStyle(.secondary) }
+            if codexSnap.quotaState == .ready && !codexSnap.windows.isEmpty {
+                ForEach(codexSnap.windows) { win in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(verbatim: win.label).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(verbatim: "\(win.remaining)%").font(.title3.weight(.semibold)).monospacedDigit()
+                        }
+                        ProgressView(value: Double(win.remaining), total: 100)
+                            .tint(PulseTokens.color(for: PulseQuotaTone.from(remaining: win.remaining)))
+                        if let reset = win.reset {
+                            Text("重置：" + reset.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("未提供重置时间").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             } else {
-                Text(model.connected ? "未取得有效的周额度；请确认 Codex 已登录。" : "连接已登录的 Codex 后显示额度与重置时间。")
+                HStack(alignment: .firstTextBaseline) {
+                    Text("周剩余额度").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("不可用").font(.callout).foregroundStyle(.secondary)
+                }
+                Text(model.connected ? "未取得有效的额度窗口；请确认 Codex 已登录。" : "连接已登录的 Codex 后显示额度与重置时间。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

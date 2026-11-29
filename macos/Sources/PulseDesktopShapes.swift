@@ -169,14 +169,14 @@ struct OpenAIBrandGlyph: View {
     }
 }
 
-/// 1:1 移植 ui-design-lab/systems/pulse-desktop/assets/antigravity.svg 原版彩色品牌标志。
+/// 还原 Antigravity 品牌图标（去除白底后的蓝底主调 + 左上绿、顶峰黄、右上珊瑚红，纯径向渐变避免各平台滤镜偏色）。
 struct AntigravityBrandGlyph: View {
     var size: CGFloat = 16
     var muted: Bool = false
 
     private static let svgImage: NSImage? = {
         let svg = """
-        <svg height="64" viewBox="0 0 24 24" width="64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="agGrad" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#00B95C"/><stop offset="32%" stop-color="#FBBC04"/><stop offset="66%" stop-color="#FC413D"/><stop offset="100%" stop-color="#3186FF"/></linearGradient></defs><path fill="url(#agGrad)" d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></svg>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64"><defs><linearGradient id="agBase" x1="12" y1="23" x2="12" y2="1" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4A9BFF"/><stop offset="55%" stop-color="#2F80FF"/><stop offset="100%" stop-color="#4285F4"/></linearGradient><radialGradient id="agGreen" cx="6.2" cy="8.8" r="7.2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34A853" stop-opacity="0.95"/><stop offset="55%" stop-color="#34A853" stop-opacity="0.45"/><stop offset="100%" stop-color="#34A853" stop-opacity="0"/></radialGradient><radialGradient id="agYellow" cx="10.8" cy="2.0" r="6.0" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FBBC05" stop-opacity="0.98"/><stop offset="52%" stop-color="#FBBC05" stop-opacity="0.45"/><stop offset="100%" stop-color="#FBBC05" stop-opacity="0"/></radialGradient><radialGradient id="agRed" cx="16.4" cy="5.0" r="6.2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EA4335" stop-opacity="0.96"/><stop offset="52%" stop-color="#EA4335" stop-opacity="0.42"/><stop offset="100%" stop-color="#EA4335" stop-opacity="0"/></radialGradient><radialGradient id="agBlueCore" cx="12.0" cy="16.5" r="10.2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#358BFF" stop-opacity="0.88"/><stop offset="60%" stop-color="#358BFF" stop-opacity="0.35"/><stop offset="100%" stop-color="#358BFF" stop-opacity="0"/></radialGradient><clipPath id="agClip"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></clipPath></defs><g clip-path="url(#agClip)"><rect x="-2" y="0" width="28" height="24" fill="url(#agBase)"/><rect x="-2" y="0" width="28" height="24" fill="url(#agGreen)"/><rect x="-2" y="0" width="28" height="24" fill="url(#agYellow)"/><rect x="-2" y="0" width="28" height="24" fill="url(#agRed)"/><rect x="-2" y="0" width="28" height="24" fill="url(#agBlueCore)"/></g></svg>
         """
         guard let data = svg.data(using: .utf8), let image = NSImage(data: data) else { return nil }
         return image

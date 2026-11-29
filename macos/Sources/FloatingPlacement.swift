@@ -60,6 +60,11 @@ struct FloatingRect: Equatable {
     }
 }
 
+struct RailSlotSpec: Equatable {
+    let hasSpeed: Bool
+    let hasDualQuota: Bool
+}
+
 struct RailSlotLayout: Equatable {
     let top: Double
     let height: Double
@@ -77,10 +82,13 @@ enum FloatingPlacement {
     static let floatingRailHeight: Double = 102.0
     static let attachedRailHeight: Double = 150.0
     static let baseSlotHeight: Double = 58.0      // 36px 环 + 6px 间距 + 16px 百分比
-    static let speedSlotHeight: Double = 72.0     // 方案 A：百分比下新增 2px 间距 + 12px 绿色速率行
+    static let speedSlotHeight: Double = 72.0     // 单环 + 百分比下 14px 绿色速率行
+    static let dualSlotHeight: Double = 70.0      // 方案 A 双同心环 + 两行周期百分比（5h / 周）
+    static let dualSpeedSlotHeight: Double = 84.0 // 方案 A 双同心环 + 两行周期百分比 + 绿色速率行
     static let slotGap: Double = 18.0             // 多应用项垂直间隔（单环时与 76px 步进一致）
     static let pagerHeight: Double = 32.0         // 超过 3 个打开应用时底部分页栏高度（对齐 PulseDock.jsx）
     static let floatingEndPad: Double = 22.0
+    static let bottomSpeedExtraPad: Double = 4.0  // 底部项带 tok/s 时额外抬高 4pt，避开胶囊底部圆弧收窄区
     static let attachedEndPad: Double = 46.0
     static let sliverWidth: Double = 6.0
     static let sliverHitWidth: Double = 20.0
@@ -88,7 +96,7 @@ enum FloatingPlacement {
     static let panelWidth: Double = 270.0
     static let railPanelGap: Double = 8.0
     static let canvasWidth: Double = panelWidth + railPanelGap + railWidth // 342pt
-    static let canvasHeight: Double = 480.0
+    static let canvasHeight: Double = 520.0
     static let dragThreshold: Double = 6.0
     static let dockingThreshold: Double = 28.0
     static let defaultRightMargin: Double = 16.0
@@ -100,28 +108,44 @@ enum FloatingPlacement {
         hypot(deltaX, deltaY) > threshold
     }
 
-    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（含方案 A 环下速率行与 3 项分页）。
-    static func multiAppLayout(hasSpeeds: [Bool], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
-        let items = hasSpeeds.isEmpty ? [false] : Array(hasSpeeds.prefix(3))
+    static func slotHeight(for spec: RailSlotSpec) -> Double {
+        if spec.hasDualQuota {
+            return spec.hasSpeed ? dualSpeedSlotHeight : dualSlotHeight
+        }
+        return spec.hasSpeed ? speedSlotHeight : baseSlotHeight
+    }
+
+    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（支持双同心环、速率行与 3 项分页）。
+    static func multiAppLayout(slots specs: [RailSlotSpec], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
+        let items = specs.isEmpty ? [RailSlotSpec(hasSpeed: false, hasDualQuota: false)] : Array(specs.prefix(3))
         let endPad = attached ? attachedEndPad : floatingEndPad
         var cursor = endPad
         var slots: [RailSlotLayout] = []
-        for (index, hasSpeed) in items.enumerated() {
-            let h = hasSpeed ? speedSlotHeight : baseSlotHeight
+        for (index, spec) in items.enumerated() {
+            let h = slotHeight(for: spec)
             slots.append(RailSlotLayout(top: cursor, height: h, ringCenterY: cursor + 18.0))
             cursor += h
             if index + 1 < items.count { cursor += slotGap }
         }
-        let total = cursor + endPad + (hasPager ? pagerHeight : 0.0)
+        let bottomExtra = (!attached && !hasPager && items.last?.hasSpeed == true) ? bottomSpeedExtraPad : 0.0
+        let total = cursor + endPad + bottomExtra + (hasPager ? pagerHeight : 0.0)
         return MultiAppRailLayout(railHeight: total, slots: slots)
     }
 
-    static func railSize(mode: DockMode, attached: Bool, hasSpeeds: [Bool] = [false], hasPager: Bool = false) -> FloatingSize {
+    static func multiAppLayout(hasSpeeds: [Bool], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
+        multiAppLayout(slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) }, attached: attached, hasPager: hasPager)
+    }
+
+    static func railSize(mode: DockMode, attached: Bool, slots: [RailSlotSpec], hasPager: Bool = false) -> FloatingSize {
         if mode == .docked {
             return FloatingSize(width: sliverHitWidth, height: sliverHeight)
         }
-        let layout = multiAppLayout(hasSpeeds: hasSpeeds, attached: attached, hasPager: hasPager)
+        let layout = multiAppLayout(slots: slots, attached: attached, hasPager: hasPager)
         return FloatingSize(width: railWidth, height: layout.railHeight)
+    }
+
+    static func railSize(mode: DockMode, attached: Bool, hasSpeeds: [Bool] = [false], hasPager: Bool = false) -> FloatingSize {
+        railSize(mode: mode, attached: attached, slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) }, hasPager: hasPager)
     }
 
     static func slotIndex(atYFromTop y: Double, layout: MultiAppRailLayout) -> Int {
@@ -134,6 +158,26 @@ enum FloatingPlacement {
             if y >= top && y <= bottom { return idx }
         }
         return y < 0 ? 0 : (layout.slots.count - 1)
+    }
+
+    /// 拖拽重排目标索引：要求指针越过相邻槽位的垂直中线才触发换位，避免不同高度槽位（如 58pt 与 84pt）互换后在边界来回抖动。
+    static func reorderTargetIndex(currentIndex: Int, yFromTop y: Double, layout: MultiAppRailLayout) -> Int {
+        guard layout.slots.count > 1,
+              currentIndex >= 0,
+              currentIndex < layout.slots.count else { return currentIndex }
+        if currentIndex > 0 {
+            let prev = layout.slots[currentIndex - 1]
+            if y < prev.top + prev.height * 0.5 {
+                return currentIndex - 1
+            }
+        }
+        if currentIndex + 1 < layout.slots.count {
+            let next = layout.slots[currentIndex + 1]
+            if y > next.top + next.height * 0.5 {
+                return currentIndex + 1
+            }
+        }
+        return currentIndex
     }
 
     /// 默认靠主屏右侧中下部浮动停放，展开时详情气泡向左延展。

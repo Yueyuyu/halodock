@@ -9,6 +9,7 @@ final class PulseDockState: ObservableObject {
     @Published var attached: Bool = false
     @Published var pinned: Bool = false
     @Published var selectedApp: PulseAppID = .codex
+    @Published var reorderingApp: PulseAppID? = nil
     @Published var isHoveringRail: Bool = false
     @Published var showSpeedDetails: Bool = false
     @Published var measuredContentHeight: CGFloat = 220
@@ -18,28 +19,67 @@ final class PulseDockState: ObservableObject {
 private struct PulseQuotaRingView: View {
     let appID: PulseAppID
     let remaining: Int?
+    let secondaryRemaining: Int?
     let mutedIcon: Bool
 
-    private var tone: PulseQuotaTone { PulseQuotaTone.from(remaining: remaining) }
-    private var progress: Double {
-        guard let remaining else { return 0 }
-        return min(max(Double(remaining) / 100.0, 0), 1)
+    init(appID: PulseAppID, remaining: Int?, secondaryRemaining: Int? = nil, mutedIcon: Bool) {
+        self.appID = appID
+        self.remaining = remaining
+        self.secondaryRemaining = secondaryRemaining
+        self.mutedIcon = mutedIcon
+    }
+
+    private var primaryTone: PulseQuotaTone { PulseQuotaTone.from(remaining: remaining) }
+    private var secondaryTone: PulseQuotaTone { PulseQuotaTone.from(remaining: secondaryRemaining) }
+
+    private func progress(for value: Int?) -> Double {
+        guard let value else { return 0 }
+        return min(max(Double(value) / 100.0, 0), 1)
     }
 
     var body: some View {
+        let isDual = (remaining != nil && secondaryRemaining != nil)
         ZStack {
-            Circle()
-                .stroke(PulseTokens.track, lineWidth: 4)
-                .frame(width: 36, height: 36)
-            if remaining != nil, progress > 0 {
+            if isDual {
+                // 方案 A：双同心环（外环 = 短周期 5h / Auto，内环 = 长周期 周 / API）
                 Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(PulseTokens.color(for: tone), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                    .stroke(PulseTokens.track, lineWidth: 2.8)
+                    .frame(width: 37, height: 37)
+                if progress(for: remaining) > 0 {
+                    Circle()
+                        .trim(from: 0, to: progress(for: remaining))
+                        .stroke(PulseTokens.color(for: primaryTone), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 37, height: 37)
+                }
+
+                Circle()
+                    .stroke(Color.white.opacity(0.14), lineWidth: 2.2)
+                    .frame(width: 28, height: 28)
+                if progress(for: secondaryRemaining) > 0 {
+                    Circle()
+                        .trim(from: 0, to: progress(for: secondaryRemaining))
+                        .stroke(PulseTokens.color(for: secondaryTone), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 28, height: 28)
+                }
+
+                PulseAppBrandGlyph(appID: appID, size: 14, muted: mutedIcon)
+                    .frame(width: 22, height: 22)
+            } else {
+                Circle()
+                    .stroke(PulseTokens.track, lineWidth: 4)
                     .frame(width: 36, height: 36)
+                if remaining != nil, progress(for: remaining) > 0 {
+                    Circle()
+                        .trim(from: 0, to: progress(for: remaining))
+                        .stroke(PulseTokens.color(for: primaryTone), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 36, height: 36)
+                }
+                PulseAppBrandGlyph(appID: appID, size: 16, muted: mutedIcon)
+                    .frame(width: 28, height: 28)
             }
-            PulseAppBrandGlyph(appID: appID, size: 16, muted: mutedIcon)
-                .frame(width: 28, height: 28)
         }
         .frame(width: 40, height: 40)
         .accessibilityHidden(true)
@@ -173,11 +213,16 @@ private struct PulseDesktopDockView: View {
     private var activeSnapshot: AppQuotaSnapshot { model.snapshot(for: activeApp) }
     private var activeTelemetry: ThreadTelemetry? { model.telemetry(for: activeApp) }
 
-    private var hasSpeeds: [Bool] {
-        visiblePageApps.map { model.telemetry(for: $0) != nil }
+    private var railSlots: [RailSlotSpec] {
+        visiblePageApps.map { appID in
+            RailSlotSpec(
+                hasSpeed: model.telemetry(for: appID) != nil,
+                hasDualQuota: model.railDisplay(for: appID).isDual
+            )
+        }
     }
     private var railLayout: MultiAppRailLayout {
-        FloatingPlacement.multiAppLayout(hasSpeeds: hasSpeeds, attached: dock.attached, hasPager: pageCount > 1)
+        FloatingPlacement.multiAppLayout(slots: railSlots, attached: dock.attached, hasPager: pageCount > 1)
     }
 
     private func valueColor(for tone: PulseQuotaTone) -> Color {
@@ -185,6 +230,17 @@ private struct PulseDesktopDockView: View {
         case .spent: return PulseTokens.spent
         case .unknown: return PulseTokens.muted
         default: return PulseTokens.ink
+        }
+    }
+
+    private func dualValueColor(remaining: Int, emphasized: Bool) -> Color {
+        let tone = PulseQuotaTone.from(remaining: remaining)
+        switch tone {
+        case .spent: return PulseTokens.spent
+        case .critical: return PulseTokens.red
+        case .caution: return PulseTokens.amber
+        case .healthy: return emphasized ? PulseTokens.ink : PulseTokens.ink.opacity(0.76)
+        case .unknown: return PulseTokens.muted
         }
     }
 
@@ -221,7 +277,7 @@ private struct PulseDesktopDockView: View {
     }
 
     private var dockedSliverView: some View {
-        let attachedHeight = FloatingPlacement.multiAppLayout(hasSpeeds: hasSpeeds, attached: true, hasPager: pageCount > 1).railHeight
+        let attachedHeight = FloatingPlacement.multiAppLayout(slots: railSlots, attached: true, hasPager: pageCount > 1).railHeight
         let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
         return HStack(spacing: 0) {
             if dock.side == .right { Spacer(minLength: 0) }
@@ -258,31 +314,80 @@ private struct PulseDesktopDockView: View {
             ForEach(Array(visiblePageApps.enumerated()), id: \.element) { index, appID in
                 let slot = layout.slots[min(index, layout.slots.count - 1)]
                 let snap = model.snapshot(for: appID)
+                let display = model.railDisplay(for: appID)
                 let tel = model.telemetry(for: appID)
-                let tone = PulseQuotaTone.from(remaining: snap.primaryRemaining)
+                let tone = PulseQuotaTone.from(remaining: display.outer?.remaining)
                 let mutedIcon = (appID == .codex && (!model.connected || model.paused))
                     || (appID != .codex && snap.readMode == .off)
 
+                let isReordering = (dock.reorderingApp == appID)
+
                 VStack(spacing: 0) {
-                    PulseQuotaRingView(appID: appID, remaining: snap.primaryRemaining, mutedIcon: mutedIcon)
-                    Text(verbatim: snap.primaryRemaining.map { "\($0)%" } ?? "—")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(valueColor(for: tone))
-                        .frame(height: 15)
-                        .padding(.top, 4)
-                    // 方案 A：保持 64px 宽度不变，仅在有速率数据的应用下紧贴一行脉冲绿速率。
-                    if let tel {
-                        Text(verbatim: String(format: "%.1f/s", tel.tokensPerSecond))
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    PulseQuotaRingView(
+                        appID: appID,
+                        remaining: display.outer?.remaining,
+                        secondaryRemaining: display.inner?.remaining,
+                        mutedIcon: mutedIcon
+                    )
+                    if let outer = display.outer, let inner = display.inner {
+                        let innerTighter = inner.remaining < outer.remaining
+                        VStack(spacing: 1) {
+                            dualQuotaLine(
+                                tag: outer.shortTag.isEmpty ? "5h" : outer.shortTag,
+                                remaining: outer.remaining,
+                                emphasized: !innerTighter
+                            )
+                            dualQuotaLine(
+                                tag: inner.shortTag.isEmpty ? "周" : inner.shortTag,
+                                remaining: inner.remaining,
+                                emphasized: innerTighter
+                            )
+                        }
+                        .padding(.top, 3)
+                    } else {
+                        Text(verbatim: display.outer.map { "\($0.remaining)%" } ?? "—")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(PulseTokens.green)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(height: 13)
-                            .padding(.top, 2)
+                            .foregroundStyle(valueColor(for: tone))
+                            .frame(height: 15)
+                            .padding(.top, 4)
+                    }
+                    // 方案 1：外轨 >= 100 自动取整（如 171 tok/s），微收字号并留足两侧与底部圆弧边距（详情气泡仍保留 1 位小数）。
+                    if let tel {
+                        let valueText = tel.tokensPerSecond >= 100
+                            ? String(format: "%.0f", tel.tokensPerSecond)
+                            : String(format: "%.1f", tel.tokensPerSecond)
+                        HStack(alignment: .firstTextBaseline, spacing: 1) {
+                            Text(verbatim: valueText)
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(PulseTokens.green)
+                            Text(verbatim: "tok/s")
+                                .font(.system(size: 7.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(PulseTokens.green.opacity(0.84))
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: CGFloat(FloatingPlacement.railWidth - 8), height: 13)
+                        .padding(.top, 2)
                     }
                 }
+                .padding(.vertical, isReordering ? 2 : 0)
+                .background(
+                    Group {
+                        if isReordering {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(PulseTokens.green.opacity(0.65), lineWidth: 1)
+                                )
+                                .padding(.horizontal, 4)
+                        }
+                    }
+                )
+                .scaleEffect(isReordering ? 1.04 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isReordering)
                 .frame(width: CGFloat(FloatingPlacement.railWidth), alignment: .top)
                 .padding(.top, CGFloat(slot.top - 2))
             }
@@ -327,6 +432,34 @@ private struct PulseDesktopDockView: View {
                 }
                 Spacer()
                 HStack(spacing: 2) {
+                    if apps.count > 1 {
+                        Button {
+                            _ = model.moveVisibleApp(activeApp, by: -1)
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(model.canMoveVisibleApp(activeApp, by: -1) ? PulseTokens.muted : PulseTokens.muted.opacity(0.32))
+                                .frame(width: 20, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!model.canMoveVisibleApp(activeApp, by: -1))
+                        .help("上移一位（也可长按外轨图标 0.35 秒上下拖动排序）")
+
+                        Button {
+                            _ = model.moveVisibleApp(activeApp, by: 1)
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(model.canMoveVisibleApp(activeApp, by: 1) ? PulseTokens.muted : PulseTokens.muted.opacity(0.32))
+                                .frame(width: 20, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!model.canMoveVisibleApp(activeApp, by: 1))
+                        .help("下移一位（也可长按外轨图标 0.35 秒上下拖动排序）")
+                    }
+
                     Button(action: onTogglePin) {
                         PulseVectorIcon(name: .pin, filled: dock.pinned, size: 15)
                             .foregroundStyle(dock.pinned ? PulseTokens.ink : PulseTokens.muted)
@@ -390,7 +523,7 @@ private struct PulseDesktopDockView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .background(
                     FrameObserverView { size, _ in
-                        let clamped = min(max(size.height, 48), 344)
+                        let clamped = min(max(size.height, 48), 408)
                         if abs(dock.measuredContentHeight - clamped) > 0.5 {
                             DispatchQueue.main.async {
                                 if abs(dock.measuredContentHeight - clamped) > 0.5 {
@@ -401,7 +534,7 @@ private struct PulseDesktopDockView: View {
                     }
                 )
             }
-            .frame(height: min(max(dock.measuredContentHeight, 48), 344))
+            .frame(height: min(max(dock.measuredContentHeight, 48), 408))
 
             // Footer（1px #303030 顶边）
             VStack(spacing: 0) {
@@ -471,6 +604,21 @@ private struct PulseDesktopDockView: View {
         )
     }
 
+    private func dualQuotaLine(tag: String, remaining: Int, emphasized: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2.5) {
+            Text(verbatim: tag)
+                .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                .foregroundStyle(PulseTokens.muted)
+            Text(verbatim: "\(remaining)%")
+                .font(.system(size: emphasized ? 10.5 : 10, weight: emphasized ? .semibold : .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(dualValueColor(remaining: remaining, emphasized: emphasized))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.82)
+        .frame(width: CGFloat(FloatingPlacement.railWidth - 6), height: 12.5)
+    }
+
     private func fallbackQuotaLabel(for app: PulseAppID) -> String {
         switch app {
         case .codex: return "周剩余额度"
@@ -484,10 +632,51 @@ private struct PulseDesktopDockView: View {
 
     @ViewBuilder
     private func quotaCardsSection(for snap: AppQuotaSnapshot) -> some View {
+        let display = model.railDisplay(for: snap.id)
         if snap.quotaState == .ready && !snap.windows.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(snap.windows) { window in
-                    quotaBarCard(label: window.label, remaining: window.remaining, reset: window.reset, fallbackNote: nil)
+            if display.availableGroups.count > 1 {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(display.availableGroups, id: \.self) { groupName in
+                        let groupWindows = snap.windows.filter { $0.group == groupName }
+                        let isSelected = (display.activeGroup == groupName)
+                        let isPinned = (isSelected && display.isGroupPinned)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Text(verbatim: groupName)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(isSelected ? PulseTokens.ink : PulseTokens.muted)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button {
+                                    model.togglePinnedQuotaGroup(for: snap.id, group: groupName)
+                                } label: {
+                                    Text(verbatim: isPinned ? "已固定外轨" : (isSelected ? "外轨自动" : "固定到外轨"))
+                                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(isPinned ? PulseTokens.green : (isSelected ? PulseTokens.ink : PulseTokens.muted))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(isPinned ? PulseTokens.green.opacity(0.16) : (isSelected ? Color.white.opacity(0.10) : Color.white.opacity(0.05)))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(isPinned ? "点击恢复自动切换最低剩余模型组" : "将此模型组固定显示在外轨双环")
+                            }
+                            ForEach(groupWindows) { window in
+                                let shortTitle = window.label.hasPrefix(groupName + " ")
+                                    ? String(window.label.dropFirst(groupName.count + 1))
+                                    : window.label
+                                quotaBarCard(label: shortTitle, remaining: window.remaining, reset: window.reset, fallbackNote: nil)
+                            }
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(snap.windows) { window in
+                        quotaBarCard(label: window.label, remaining: window.remaining, reset: window.reset, fallbackNote: nil)
+                    }
                 }
             }
         } else {
@@ -871,6 +1060,10 @@ private final class PulseCanvasHostView: NSView {
     var onHoverRailChanged: ((Bool, NSPoint?) -> Void)?
     var onHoverPanelActive: (() -> Void)?
     var onRailClick: ((Double, Double) -> Void)?
+    var canReorderAtYProvider: ((Double) -> Bool)?
+    var onReorderStart: ((Double) -> Bool)?
+    var onReorderMove: ((Double) -> Void)?
+    var onReorderEnd: (() -> Void)?
     var onDragStart: (() -> Void)?
     var onDragMove: ((Double, Double) -> Void)?
     var onDragEnd: ((Double, Double) -> Void)?
@@ -954,34 +1147,60 @@ private final class PulseCanvasHostView: NSView {
         let clickXFromLeft = Double(local.x - rail.minX)
         let clickYFromTop = Double(rail.maxY - local.y)
         let startMouse = NSEvent.mouseLocation
-        var dragged = false
+        let allowReorder = (canReorderAtYProvider?(clickYFromTop) == true)
+        let longPressDeadline = Date().addingTimeInterval(0.35)
+        var mode: Int = 0 // 0=pending, 1=window-drag, 2=app-reorder
 
-        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { nextEvent, stop in
-            guard let nextEvent else { stop.pointee = true; return }
+        while true {
+            let until: Date = (mode == 0 && allowReorder) ? longPressDeadline : .distantFuture
+            guard let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: until, inMode: .eventTracking, dequeue: true) else {
+                if mode == 0 && allowReorder {
+                    if onReorderStart?(clickYFromTop) == true {
+                        mode = 2
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        continue
+                    } else {
+                        // 无法进入排序时退回等待释放或普通拖动
+                        break
+                    }
+                }
+                break
+            }
+
             let current = NSEvent.mouseLocation
             let dx = Double(current.x - startMouse.x)
             let dy = Double(current.y - startMouse.y)
 
             switch nextEvent.type {
             case .leftMouseDragged:
-                if !dragged && FloatingPlacement.isDrag(deltaX: dx, deltaY: dy) {
-                    dragged = true
-                    onDragStart?()
-                }
-                if dragged {
+                if mode == 0 {
+                    if FloatingPlacement.isDrag(deltaX: dx, deltaY: dy) {
+                        mode = 1
+                        onDragStart?()
+                        onDragMove?(dx, dy)
+                    }
+                } else if mode == 1 {
                     onDragMove?(dx, dy)
+                } else if mode == 2 {
+                    let pt = convert(nextEvent.locationInWindow, from: nil)
+                    if let curRail = railHitRectProvider?() {
+                        onReorderMove?(Double(curRail.maxY - pt.y))
+                    }
                 }
             case .leftMouseUp:
-                stop.pointee = true
-                if dragged {
+                if mode == 1 {
                     onDragEnd?(dx, dy)
+                } else if mode == 2 {
+                    onReorderEnd?()
                 } else {
                     onRailClick?(clickXFromLeft, clickYFromTop)
                 }
+                return
             default:
                 break
             }
         }
+        if mode == 2 { onReorderEnd?() }
     }
 }
 
@@ -1045,16 +1264,21 @@ final class FloatingWindowController: NSObject {
         dashboard.visibleApps.count > 3
     }
 
-    private func currentHasSpeeds() -> [Bool] {
-        currentPageApps().map { dashboard.telemetry(for: $0) != nil }
+    private func currentRailSlots() -> [RailSlotSpec] {
+        currentPageApps().map { appID in
+            RailSlotSpec(
+                hasSpeed: dashboard.telemetry(for: appID) != nil,
+                hasDualQuota: dashboard.railDisplay(for: appID).isDual
+            )
+        }
     }
 
     private func currentRailSize() -> FloatingSize {
-        FloatingPlacement.railSize(mode: dockState.mode, attached: dockState.attached, hasSpeeds: currentHasSpeeds(), hasPager: currentHasPager())
+        FloatingPlacement.railSize(mode: dockState.mode, attached: dockState.attached, slots: currentRailSlots(), hasPager: currentHasPager())
     }
 
     private func currentMultiLayout() -> MultiAppRailLayout {
-        FloatingPlacement.multiAppLayout(hasSpeeds: currentHasSpeeds(), attached: dockState.attached, hasPager: currentHasPager())
+        FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: dockState.attached, hasPager: currentHasPager())
     }
 
     func start() {
@@ -1269,6 +1493,20 @@ final class FloatingWindowController: NSObject {
         host.onRailClick = { [weak self] xFromLeft, yFromTop in
             self?.handleRailClick(xFromLeft: xFromLeft, yFromTop: yFromTop)
         }
+        host.canReorderAtYProvider = { [weak self] yFromTop in
+            guard let self else { return false }
+            return self.canStartReorder(atYFromTop: yFromTop)
+        }
+        host.onReorderStart = { [weak self] yFromTop in
+            guard let self else { return false }
+            return self.handleReorderStart(atYFromTop: yFromTop)
+        }
+        host.onReorderMove = { [weak self] yFromTop in
+            self?.handleReorderMove(atYFromTop: yFromTop)
+        }
+        host.onReorderEnd = { [weak self] in
+            self?.handleReorderEnd()
+        }
         host.onDragStart = { [weak self] in self?.handleDragStart() }
         host.onDragMove = { [weak self] dx, dy in self?.handleDragMove(dx: dx, dy: dy) }
         host.onDragEnd = { [weak self] dx, dy in self?.handleDragEnd(dx: dx, dy: dy) }
@@ -1293,7 +1531,7 @@ final class FloatingWindowController: NSObject {
         let size = currentRailSize()
         var rect = FloatingPlacement.railFrameInCanvas(railSize: size, side: dockState.side).cgRect
         if dockState.mode == .docked {
-            let attachedHeight = FloatingPlacement.multiAppLayout(hasSpeeds: currentHasSpeeds(), attached: true, hasPager: currentHasPager()).railHeight
+            let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager()).railHeight
             let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
             rect.origin.y = CGFloat(FloatingPlacement.canvasHeight - topOffset - FloatingPlacement.sliverHeight)
         }
@@ -1406,7 +1644,7 @@ final class FloatingWindowController: NSObject {
         if dockState.mode == .docked {
             let screens = orderedVisibleFrames()
             if let visible = screenContainingRail(screens) ?? screens.first {
-                let berthSize = FloatingPlacement.railSize(mode: .expanded, attached: true, hasSpeeds: currentHasSpeeds(), hasPager: currentHasPager())
+                let berthSize = FloatingPlacement.railSize(mode: .expanded, attached: true, slots: currentRailSlots(), hasPager: currentHasPager())
                 let centerDelta = max(0.0, (berthSize.height - FloatingPlacement.sliverHeight) / 2.0)
                 railOrigin = FloatingPlacement.attachedRailOrigin(
                     side: dockState.side,
@@ -1457,11 +1695,58 @@ final class FloatingWindowController: NSObject {
         updateExpansionMonitors()
     }
 
+    private func canStartReorder(atYFromTop yFromTop: Double) -> Bool {
+        guard dockState.mode != .docked,
+              currentPageApps().count > 1,
+              !isPagerRegion(yFromTop: yFromTop) else { return false }
+        return true
+    }
+
+    private func handleReorderStart(atYFromTop yFromTop: Double) -> Bool {
+        guard canStartReorder(atYFromTop: yFromTop) else { return false }
+        cancelLeaveGrace()
+        cancelPendingAppSwitch()
+        let target = appAt(yFromTop: yFromTop)
+        dockState.reorderingApp = target
+        dockState.selectedApp = target
+        if dockState.mode == .expanded && !dockState.pinned {
+            dockState.mode = .compact
+        }
+        isDragging = true
+        return true
+    }
+
+    private func handleReorderMove(atYFromTop yFromTop: Double) {
+        guard let moving = dockState.reorderingApp else { return }
+        let pageApps = currentPageApps()
+        guard pageApps.count > 1, let currentSlot = pageApps.firstIndex(of: moving) else { return }
+        let nextSlot = FloatingPlacement.reorderTargetIndex(
+            currentIndex: currentSlot,
+            yFromTop: yFromTop,
+            layout: currentMultiLayout()
+        )
+        guard nextSlot != currentSlot else { return }
+        let allVisible = dashboard.visibleApps
+        let pageStart = (allVisible.firstIndex(of: moving) ?? 0) / 3 * 3
+        let targetVisibleIndex = min(max(pageStart + nextSlot, 0), allVisible.count - 1)
+        if dashboard.moveVisibleApp(moving, toVisibleIndex: targetVisibleIndex) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            syncWindowFrame()
+        }
+    }
+
+    private func handleReorderEnd() {
+        dockState.reorderingApp = nil
+        isDragging = false
+        handleModelLayoutChange()
+        updateExpansionMonitors()
+    }
+
     private func handleDragStart() {
         isDragging = true
         cancelLeaveGrace()
         stopExpansionMonitors()
-        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, hasSpeeds: currentHasSpeeds())
+        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, slots: currentRailSlots(), hasPager: currentHasPager())
         if dockState.attached {
             let oldSize = currentRailSize()
             let deltaY = (oldSize.height - floatingSize.height) / 2.0
@@ -1479,7 +1764,7 @@ final class FloatingWindowController: NSObject {
 
     private func handleDragMove(dx: Double, dy: Double) {
         let candidate = FloatingPoint(x: dragStartRailOrigin.x + dx, y: dragStartRailOrigin.y + dy)
-        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, hasSpeeds: currentHasSpeeds())
+        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, slots: currentRailSlots(), hasPager: currentHasPager())
         let screens = orderedVisibleFrames()
         let activeScreen = screenContainingPoint(
             FloatingPoint(x: candidate.x + floatingSize.width / 2, y: candidate.y + floatingSize.height / 2),
@@ -1509,7 +1794,7 @@ final class FloatingWindowController: NSObject {
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: railOrigin.y, railSize: sliverSize, visibleFrame: visible)
                     lastSyncedRailHeight = sliverSize.height
                 } else {
-                    let berthSize = FloatingPlacement.railSize(mode: .expanded, attached: true, hasSpeeds: currentHasSpeeds())
+                    let berthSize = FloatingPlacement.railSize(mode: .expanded, attached: true, slots: currentRailSlots(), hasPager: currentHasPager())
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: railOrigin.y, railSize: berthSize, visibleFrame: visible)
                     lastSyncedRailHeight = berthSize.height
                 }
@@ -1621,7 +1906,7 @@ final class FloatingWindowController: NSObject {
     private func syncWindowFrame() {
         guard let panel else { return }
         if dockState.mode == .docked {
-            let attachedHeight = FloatingPlacement.multiAppLayout(hasSpeeds: currentHasSpeeds(), attached: true, hasPager: currentHasPager()).railHeight
+            let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager()).railHeight
             let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
             let anchorOrigin = FloatingPoint(
                 x: dockState.side == .right ? (railOrigin.x + FloatingPlacement.sliverHitWidth - FloatingPlacement.canvasWidth) : railOrigin.x,
