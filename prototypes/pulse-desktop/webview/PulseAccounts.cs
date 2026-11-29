@@ -55,7 +55,7 @@ namespace CodexCompanion.PulseWebPreview {
   }
 
   internal sealed class PulseQuotaWindow {
-    public string label,resetsAt;
+    public string label,resetsAt,group,shortTag;
     public double remaining;
   }
   internal static class PulseUsageParser {

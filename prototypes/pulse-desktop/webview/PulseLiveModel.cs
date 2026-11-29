@@ -68,11 +68,24 @@ namespace CodexCompanion.PulseWebPreview {
         rows.Add(Row(task,false,TasksState=="ready"));
       }
       TokenTelemetrySnapshot highlightedTelemetry=SelectHighlightedTelemetry();
+      var quotaWindows=new List<object>();
+      if(QuotaState=="ready"&&quota!=null&&quota.Windows!=null) {
+        foreach(var w in quota.Windows) {
+          if(w.ResetsAtUtc!=DateTimeOffset.MinValue&&w.ResetsAtUtc<=DateTimeOffset.UtcNow)continue;
+          quotaWindows.Add(new {
+            label=w.Label,
+            shortTag=w.ShortTag,
+            remaining=(double)w.RemainingPercent,
+            resetsAt=w.ResetsAtUtc!=DateTimeOffset.MinValue?w.ResetsAtUtc.ToString("o"):null
+          });
+        }
+      }
       return new PulseLiveSnapshot {
         schemaVersion=1,source="companion-live",sequence=++sequence,
         quotaState=QuotaState,tasksState=TasksState,
         remaining=QuotaState=="ready"&&quota!=null?(int?)quota.RemainingPercent:null,
         resetsAt=QuotaState=="ready"&&quota!=null&&quota.ResetsAtUtc!=DateTimeOffset.MinValue?quota.ResetsAtUtc.ToString("o"):null,
+        quotaWindows=quotaWindows.ToArray(),
         quotaUpdatedAt=QuotaAt==DateTime.MinValue?null:QuotaAt.ToString("o"),
         tasksUpdatedAt=TasksAt==DateTime.MinValue?null:TasksAt.ToString("o"),
         tasks=rows.ToArray(),notice=Notice,
@@ -99,6 +112,7 @@ namespace CodexCompanion.PulseWebPreview {
     public long sequence;
     public string source,quotaState,tasksState,resetsAt,quotaUpdatedAt,tasksUpdatedAt,notice;
     public int? remaining;
+    public object[] quotaWindows;
     public PulseLiveTask[] tasks;
     public object telemetry;
   }

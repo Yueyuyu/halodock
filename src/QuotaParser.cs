@@ -80,13 +80,86 @@ namespace CodexQuotaOverlay
                 resetTime = new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(selected.ResetsAt);
             }
 
+            // 同步保留同一 LimitId 下的所有有效窗口（Plus 同时含 5h 与周，Pro 仅含周），按时长由短到长排序。
+            List<CodexQuotaWindow> allWindows = new List<CodexQuotaWindow>();
+            HashSet<int> seenDurations = new HashSet<int>();
+            foreach (Candidate candidate in candidates)
+            {
+                if (!string.Equals(candidate.LimitId ?? string.Empty, selected.LimitId ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (candidate.WindowDurationMins < 1 || candidate.WindowDurationMins > 44640)
+                {
+                    continue;
+                }
+                if (double.IsNaN(candidate.UsedPercent) || double.IsInfinity(candidate.UsedPercent) ||
+                    candidate.UsedPercent < 0.0 || candidate.UsedPercent > 100.0)
+                {
+                    continue;
+                }
+                if (seenDurations.Contains(candidate.WindowDurationMins))
+                {
+                    continue;
+                }
+                seenDurations.Add(candidate.WindowDurationMins);
+                double winRem = Math.Max(0.0, Math.Min(100.0, 100.0 - candidate.UsedPercent));
+                int winRemPct = (int)Math.Round(winRem, MidpointRounding.AwayFromZero);
+                DateTimeOffset winReset = DateTimeOffset.MinValue;
+                if (candidate.ResetsAt > 0)
+                {
+                    winReset = new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(candidate.ResetsAt);
+                }
+                string winLabel;
+                string winShortTag;
+                FormatWindowLabels(candidate.WindowDurationMins, out winLabel, out winShortTag);
+                allWindows.Add(new CodexQuotaWindow(winLabel, winShortTag, candidate.WindowDurationMins, winRemPct, winReset));
+            }
+            allWindows.Sort(delegate(CodexQuotaWindow a, CodexQuotaWindow b)
+            {
+                return a.WindowDurationMins.CompareTo(b.WindowDurationMins);
+            });
+
             return new QuotaSnapshot(
                 remainingPercent,
                 selected.UsedPercent,
                 selected.WindowDurationMins,
                 resetTime,
                 selected.LimitId,
-                selected.LimitName);
+                selected.LimitName,
+                allWindows.Count > 0 ? allWindows.ToArray() : null);
+        }
+
+        private static void FormatWindowLabels(int mins, out string label, out string shortTag)
+        {
+            if (mins >= MinimumWeeklyWindowMinutes && mins <= MaximumWeeklyWindowMinutes)
+            {
+                label = "周剩余额度";
+                shortTag = "周";
+                return;
+            }
+            if (mins == 1440)
+            {
+                label = "每日剩余额度";
+                shortTag = "日";
+                return;
+            }
+            if (mins % 1440 == 0)
+            {
+                int days = mins / 1440;
+                label = days + " 天剩余额度";
+                shortTag = days + "d";
+                return;
+            }
+            if (mins % 60 == 0)
+            {
+                int hours = mins / 60;
+                label = hours + " 小时剩余额度";
+                shortTag = hours + "h";
+                return;
+            }
+            label = mins + " 分钟剩余额度";
+            shortTag = mins + "m";
         }
 
         private static bool IsBetterCandidate(Candidate candidate, int distance, Candidate selected, int selectedDistance)
@@ -256,7 +329,13 @@ namespace CodexQuotaOverlay
             bool success = snapshot != null &&
                            snapshot.RemainingPercent == 69 &&
                            snapshot.WindowDurationMins == WeeklyWindowMinutes &&
-                           Math.Abs(snapshot.UsedPercent - 31.0) < 0.001;
+                           Math.Abs(snapshot.UsedPercent - 31.0) < 0.001 &&
+                           snapshot.Windows != null &&
+                           snapshot.Windows.Length == 2 &&
+                           snapshot.Windows[0].ShortTag == "5h" &&
+                           snapshot.Windows[0].RemainingPercent == 88 &&
+                           snapshot.Windows[1].ShortTag == "周" &&
+                           snapshot.Windows[1].RemainingPercent == 69;
             result = success
                 ? "{\"ok\":true,\"test\":\"weekly-window-selection\",\"remainingPercent\":69}"
                 : "{\"ok\":false,\"test\":\"weekly-window-selection\"}";

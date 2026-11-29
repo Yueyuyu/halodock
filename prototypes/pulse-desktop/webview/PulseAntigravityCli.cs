@@ -38,7 +38,8 @@ namespace CodexCompanion.PulseWebPreview {
             else reset=at.ToUniversalTime().ToString("o");
           }
           string label=seconds==604800?"周":seconds==86400?"每日":seconds==2592000?"月":seconds%86400==0?(seconds/86400)+" 天":(seconds/3600)+" 小时";
-          result.Add(new PulseQuotaWindow{label=name+" · "+label+"剩余",remaining=Math.Round(fraction*100,2),resetsAt=reset});
+          string shortTag=seconds==604800?"周":seconds==86400?"日":seconds==2592000?"月":seconds%86400==0?(seconds/86400)+"d":(seconds/3600)+"h";
+          result.Add(new PulseQuotaWindow{label=name+" · "+label+"剩余",remaining=Math.Round(fraction*100,2),resetsAt=reset,group=name,shortTag=shortTag});
         }
       }
       return result.Take(8).ToArray();
