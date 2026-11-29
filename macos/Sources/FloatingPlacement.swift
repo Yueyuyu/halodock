@@ -1,0 +1,239 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+enum DockSide: String, Equatable {
+    case left
+    case right
+}
+
+enum DockMode: String, Equatable {
+    case compact
+    case expanded
+    case docked
+}
+
+enum PulseQuotaTone: String, Equatable {
+    case healthy
+    case caution
+    case critical
+    case spent
+    case unknown
+
+    /// 与 ui-design-lab/systems/pulse-desktop/web/model.js quotaTone 完全一致。
+    static func from(remaining: Int?) -> PulseQuotaTone {
+        guard let raw = remaining else { return .unknown }
+        let clamped = min(100, max(0, raw))
+        if clamped == 0 { return .spent }
+        if clamped <= 25 { return .critical }
+        if clamped <= 50 { return .caution }
+        return .healthy
+    }
+}
+
+struct FloatingPoint: Equatable {
+    let x: Double
+    let y: Double
+}
+
+struct FloatingSize: Equatable {
+    let width: Double
+    let height: Double
+}
+
+struct FloatingRect: Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    var minX: Double { x }
+    var minY: Double { y }
+    var maxX: Double { x + width }
+    var maxY: Double { y + height }
+    var midX: Double { x + width / 2.0 }
+    var midY: Double { y + height / 2.0 }
+
+    func contains(_ point: FloatingPoint) -> Bool {
+        point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY
+    }
+}
+
+struct RailSlotLayout: Equatable {
+    let top: Double
+    let height: Double
+    let ringCenterY: Double
+}
+
+struct MultiAppRailLayout: Equatable {
+    let railHeight: Double
+    let slots: [RailSlotLayout]
+}
+
+/// 严格对齐 Pulse Desktop 布局参数与屏幕保护边界（AGENTS.md / ui-design-lab/systems/pulse-desktop）。
+enum FloatingPlacement {
+    static let railWidth: Double = 64.0
+    static let floatingRailHeight: Double = 102.0
+    static let attachedRailHeight: Double = 150.0
+    static let baseSlotHeight: Double = 58.0      // 36px 环 + 6px 间距 + 16px 百分比
+    static let speedSlotHeight: Double = 72.0     // 方案 A：百分比下新增 2px 间距 + 12px 绿色速率行
+    static let slotGap: Double = 18.0             // 多应用项垂直间隔（单环时与 76px 步进一致）
+    static let pagerHeight: Double = 32.0         // 超过 3 个打开应用时底部分页栏高度（对齐 PulseDock.jsx）
+    static let floatingEndPad: Double = 22.0
+    static let attachedEndPad: Double = 46.0
+    static let sliverWidth: Double = 6.0
+    static let sliverHitWidth: Double = 20.0
+    static let sliverHeight: Double = 96.0
+    static let panelWidth: Double = 270.0
+    static let railPanelGap: Double = 8.0
+    static let canvasWidth: Double = panelWidth + railPanelGap + railWidth // 342pt
+    static let canvasHeight: Double = 480.0
+    static let dragThreshold: Double = 6.0
+    static let dockingThreshold: Double = 28.0
+    static let defaultRightMargin: Double = 16.0
+    static let minGrabbableRailWidth: Double = 16.0
+    static let minGrabbableRailHeight: Double = 24.0
+    static let leaveGraceMilliseconds: Int = 320
+
+    static func isDrag(deltaX: Double, deltaY: Double, threshold: Double = dragThreshold) -> Bool {
+        hypot(deltaX, deltaY) > threshold
+    }
+
+    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（含方案 A 环下速率行与 3 项分页）。
+    static func multiAppLayout(hasSpeeds: [Bool], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
+        let items = hasSpeeds.isEmpty ? [false] : Array(hasSpeeds.prefix(3))
+        let endPad = attached ? attachedEndPad : floatingEndPad
+        var cursor = endPad
+        var slots: [RailSlotLayout] = []
+        for (index, hasSpeed) in items.enumerated() {
+            let h = hasSpeed ? speedSlotHeight : baseSlotHeight
+            slots.append(RailSlotLayout(top: cursor, height: h, ringCenterY: cursor + 18.0))
+            cursor += h
+            if index + 1 < items.count { cursor += slotGap }
+        }
+        let total = cursor + endPad + (hasPager ? pagerHeight : 0.0)
+        return MultiAppRailLayout(railHeight: total, slots: slots)
+    }
+
+    static func railSize(mode: DockMode, attached: Bool, hasSpeeds: [Bool] = [false], hasPager: Bool = false) -> FloatingSize {
+        if mode == .docked {
+            return FloatingSize(width: sliverHitWidth, height: sliverHeight)
+        }
+        let layout = multiAppLayout(hasSpeeds: hasSpeeds, attached: attached, hasPager: hasPager)
+        return FloatingSize(width: railWidth, height: layout.railHeight)
+    }
+
+    static func slotIndex(atYFromTop y: Double, layout: MultiAppRailLayout) -> Int {
+        guard !layout.slots.isEmpty else { return 0 }
+        for (idx, slot) in layout.slots.enumerated() {
+            let bottom = (idx + 1 < layout.slots.count)
+                ? (slot.top + slot.height + slotGap / 2.0)
+                : layout.railHeight
+            let top = idx == 0 ? 0.0 : (slot.top - slotGap / 2.0)
+            if y >= top && y <= bottom { return idx }
+        }
+        return y < 0 ? 0 : (layout.slots.count - 1)
+    }
+
+    /// 默认靠主屏右侧中下部浮动停放，展开时详情气泡向左延展。
+    static func defaultRailOrigin(visibleFrame: FloatingRect, railHeight: Double = floatingRailHeight) -> FloatingPoint {
+        let x = visibleFrame.maxX - railWidth - defaultRightMargin
+        let y = visibleFrame.minY + max(24.0, (visibleFrame.height - railHeight) * 0.42)
+        return clampRailOrigin(FloatingPoint(x: x, y: y), railSize: FloatingSize(width: railWidth, height: railHeight), visibleFrame: visibleFrame)
+    }
+
+    /// 遵循 AGENTS.md：屏幕保护仅保留侧轨至少 16×24 可抓取区域，不把整个展开面板强行塞回屏内。
+    static func clampRailOrigin(_ origin: FloatingPoint, railSize: FloatingSize, visibleFrame: FloatingRect) -> FloatingPoint {
+        let minVisibleW = min(minGrabbableRailWidth, railSize.width)
+        let minVisibleH = min(minGrabbableRailHeight, railSize.height)
+        let minX = visibleFrame.minX - railSize.width + minVisibleW
+        let maxX = visibleFrame.maxX - minVisibleW
+        let minY = visibleFrame.minY - railSize.height + minVisibleH
+        let maxY = visibleFrame.maxY - minVisibleH
+        return FloatingPoint(
+            x: min(max(origin.x, minX), maxX),
+            y: min(max(origin.y, minY), maxY)
+        )
+    }
+
+    /// 贴边位置：紧贴左屏或右屏边缘，纵向保持在可见区内。
+    static func attachedRailOrigin(side: DockSide, railY: Double, railSize: FloatingSize, visibleFrame: FloatingRect) -> FloatingPoint {
+        let x = (side == .left) ? visibleFrame.minX : (visibleFrame.maxX - railSize.width)
+        let maxY = max(visibleFrame.minY, visibleFrame.maxY - railSize.height)
+        let y = min(max(railY, visibleFrame.minY), maxY)
+        return FloatingPoint(x: x, y: y)
+    }
+
+    /// 与 web/model.js dockingSide(threshold = 28) 一致。
+    static func dockingSide(railOrigin: FloatingPoint, railWidth: Double = railWidth, visibleFrame: FloatingRect,
+                            threshold: Double = dockingThreshold) -> DockSide? {
+        if railOrigin.x - visibleFrame.minX <= threshold { return .left }
+        if visibleFrame.maxX - (railOrigin.x + railWidth) <= threshold { return .right }
+        return nil
+    }
+
+    static func preferredSide(forRailOrigin origin: FloatingPoint, railWidth: Double = railWidth, visibleFrame: FloatingRect) -> DockSide {
+        let railCenterX = origin.x + railWidth / 2.0
+        return railCenterX < visibleFrame.midX ? .left : .right
+    }
+
+    /// 稳定透明合成画布：侧轨位于画布顶部右侧（side == .right）或顶部左侧（side == .left），
+    /// 展开或收起只改变画布内可见区域，侧轨屏幕坐标恒定不变。
+    /// 注：AppKit 坐标系原点在左下角，因此画布顶边 = railOrigin.y + railSize.height。
+    static func canvasOrigin(forRailOrigin railOrigin: FloatingPoint, railSize: FloatingSize, side: DockSide,
+                             canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight) -> FloatingPoint {
+        let x = (side == .right) ? (railOrigin.x + railSize.width - canvasWidth) : railOrigin.x
+        let y = railOrigin.y + railSize.height - canvasHeight
+        return FloatingPoint(x: x, y: y)
+    }
+
+    /// 侧轨在画布内（AppKit 左下角坐标系）的局部矩形，用于命中测试与透明区穿透。
+    static func railFrameInCanvas(railSize: FloatingSize, side: DockSide,
+                                  canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight) -> FloatingRect {
+        let x = (side == .right) ? (canvasWidth - railSize.width) : 0.0
+        let y = canvasHeight - railSize.height
+        return FloatingRect(x: x, y: y, width: railSize.width, height: railSize.height)
+    }
+
+    /// 详情气泡在画布内（AppKit 左下角坐标系）的局部矩形。
+    static func panelFrameInCanvas(panelHeight: Double, side: DockSide,
+                                   canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight) -> FloatingRect {
+        let clampedH = min(max(panelHeight, 120.0), canvasHeight)
+        let x = (side == .right) ? 0.0 : (railWidth + railPanelGap)
+        let y = canvasHeight - clampedH
+        return FloatingRect(x: x, y: y, width: panelWidth, height: clampedH)
+    }
+
+    static func resolveRailOrigin(saved: FloatingPoint?, railSize: FloatingSize, screens: [FloatingRect]) -> (origin: FloatingPoint, screen: FloatingRect)? {
+        guard let primary = screens.first else { return nil }
+        guard let saved, saved.x.isFinite, saved.y.isFinite else {
+            return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
+        }
+        let center = FloatingPoint(x: saved.x + railSize.width / 2.0, y: saved.y + railSize.height / 2.0)
+        if let containing = screens.first(where: { $0.contains(center) }) {
+            return (clampRailOrigin(saved, railSize: railSize, visibleFrame: containing), containing)
+        }
+        return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
+    }
+}
+
+#if canImport(CoreGraphics)
+extension FloatingPoint {
+    init(_ point: CGPoint) { self.init(x: Double(point.x), y: Double(point.y)) }
+    var cgPoint: CGPoint { CGPoint(x: x, y: y) }
+}
+
+extension FloatingSize {
+    init(_ size: CGSize) { self.init(width: Double(size.width), height: Double(size.height)) }
+    var cgSize: CGSize { CGSize(width: width, height: height) }
+}
+
+extension FloatingRect {
+    init(_ rect: CGRect) {
+        self.init(x: Double(rect.origin.x), y: Double(rect.origin.y),
+                  width: Double(rect.size.width), height: Double(rect.size.height))
+    }
+    var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+#endif

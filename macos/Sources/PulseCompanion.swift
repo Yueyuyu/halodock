@@ -7,6 +7,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
     private let dashboard = Dashboard()
     private var item: NSStatusItem?
     private var panel: NSPopover?
+    private var floatingWindow: FloatingWindowController?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -17,12 +18,17 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         self.item = item
         item.button?.image = CompanionPanel.statusIcon()
         item.button?.imagePosition = .imageLeading
-        item.button?.toolTip = "Pulse Companion · Codex 额度与任务"
+        item.button?.toolTip = "Pulse Companion Codex 额度与任务"
         item.button?.setAccessibilityLabel("Pulse Companion")
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
         panel = CompanionPanel.make(dashboard)
+        let floating = FloatingWindowController(dashboard: dashboard)
+        self.floatingWindow = floating
         dashboard.onBadgeChange = { [weak self] percent in self?.item?.button?.title = percent.map { " " + String($0) + "%" } ?? "" }
+        dashboard.onFloatingSettingsChange = { [weak floating] in floating?.applyVisibilityAndLevel() }
+        dashboard.onResetFloatingPosition = { [weak floating] in floating?.resetPosition() }
+        floating.start()
         dashboard.start()
     }
 
@@ -36,7 +42,10 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { dashboard.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        floatingWindow?.stop()
+        dashboard.stop()
+    }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                               withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -104,17 +113,25 @@ enum OfflineBundleSmoke {
         host.view.cacheDisplay(in: rect, to: bitmap)
         // 无前台 WindowServer 合成的 CI 会话可能只返回空的 layer 缓存；仍须在该
         // 可执行文件内栅格化同一份真实面板，并检查有色像素，而不能只接受尺寸。
-        if !hasInk(bitmap) {
-            guard let alternate = CompanionPanel.offscreenBitmap(model), hasInk(alternate) else {
+        if !hasInk(bitmap, minWidth: Int(CompanionPanel.size.width), minHeight: Int(CompanionPanel.size.height)) {
+            guard let alternate = CompanionPanel.offscreenBitmap(model),
+                  hasInk(alternate, minWidth: Int(CompanionPanel.size.width), minHeight: Int(CompanionPanel.size.height)) else {
                 print("FAIL blank native surface"); return false
             }
         }
-        print("PASS mounted native bundle: version=" + version + " icon=ok popover=ok offscreen-render=ok account=not-tested")
+        guard let floatingCompact = FloatingWindowController.offscreenBitmap(model, mode: .compact),
+              hasInk(floatingCompact, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
+              let floatingExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded),
+              hasInk(floatingExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)) else {
+            print("FAIL blank floating dock"); return false
+        }
+        print("PASS mounted native bundle: version=" + version + " icon=ok popover=ok floating=ok offscreen-render=ok account=not-tested")
         return true
     }
 
-    @MainActor private static func hasInk(_ bitmap: NSBitmapImageRep) -> Bool {
-        guard bitmap.pixelsWide >= 360, bitmap.pixelsHigh >= 462 else { return false }
+    @MainActor private static func hasInk(_ bitmap: NSBitmapImageRep, minWidth: Int, minHeight: Int) -> Bool {
+        guard bitmap.pixelsWide >= minWidth,
+              bitmap.pixelsHigh >= minHeight else { return false }
         var colors = Set<Int>()
         for y in stride(from: 2, to: bitmap.pixelsHigh, by: 5) {
             for x in stride(from: 2, to: bitmap.pixelsWide, by: 5) {

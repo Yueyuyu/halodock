@@ -156,7 +156,7 @@ final class CodexRPC {
             case .quota:
                 events(.quota(result.flatMap { WeeklyQuota.parse($0) }))
             case .threads:
-                events(.threads(result.flatMap { CompanionThread.parseList($0, lifecycle: lifecycle.event) }))
+                events(.threads(result.flatMap { CompanionThread.parseList($0, observe: lifecycle.observe) }))
             }
             if !isOpen { return }
             poll()

@@ -66,9 +66,70 @@ enum ThreadState: String {
     }
 }
 
-struct LifecycleEvent {
+struct LifecycleEvent: Equatable {
     let state: ThreadState
     let date: Date
+}
+
+struct ThreadTelemetry: Equatable {
+    let tokensPerSecond: Double
+    let averageTokensPerSecond: Double?
+    let peakTokensPerSecond: Double?
+    let lastOutputTokens: Int
+    let lastStepDuration: TimeInterval
+    let recentSpeeds: [Double]
+    let contextUsedTokens: Int?
+    let contextWindowTokens: Int?
+    let cachedInputTokens: Int?
+    let totalInputTokens: Int?
+    let reasoningOutputTokens: Int?
+    let updatedAt: Date
+
+    init(
+        tokensPerSecond: Double,
+        averageTokensPerSecond: Double?,
+        peakTokensPerSecond: Double?,
+        lastOutputTokens: Int,
+        lastStepDuration: TimeInterval,
+        recentSpeeds: [Double],
+        contextUsedTokens: Int?,
+        contextWindowTokens: Int?,
+        cachedInputTokens: Int?,
+        totalInputTokens: Int? = nil,
+        reasoningOutputTokens: Int?,
+        updatedAt: Date
+    ) {
+        self.tokensPerSecond = tokensPerSecond
+        self.averageTokensPerSecond = averageTokensPerSecond
+        self.peakTokensPerSecond = peakTokensPerSecond
+        self.lastOutputTokens = lastOutputTokens
+        self.lastStepDuration = lastStepDuration
+        self.recentSpeeds = recentSpeeds
+        self.contextUsedTokens = contextUsedTokens
+        self.contextWindowTokens = contextWindowTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.totalInputTokens = totalInputTokens
+        self.reasoningOutputTokens = reasoningOutputTokens
+        self.updatedAt = updatedAt
+    }
+
+    var contextUsageRatio: Double? {
+        guard let used = contextUsedTokens, let window = contextWindowTokens, window > 0, used >= 0 else { return nil }
+        return min(1.0, Double(used) / Double(window))
+    }
+
+    var cacheHitRatio: Double? {
+        let denom = totalInputTokens ?? contextUsedTokens
+        guard let denom, let cached = cachedInputTokens, denom > 0, cached >= 0 else { return nil }
+        return min(1.0, Double(cached) / Double(denom))
+    }
+}
+
+struct RolloutObservation: Equatable {
+    let event: LifecycleEvent?
+    let telemetry: ThreadTelemetry?
+
+    static let empty = RolloutObservation(event: nil, telemetry: nil)
 }
 
 struct CompanionThread: Identifiable {
@@ -76,6 +137,15 @@ struct CompanionThread: Identifiable {
     let title: String
     let state: ThreadState
     let activity: Date
+    let telemetry: ThreadTelemetry?
+
+    init(id: UUID, title: String, state: ThreadState, activity: Date, telemetry: ThreadTelemetry? = nil) {
+        self.id = id
+        self.title = title
+        self.state = state
+        self.activity = activity
+        self.telemetry = telemetry
+    }
 
     static func fallbackTitle(_ id: UUID) -> String {
         "对话 · " + String(id.uuidString.suffix(8)).lowercased()
@@ -83,6 +153,13 @@ struct CompanionThread: Identifiable {
 
     static func parseList(_ result: JSONObject, now: Date = Date(),
                           lifecycle: (UUID, String) -> LifecycleEvent? = { _, _ in nil }) -> [CompanionThread]? {
+        parseList(result, now: now, observe: { id, path in
+            RolloutObservation(event: lifecycle(id, path), telemetry: nil)
+        })
+    }
+
+    static func parseList(_ result: JSONObject, now: Date = Date(),
+                          observe: (UUID, String) -> RolloutObservation) -> [CompanionThread]? {
         guard let rows = result["data"] as? [JSONObject] else { return nil }
         var seen: Set<UUID> = []
         var threads: [CompanionThread] = []
@@ -97,13 +174,18 @@ struct CompanionThread: Identifiable {
             let kind = status?["type"] as? String
             let flags = status?["activeFlags"] as? [String] ?? []
             var activity = updated
+            let observed: RolloutObservation
+            if now.timeIntervalSince(updated) <= 7 * 86400, let path = row["path"] as? String {
+                observed = observe(id, path)
+            } else {
+                observed = .empty
+            }
             let state: ThreadState
             if kind == "systemError" || (kind == "active" && (flags.contains("waitingOnApproval") || flags.contains("waitingOnUserInput"))) {
                 state = .attention
             } else if kind == "active" {
                 state = .running
-            } else if now.timeIntervalSince(updated) <= 7 * 86400, let path = row["path"] as? String,
-                      let event = lifecycle(id, path), event.date <= now.addingTimeInterval(60),
+            } else if let event = observed.event, event.date <= now.addingTimeInterval(60),
                       event.state != .running || now.timeIntervalSince(event.date) <= 12 * 3600 {
                 state = event.state
                 activity = event.date
@@ -113,7 +195,7 @@ struct CompanionThread: Identifiable {
             }
             let name = (row["name"] as? String ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
             threads.append(CompanionThread(id: id, title: name.isEmpty ? fallbackTitle(id) : String(name.prefix(80)),
-                                           state: state, activity: activity))
+                                           state: state, activity: activity, telemetry: observed.telemetry))
         }
         return threads.sorted {
             if $0.state.priority != $1.state.priority { return $0.state.priority < $1.state.priority }
@@ -147,6 +229,20 @@ struct ThreadFeed {
     private(set) var rows: [CompanionThread]?
     private var byID: [UUID: CompanionThread] = [:]
     subscript(id: UUID) -> CompanionThread? { byID[id] }
+
+    var highlightedTelemetryThread: CompanionThread? {
+        guard let rows else { return nil }
+        let candidates = rows.compactMap { row -> (CompanionThread, ThreadTelemetry)? in
+            guard let telemetry = row.telemetry else { return nil }
+            return (row, telemetry)
+        }
+        if let active = candidates
+            .filter({ $0.0.state == .running || $0.0.state == .attention })
+            .max(by: { $0.1.updatedAt < $1.1.updatedAt }) {
+            return active.0
+        }
+        return candidates.max(by: { $0.1.updatedAt < $1.1.updatedAt })?.0
+    }
 
     mutating func reset() { rows = nil; byID.removeAll() }
 

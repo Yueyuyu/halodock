@@ -10,24 +10,100 @@ final class Dashboard: ObservableObject {
     @Published private(set) var quota: WeeklyQuota?
     @Published private(set) var feed = ThreadFeed()
     @Published private(set) var favorites: Favorites
+    @Published private(set) var extraApps: [PulseAppID: AppQuotaSnapshot] = [:]
+    @Published private(set) var extraTelemetry: [PulseAppID: ThreadTelemetry] = [:]
+    @Published private(set) var codexRunning = false
     @Published private(set) var paused: Bool
     @Published private(set) var alerts: Bool
+    @Published private(set) var floatingVisible: Bool
+    @Published private(set) var floatingAlwaysOnTop: Bool
+    @Published private(set) var floatingAutoDock: Bool
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
     private let defaults: UserDefaults
     private lazy var center = UNUserNotificationCenter.current()
     private var timer: Timer?
     private lazy var monitor = ReadOnlyMonitor { [weak self] event in self?.apply(event) }
+    private lazy var multiApp = MultiAppQuotaCoordinator(
+        defaults: defaults,
+        onUpdate: { [weak self] updated in
+            self?.extraApps = updated
+        },
+        onTelemetryUpdate: { [weak self] updated in
+            self?.extraTelemetry = updated
+        }
+    )
     var onBadgeChange: ((Int?) -> Void)?
+    var onFloatingSettingsChange: (() -> Void)?
+    var onResetFloatingPosition: (() -> Void)?
+
+    /// 侧轨按固定顺序展示当前已打开的受支持应用（最多 9 项，与 Windows 顺序完全一致）；若都未打开，保留 Codex 作为离线入口。
+    var visibleApps: [PulseAppID] {
+        var list: [PulseAppID] = []
+        for id in PulseAppID.allCases {
+            if id == .codex {
+                if codexRunning || connected || quota != nil { list.append(.codex) }
+            } else if extraApps[id]?.isOpen == true {
+                list.append(id)
+            }
+        }
+        return list.isEmpty ? [.codex] : list
+    }
+
+    func snapshot(for id: PulseAppID) -> AppQuotaSnapshot {
+        if id == .codex {
+            let state: AppQuotaState
+            if paused { state = .unavailable }
+            else if quota != nil { state = .ready }
+            else if connected { state = .unavailable }
+            else { state = .signedOut }
+            let windows: [QuotaWindow] = quota.map {
+                [QuotaWindow(id: "codex-weekly", label: "周剩余额度", remaining: $0.remaining, reset: $0.reset)]
+            } ?? []
+            return AppQuotaSnapshot(
+                id: .codex,
+                isOpen: codexRunning || connected,
+                quotaState: state,
+                readMode: paused ? .off : .auto,
+                windows: windows,
+                sourceLabel: paused ? "已暂停" : (connected ? "Codex 只读" : "离线"),
+                notice: quota == nil ? (connected ? "未取得有效的周额度；请确认 Codex 已登录。" : status) : nil,
+                hasStoredCredential: false,
+                updatedAt: nil
+            )
+        }
+        return extraApps[id] ?? AppQuotaSnapshot(
+            id: id, isOpen: false, quotaState: id.canReadQuota ? .unavailable : .unsupported, readMode: .off,
+            windows: [], sourceLabel: id == .antigravity ? "官方 agy CLI" : (id.canAuthorize ? "官方网页 只读" : "适配待完成"),
+            notice: id.canReadQuota ? nil : "此应用的只读额度与实时任务接口尚未接通；不会使用其他产品的额度替代。",
+            hasStoredCredential: false, updatedAt: nil
+        )
+    }
+
+    func telemetry(for id: PulseAppID) -> ThreadTelemetry? {
+        if id == .codex { return feed.highlightedTelemetryThread?.telemetry }
+        return extraTelemetry[id]
+    }
+
+    func applyExtraSnapshots(_ updated: [PulseAppID: AppQuotaSnapshot], codexOpen: Bool? = nil, telemetry: [PulseAppID: ThreadTelemetry]? = nil) {
+        extraApps = updated
+        if let codexOpen { codexRunning = codexOpen }
+        if let telemetry { extraTelemetry = telemetry }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         favorites = Favorites(stored: defaults.stringArray(forKey: "favoriteThreadIDs") ?? [])
         paused = defaults.bool(forKey: "paused")
         alerts = defaults.bool(forKey: "taskAlerts")
+        floatingVisible = defaults.object(forKey: "floatingWindowVisible") as? Bool ?? true
+        floatingAlwaysOnTop = defaults.object(forKey: "floatingAlwaysOnTop") as? Bool ?? true
+        // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
+        floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
     }
 
     func start() {
+        extraApps = multiApp.currentSnapshots()
         checkSettings()
         tick()
         let clock = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
@@ -36,11 +112,25 @@ final class Dashboard: ObservableObject {
         RunLoop.main.add(clock, forMode: .common)
         timer = clock
     }
-    func stop() { timer?.invalidate(); monitor.stop() }
+    func stop() { timer?.invalidate(); monitor.stop(); multiApp.stop() }
     func tick(force: Bool = false) {
         if let reset = quota?.reset, reset <= Date() { quota = nil; onBadgeChange?(nil) }
-        monitor.tick(paused ? .paused : CodexInstallation.detect(), force: force)
+        let codexTarget = paused ? CodexTarget.paused : CodexInstallation.detect()
+        if case .running = codexTarget { codexRunning = true } else { codexRunning = false }
+        monitor.tick(codexTarget, force: force)
+        multiApp.tick(paused: paused, force: force)
     }
+
+    func refreshApp(_ id: PulseAppID) {
+        if id == .codex { tick(force: true) }
+        else { multiApp.refresh(id: id) }
+    }
+
+    func enableAntigravityCLI() { multiApp.enableAntigravityCLI() }
+    func authorizeApp(_ id: PulseAppID) { multiApp.authorize(id: id) }
+    func authorizeGrokBot() { multiApp.authorize(id: .grokBot) }
+    func cancelAppAuthorization(_ id: PulseAppID) { multiApp.cancelAuthorization(id: id) }
+    func disconnectApp(_ id: PulseAppID) { multiApp.disconnect(id: id) }
 
     func apply(_ event: MonitorEvent) {
         if paused {
@@ -69,6 +159,33 @@ final class Dashboard: ObservableObject {
         note = nil
         if paused { clear("已暂停读取") }
         tick(force: true)
+    }
+
+    func toggleFloatingVisible() {
+        floatingVisible.toggle()
+        defaults.set(floatingVisible, forKey: "floatingWindowVisible")
+        onFloatingSettingsChange?()
+    }
+
+    func toggleFloatingAlwaysOnTop() {
+        floatingAlwaysOnTop.toggle()
+        defaults.set(floatingAlwaysOnTop, forKey: "floatingAlwaysOnTop")
+        onFloatingSettingsChange?()
+    }
+
+    func toggleFloatingAutoDock() {
+        floatingAutoDock.toggle()
+        defaults.set(floatingAutoDock, forKey: "floatingAutoDock")
+        onFloatingSettingsChange?()
+    }
+
+    func requestResetFloatingPosition() {
+        if !floatingVisible {
+            floatingVisible = true
+            defaults.set(true, forKey: "floatingWindowVisible")
+            onFloatingSettingsChange?()
+        }
+        onResetFloatingPosition?()
     }
 
     func toggleFavorite(_ id: UUID) {
