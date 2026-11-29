@@ -51,6 +51,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'renderer/brand-mark.jsx') -Destination (Join-Path $web 'BotMark.jsx')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'renderer/public-dock.js') -Destination (Join-Path $web 'index.js')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'renderer/public-account-controls.jsx') -Destination (Join-Path $web 'PublicAccountControls.jsx')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'renderer/public-telemetry.jsx') -Destination (Join-Path $web 'PublicTelemetry.jsx')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'renderer/build-renderer.mjs') -Destination $lab
     Push-Location -LiteralPath $lab
     try {

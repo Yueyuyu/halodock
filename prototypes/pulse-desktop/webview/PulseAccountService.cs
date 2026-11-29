@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using CodexQuotaOverlay;
 
 namespace CodexCompanion.PulseWebPreview {
   internal sealed class PulseAccountState {
@@ -19,6 +20,7 @@ namespace CodexCompanion.PulseWebPreview {
     internal DateTime NextRead=DateTime.MinValue,UpdatedAt=DateTime.MinValue;
     internal DateTime RetryAfter=DateTime.MinValue;
     internal PulseQuotaWindow[] Windows=new PulseQuotaWindow[0];
+    internal TokenTelemetrySnapshot Telemetry;
     internal PulseAccountState(string id) {Id=id;}
     internal object Snapshot() {
       var fresh=Windows.Where(window=>window.resetsAt==null||DateTimeOffset.Parse(window.resetsAt)>DateTimeOffset.UtcNow).ToArray();
@@ -28,7 +30,7 @@ namespace CodexCompanion.PulseWebPreview {
         quotaLabel=ready?fresh[0].label:"账户额度",quotaWindows=ready?fresh:new PulseQuotaWindow[0],
         quotaUpdatedAt=UpdatedAt==DateTime.MinValue?null:UpdatedAt.ToString("o"),tasks=new object[0],notice=Notice,
         authState=AuthState,canAuthorize=PulseApplications.CanAuthorize(Id),canDisconnect=PulseApplications.CanRead(Id)&&(ReadMode!="off"||Credential!=null||Corrupt),authorizationBlocked=Corrupt,
-        readMode=ReadMode,quotaSource=QuotaSource};
+        readMode=ReadMode,quotaSource=QuotaSource,telemetry=ReadMode=="off"||Telemetry==null?null:Telemetry.ToDto()};
     }
   }
   // 此类由 WPF UI 线程拥有；异步结果先检查 generation，取消或断开后的迟到结果不能写盘。
@@ -38,14 +40,21 @@ namespace CodexCompanion.PulseWebPreview {
     readonly PulseAccountHttp http;
     readonly Func<string,PulseAccountHttp,CancellationToken,Task<PulseCredential>> login;
     readonly Func<string,CancellationToken,Task<PulseDesktopReading>> desktopRead;
+    readonly AntigravityTelemetryReader agyTelemetry;
+    readonly SynchronizationContext uiContext;
     readonly string directory;
     readonly bool enabled;
+    readonly bool allowLocalTelemetry;
     HashSet<string> openApplications=new HashSet<string>();
     bool disposed;
+    bool telemetryBusy;
     internal event Action Changed;
     internal PulseAccountService(bool enabled,string directory=null,PulseAccountHttp transport=null,Func<string,PulseAccountHttp,CancellationToken,Task<PulseCredential>> login=null,Func<string,CancellationToken,Task<PulseDesktopReading>> desktopRead=null,bool requireConsent=false) {
       this.enabled=enabled;
       this.login=login??PulseAccountLogin.Login;
+      this.allowLocalTelemetry=enabled&&desktopRead==null;
+      this.agyTelemetry=this.allowLocalTelemetry?new AntigravityTelemetryReader():null;
+      this.uiContext=SynchronizationContext.Current;
       // 下载版不能把本机源码版的读取偏好或备用授权当作新用户同意。
       this.directory=directory??Path.Combine(Path.GetDirectoryName(PulseWindowSettings.FilePath),requireConsent?"accounts-public":"accounts");
 #if PULSE_PUBLIC_BRAND
@@ -96,6 +105,33 @@ namespace CodexCompanion.PulseWebPreview {
     internal void Tick() {
       if(!enabled||disposed)return;
       foreach(var account in accounts.Values)if(openApplications.Contains(account.Id)&&PulseApplications.CanRead(account.Id)&&account.ReadMode!="off"&&account.AuthState!="authorizing"&&account.Operation==null&&DateTime.UtcNow>=account.NextRead)Read(account);
+      RefreshAntigravityTelemetry(false);
+    }
+    void RefreshAntigravityTelemetry(bool force) {
+      if(!allowLocalTelemetry||agyTelemetry==null||disposed)return;
+      PulseAccountState agy;if(!accounts.TryGetValue("antigravity",out agy))return;
+      if(!openApplications.Contains("antigravity")||agy.ReadMode=="off") {
+        if(agy.Telemetry!=null){agy.Telemetry=null;Notify();}
+        return;
+      }
+      if(telemetryBusy)return;
+      telemetryBusy=true;
+      Task.Run(delegate {
+        TokenTelemetrySnapshot latest=null;
+        try {latest=agyTelemetry.ReadLatest(force);} catch { }
+        Action apply=delegate {
+          telemetryBusy=false;
+          if(disposed)return;
+          if(!openApplications.Contains("antigravity")||agy.ReadMode=="off") {
+            if(agy.Telemetry!=null){agy.Telemetry=null;Notify();}
+            return;
+          }
+          bool same=(agy.Telemetry==null&&latest==null)||(agy.Telemetry!=null&&agy.Telemetry.SameMetrics(latest));
+          if(!same){agy.Telemetry=latest;Notify();}
+        };
+        if(uiContext!=null)uiContext.Post(delegate{apply();},null);
+        else apply();
+      });
     }
     internal void Command(string id,string command) {
       PulseAccountState account;if(!enabled||disposed||!accounts.TryGetValue(id,out account)||!PulseApplications.CanRead(id))return;
@@ -105,7 +141,7 @@ namespace CodexCompanion.PulseWebPreview {
       else if(command=="cancel-authorization"&&account.AuthState=="authorizing") {
         Cancel(account);account.AuthState=account.Credential==null?"signed-out":"connected";account.QuotaState=account.Credential==null?"signed-out":"loading";account.Notice="已取消登录，晚到的授权不会保存。";Notify();
       } else if(command=="disconnect-account") {
-        Cancel(account);account.Credential=null;account.Windows=new PulseQuotaWindow[0];account.ReadMode="off";account.QuotaSource="none";
+        Cancel(account);account.Credential=null;account.Windows=new PulseQuotaWindow[0];account.Telemetry=null;account.ReadMode="off";account.QuotaSource="none";
         try {SetMode(account,"off");if(PulseApplications.CanAuthorize(id))vault.Delete(id);account.Corrupt=false;account.AuthState="signed-out";account.QuotaState="unavailable";account.Notice=PulseApplications.CanAuthorize(id)?"已停止自动读取并删除备用授权；不影响原应用登录，重启后仍保持停止。":"已停止本机只读查询；不影响原应用，重启后仍保持停止。";}
         catch {account.Corrupt=true;account.AuthState=account.QuotaState="error";account.Notice="本机授权文件删除失败，已停止查询，请重试断开。";}
         Notify();
@@ -115,6 +151,7 @@ namespace CodexCompanion.PulseWebPreview {
         catch{account.ReadMode="off";account.QuotaState="error";account.Notice="无法保存读取偏好，保持停止。";}
         Notify();Tick();
       } else if(command=="refresh"&&account.Operation==null&&account.ReadMode!="off") {
+        if(id=="antigravity")RefreshAntigravityTelemetry(true);
         // 429 的冷却不能被连续点击绕过。
         if(DateTime.UtcNow<account.NextRead&&account.QuotaState=="rate-limited")return;
         Read(account);

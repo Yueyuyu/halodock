@@ -148,6 +148,7 @@ namespace CodexCompanion.PulseWebPreview {
         checks.Add("notification-baseline-completion-dedup-reconnect");
         Uri uri;Require(model.FindTask("file:///bad")==null&&!CodexThreadNavigator.TryBuildUri("file:///bad",out uri),"拒绝非 UUID");
         Require(model.FindTask(fixtures[0].Id)!=null&&CodexThreadNavigator.TryBuildUri(fixtures[0].Id,out uri)&&uri.Scheme=="codex","已知任务跳转");checks.Add("navigation-uuid-whitelist");
+        TokenTelemetrySelfTest.VerifyAll();checks.Add("token-telemetry-codex-and-antigravity-readonly");
         Write(output,new{passed=true,verifiedAtUtc=DateTime.UtcNow.ToString("o"),kind="isolated fixtures; no real settings/notifications/navigation",checks=checks});return 0;
       } catch(Exception e) {Write(output,new{passed=false,error=e.Message,checks=checks});return 1;}
       finally {Directory.Delete(root,true);}

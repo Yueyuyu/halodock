@@ -44,5 +44,6 @@ src/TaskLogReader.cs
 src/TaskParser.cs
 src/TaskSnapshot.cs
 src/TaskToastForm.cs
+src/TokenTelemetry.cs
 src/WatchedTaskCard.cs
 src/WatchedTaskCollection.cs

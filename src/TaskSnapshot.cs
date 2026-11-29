@@ -20,6 +20,7 @@ namespace CodexQuotaOverlay
         public string Detail { get; private set; }
         public DateTimeOffset ActivityAtUtc { get; private set; }
         public bool StateKnown { get; private set; }
+        public TokenTelemetrySnapshot Telemetry { get; private set; }
 
         public TaskSnapshot(
             string id,
@@ -29,7 +30,8 @@ namespace CodexQuotaOverlay
             CodexTaskState state,
             string detail,
             DateTimeOffset activityAtUtc,
-            bool stateKnown = true)
+            bool stateKnown = true,
+            TokenTelemetrySnapshot telemetry = null)
         {
             Id = id ?? string.Empty;
             Title = title ?? string.Empty;
@@ -39,6 +41,7 @@ namespace CodexQuotaOverlay
             Detail = detail ?? string.Empty;
             ActivityAtUtc = activityAtUtc;
             StateKnown = stateKnown;
+            Telemetry = telemetry;
         }
     }
 

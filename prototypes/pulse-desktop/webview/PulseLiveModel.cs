@@ -67,6 +67,7 @@ namespace CodexCompanion.PulseWebPreview {
         Guid id;if(!Guid.TryParse(task.Id,out id)||watched.Contains(task.Id))continue;
         rows.Add(Row(task,false,TasksState=="ready"));
       }
+      TokenTelemetrySnapshot highlightedTelemetry=SelectHighlightedTelemetry();
       return new PulseLiveSnapshot {
         schemaVersion=1,source="companion-live",sequence=++sequence,
         quotaState=QuotaState,tasksState=TasksState,
@@ -74,14 +75,23 @@ namespace CodexCompanion.PulseWebPreview {
         resetsAt=QuotaState=="ready"&&quota!=null&&quota.ResetsAtUtc!=DateTimeOffset.MinValue?quota.ResetsAtUtc.ToString("o"):null,
         quotaUpdatedAt=QuotaAt==DateTime.MinValue?null:QuotaAt.ToString("o"),
         tasksUpdatedAt=TasksAt==DateTime.MinValue?null:TasksAt.ToString("o"),
-        tasks=rows.ToArray(),notice=Notice
+        tasks=rows.ToArray(),notice=Notice,
+        telemetry=highlightedTelemetry==null?null:highlightedTelemetry.ToDto()
       };
+    }
+    TokenTelemetrySnapshot SelectHighlightedTelemetry() {
+      if(tasks==null||tasks.Tasks.Count==0)return null;
+      TaskSnapshot active=tasks.Tasks.FirstOrDefault(t=>t.Telemetry!=null&&(t.State==CodexTaskState.Running||t.State==CodexTaskState.NeedsAttention));
+      if(active!=null)return active.Telemetry;
+      TaskSnapshot latest=tasks.Tasks.Where(t=>t.Telemetry!=null).OrderByDescending(t=>t.ActivityAtUtc).FirstOrDefault();
+      return latest==null?null:latest.Telemetry;
     }
     static PulseLiveTask Row(TaskSnapshot task,bool isWatched,bool available) {
       available=available&&task.StateKnown;
       return new PulseLiveTask {id=task.Id,title=String.IsNullOrWhiteSpace(task.Title)?"未命名 Codex 任务":task.Title,
         state=!available?"unavailable":task.State==CodexTaskState.Running?"running":task.State==CodexTaskState.NeedsAttention?"attention":"completed",
-        detail=available?task.Detail:"暂不可用",watched=isWatched,canOpen=true};
+        detail=available?task.Detail:"暂不可用",watched=isWatched,canOpen=true,
+        tokPerSecond=task.Telemetry==null?(double?)null:Math.Round(task.Telemetry.TokensPerSecond,1)};
     }
   }
   internal sealed class PulseLiveSnapshot {
@@ -90,6 +100,7 @@ namespace CodexCompanion.PulseWebPreview {
     public string source,quotaState,tasksState,resetsAt,quotaUpdatedAt,tasksUpdatedAt,notice;
     public int? remaining;
     public PulseLiveTask[] tasks;
+    public object telemetry;
   }
-  internal sealed class PulseLiveTask {public string id,title,state,detail;public bool watched,canOpen;}
+  internal sealed class PulseLiveTask {public string id,title,state,detail;public bool watched,canOpen;public double? tokPerSecond;}
 }

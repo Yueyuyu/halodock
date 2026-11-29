@@ -143,7 +143,8 @@ namespace CodexQuotaOverlay
                 state,
                 detail,
                 activityAt,
-                stateKnown);
+                stateKnown,
+                log.Telemetry);
         }
 
         private static bool IsBackgroundThread(IDictionary<string, object> item)
@@ -318,6 +319,7 @@ namespace CodexQuotaOverlay
                     "{\"id\":\"running\",\"name\":\"运行任务\",\"preview\":\"\",\"cwd\":\"C:\\\\work\",\"path\":" + serializer.Serialize(runningPath) + ",\"updatedAt\":" + unix + ",\"ephemeral\":false,\"status\":{\"type\":\"notLoaded\"}}," +
                     "{\"id\":\"failed\",\"name\":\"失败任务\",\"preview\":\"\",\"cwd\":\"C:\\\\work\",\"path\":" + serializer.Serialize(failedPath) + ",\"updatedAt\":" + unix + ",\"ephemeral\":false,\"status\":{\"type\":\"notLoaded\"}}]}";
                 TaskListSnapshot snapshot = ParseResult(serializer.DeserializeObject(fixture), new TaskLogReader());
+                TokenTelemetrySelfTest.VerifyAll();
                 bool success = snapshot != null &&
                                snapshot.RunningCount == 1 &&
                                snapshot.AttentionCount == 1 &&

@@ -31,7 +31,12 @@ namespace CodexCompanion.PulseWebPreview {
           if(Double.IsNaN(fraction)||Double.IsInfinity(fraction)||fraction<0||fraction>1)continue;
           string reset=PulseUsageParser.Text(bucket,"resetTime");DateTimeOffset at;
           if(PulseUsageParser.Get(bucket,"resetTime")!=null&&(reset==null||!DateTimeOffset.TryParse(reset,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal,out at)))continue;
-          if(reset!=null) {at=DateTimeOffset.Parse(reset,System.Globalization.CultureInfo.InvariantCulture);if(at<=DateTimeOffset.UtcNow)continue;reset=at.ToUniversalTime().ToString("o");}
+          if(reset!=null) {
+            at=DateTimeOffset.Parse(reset,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal);
+            if(at.ToUniversalTime()==new DateTimeOffset(1970,1,1,0,0,0,TimeSpan.Zero)&&fraction>=1.0)reset=null;
+            else if(at<=DateTimeOffset.UtcNow)continue;
+            else reset=at.ToUniversalTime().ToString("o");
+          }
           string label=seconds==604800?"周":seconds==86400?"每日":seconds==2592000?"月":seconds%86400==0?(seconds/86400)+" 天":(seconds/3600)+" 小时";
           result.Add(new PulseQuotaWindow{label=name+" · "+label+"剩余",remaining=Math.Round(fraction*100,2),resetsAt=reset});
         }

@@ -20,22 +20,25 @@ namespace CodexQuotaOverlay
         public DateTimeOffset ActivityAtUtc { get; private set; }
         public DateTimeOffset LogUpdatedAtUtc { get; private set; }
         public long EventOffset { get; private set; }
+        public TokenTelemetrySnapshot Telemetry { get; private set; }
 
         public TaskLogResult(
             TaskLogState state,
             DateTimeOffset activityAtUtc,
             DateTimeOffset logUpdatedAtUtc,
-            long eventOffset)
+            long eventOffset,
+            TokenTelemetrySnapshot telemetry = null)
         {
             State = state;
             ActivityAtUtc = activityAtUtc;
             LogUpdatedAtUtc = logUpdatedAtUtc;
             EventOffset = eventOffset;
+            Telemetry = telemetry;
         }
 
         public static TaskLogResult Unknown
         {
-            get { return new TaskLogResult(TaskLogState.Unknown, DateTimeOffset.MinValue, DateTimeOffset.MinValue, -1); }
+            get { return new TaskLogResult(TaskLogState.Unknown, DateTimeOffset.MinValue, DateTimeOffset.MinValue, -1, null); }
         }
     }
 
@@ -104,11 +107,13 @@ namespace CodexQuotaOverlay
                     result = latest == null ? TaskLogResult.Unknown : AnalyzeEvent(path, latest);
                 }
 
+                TokenTelemetrySnapshot telemetry = CodexTelemetryParser.ReadTail(path);
                 result = new TaskLogResult(
                     result.State,
                     result.ActivityAtUtc,
                     new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
-                    result.EventOffset);
+                    result.EventOffset,
+                    telemetry);
 
                 CacheEntry updated = new CacheEntry
                 {
