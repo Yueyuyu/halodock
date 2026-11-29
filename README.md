@@ -10,7 +10,7 @@
 
 **简体中文** | [English](README_EN.md)
 
-[![Release](https://img.shields.io/badge/release-v1.2.0-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0)
+[![Release](https://img.shields.io/badge/release-v1.2.1-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#下载与安装)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#只读边界与隐私安全)
@@ -20,9 +20,9 @@
 
 <br>
 
-<img src="docs/images/pulse-desktop-showcase-v1.2.0.png" width="820" alt="Pulse Companion 桌面悬浮轨与 tok/s 遥测展开详情">
+<img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="Pulse Companion 桌面悬浮轨、双同心环额度与 tok/s 遥测展开详情">
 
-*左：Codex 展开态（周额度、单步 `tok/s`、趋势折线、上下文占用与缓存命中）；右：Antigravity 展开态（多模型组周期额度与 `tok/s` 遥测）。*
+*左：Codex 展开态（Plus 自动识别 `5h + 周` 双环与双栏进度、单步 `tok/s` 折线、上下文占用与缓存命中）；右：Antigravity 展开态（蓝底品牌图标、`Gemini` / `Claude and GPT` 多模型组自动追踪或固定外轨、紧凑 `166 tok/s` 与顶部排序按钮）。*
 
 </div>
 
@@ -30,35 +30,35 @@
 
 ## 核心亮点
 
-- **Pulse Desktop 纯黑实体浮条（Windows + macOS 双端统一）**
-  64px 极简纯黑竖向悬浮轨，悬停展开一体式气泡详情，支持左/右屏边缘贴边收起（自动贴边默认关闭，手动贴边随时可用）、点击图钉固定面板、超过 3 个已打开应用自动 3 项分页，透明预留区完全穿透桌面点击。
-- **外轨直出 `tok/s` 输出速率 + 气泡内完整上下文遥测**
-  在悬浮轨百分比下方紧贴一行脉冲绿速率（如 `63.0/s`、`148.2/s`），无需逐个点开详情即可一眼看清生成速度；即使当前没有运行中的对话，也会保留显示**最近一次对话**的速率。点开气泡可进一步查看本步输出与耗时、均值、峰值、近期趋势折线、上下文窗口占比与缓存命中率。
+- **Pulse Desktop 纯黑实体浮条与自定义拖拽排序（Windows + macOS 双端统一）**
+  64px 极简纯黑竖向悬浮轨，悬停展开一体式气泡详情，支持左/右屏边缘贴边收起（自动贴边默认关闭，手动贴边随时可用）、点击图钉固定面板、超过 3 个已打开应用自动 3 项分页，透明预留区完全穿透桌面点击；**长按任意应用图标 `0.35s` 即可上下拖拽重排顺序**（普通拖动仍照常移动整个浮窗，气泡右上角也提供 `↑ / ↓` 按钮兜底），排序偏好双端持久保存。
+- **双同心环多周期额度（5 小时 + 周）与多模型组自动追踪**
+  对同时具备短周期与长周期的应用（如 Antigravity 的 `5h + 周`、Codex Plus 的 `5h + 周`、Claude 的 `5h + 周`、Cursor 的 `Auto + API`）自动渲染**外环 + 内环双同心进度环**与两行清晰数值（如 `5h 78%` / `周 89%`），单窗口账号（如 Codex Pro、Grok Bot）保持简洁单环不变。Antigravity 默认自动聚焦当前剩余比例最低的模型组，也可在展开气泡中一键「固定到外轨」或恢复「外轨自动」。
+- **外轨直出完整 `tok/s` 输出速率 + 气泡内完整上下文遥测**
+  在悬浮轨下方紧贴一行完整单位的脉冲绿速率（`<100` 保留 1 位小数如 `66.2 tok/s`，`>=100` 自动取整如 `166 tok/s` 避免贴边；详情气泡保留完整小数），即使当前没有运行中的对话，也会保留显示**最近一次对话**的速率。点开气泡可进一步查看本步输出与耗时、均值、峰值、近期趋势折线、上下文窗口占比与缓存命中率。
 - **9 款主流 AI 桌面应用双端对齐**
   按实际打开的桌面窗口动态显隐，全面对齐 **Codex、Cursor、Claude、Grok Bot、Antigravity、ZCode、Kimi、豆包工作、WorkBuddy**；应用关闭自动隐藏对应条并暂停查询，不干扰桌面。
-- **Codex 任务关注与零打扰提醒**
-  支持最多 5 个「重点关注」对话持久化置顶；任务完成或等待批准/回复时触发系统通知，点击任意任务直接跳回对应 Codex 对话。
-- **100% 只读、零注入、无自建服务器**
-  不修改或注入任何宿主应用，不读取对话正文、提示词或第三方密码，所有查询本身不消耗模型额度。
+- **100% 只读、零注入、免密安全存储**
+  不修改或注入任何宿主应用，不读取对话正文、提示词或第三方密码，所有查询本身不消耗模型额度；Windows 使用当前用户 DPAPI，macOS 使用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储，更新或重装后不再反复弹出系统钥匙串密码窗。
 
 ---
 
 ## 下载与安装
 
-前往 **[v1.2.0 正式版发布页](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0)** 下载对应系统的安装包（历史版本 `v1.2.0-rc.1` 与 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
+前往 **[v1.2.1 正式版发布页](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)** 下载对应系统的安装包（历史版本 `v1.2.0`、`v1.2.0-rc.1` 与 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
 
 | 平台 | 推荐下载 | 架构与系统要求 | 安装后入口 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [Pulse-Companion-1.2.0-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.0/Pulse-Companion-1.2.0-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
-| **macOS** | [Pulse-Companion-1.2.0-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.0/Pulse-Companion-1.2.0-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
-| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.0/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
+| **Windows** | [Pulse-Companion-1.2.1-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
+| **macOS** | [Pulse-Companion-1.2.1-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
+| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
 
 <details>
 <summary><strong>安装说明与首次打开前的签名提示（展开查看）</strong></summary>
 
 - **Windows**：双击 `Setup.exe` 按当前用户安装，无需管理员权限、Git 或 Node.js。公开安装包采用官方品牌图标，不包含本机专用机器人资源。
 - **macOS**：打开 DMG 将 **Pulse Companion.app** 拖入「应用程序」，弹出镜像后从「应用程序」启动。它是独立原生 Swift/AppKit 宿主，并非上游 Pulse 的重新打包。
-- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.0/SHA256SUMS.txt) 核对 64 位哈希，详细校验步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
+- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) 核对 64 位哈希，详细校验步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
 
 </details>
 
@@ -84,8 +84,8 @@ Windows 与 macOS 公开版现已实现 9 款应用全量对齐，并严格如�
 ## 快速上手
 
 1. **打开常用 AI 桌面端**：启动已登录的 Codex、Antigravity、Cursor、Claude 或 Grok Bot，Pulse Companion 会自动在屏幕边缘展示对应的品牌环。
-2. **一眼查看额度与速度**：每个环下方直接显示剩余百分比（颜色随余量自动切换：绿 `>50%`、琥珀 `<=50%`、红 `<=25%`、深红 `0%`）；支持速率遥测的应用紧贴显示绿色 `xx.x/s`。
-3. **悬停查看详情或固定面板**：鼠标移到任意应用环即展开详情气泡，可点击「刷新」「贴边收起」或右上角图钉「固定面板」；在 Codex 详情中点击任务右侧星标即可加入「重点关注」（最多 5 项），点击任务行直接跳回原对话。
+2. **一眼查看双周期额度与完整速率**：双周期应用（如 Antigravity、Codex Plus、Claude、Cursor）自动以双同心环 + 两行标签（`5h 78%` / `周 89%`）展示，单窗口应用保持单环；支持速率遥测的应用紧贴显示完整单位的绿色 `tok/s`（`>=100` 自动取整如 `166 tok/s`，`<100` 保留小数如 `66.2 tok/s`）。
+3. **拖拽调序与悬停展开**：**长按任意应用图标 `0.35s`** 后上下拖动即可重排展示顺序（普通拖动仍移动整个浮窗）；悬停展开气泡后可点击「固定到外轨」切换 Antigravity 模型组、点击顶部 `↑ / ↓` 调序、点击图钉「固定面板」或在 Codex 中星标关注最多 5 项任务。
 4. **按需授权第三方额度**：公开版不会偷读其他桌面应用的登录态；对 Cursor / Claude / Grok Bot 可随时按需点击「使用官方网页登录」授权，对 Antigravity 使用已安装的官方 `agy CLI`，随时可点击「停止读取」并清除本机保存的凭据。
 
 <details>
@@ -101,7 +101,7 @@ Windows 与 macOS 公开版现已实现 9 款应用全量对齐，并严格如�
 
 - **零侵入**：不修改、不替换、不注入 Codex 或任何第三方应用安装目录与运行进程。
 - **不读对话内容**：`tok/s`、上下文窗口与缓存命中仅解析本地只读事件与 `gen_metadata` 中的纯数值计数字段，绝不读取聊天正文、代码片段或工具输出。
-- **安全凭据隔离**：公开版仅保存你主动通过官方网页授权给 Pulse Companion 的令牌（Windows 走 DPAPI 加密，macOS 走系统 Keychain），禁止重定向泄露 Cookie/Bearer，不上传任何遥测或账户数据到第三方服务器。
+- **安全凭据隔离**：公开版仅保存你主动通过官方网页授权给 Pulse Companion 的令牌（Windows 走当前用户 DPAPI，macOS 走当前用户 `0700`/`0600` 私有目录 AES-GCM 密封存储，无需反复输入钥匙串密码），禁止重定向泄露 Cookie/Bearer，不上传任何遥测或账户数据到第三方服务器。
 - **不消耗模型额度**：所有额度轮询与本地遥测均为只读查询，不会发起任何模型推理请求。
 
 ---

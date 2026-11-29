@@ -6,6 +6,26 @@
 
 暂无其他变更。
 
+## [1.2.1] - 2026-11-29
+
+双端视觉精修与多周期交互升级：彻底消除 macOS 钥匙串密码连环弹窗、修复双端 Antigravity 品牌图标色偏、引入 `5h + 周` 双同心环与多模型组切换，以及支持 `0.35s` 长按拖拽调整应用顺序。
+
+### 新增
+
+- **双端双同心环多周期额度（5 小时 + 周）**：
+  - Codex 不再丢弃 5 小时窗口，按服务端实际返回自适应呈现（Plus 自动展示 `5h + 周` 外环/内环与气泡双栏进度，Pro 单窗口保持简洁单环不变）；
+  - Antigravity、Claude 与 Cursor 等多周期应用自动渲染双同心环与两行清晰占比（`5h xx%` / `周 xx%`），自动高亮更紧缺的瓶颈周期；
+  - Antigravity 外轨默认自动聚焦当前剩余比例最低的模型组（`Gemini` 或 `Claude and GPT`），并在展开气泡中提供一键「固定到外轨 / 外轨自动」切换（跨重启持久化）。
+- **双端应用顺序自由重排**：
+  - 长按外轨任意应用图标 `0.35s`（带高亮微缩放与触觉反馈）即可上下实时拖拽换位，采用越过相邻槽位中线防回弹算法，普通拖动仍照常移动整个浮窗互不冲突；
+  - 展开气泡标题栏同步提供 `↑ / ↓` 排序微按钮兜底，排序偏好双端持久保存。
+
+### 修复与优化
+
+- **彻底移除 macOS 登录钥匙串连环密码弹窗**：将 macOS 官方网页授权凭据库从旧版登录钥匙串 `SecItem*` 迁至当前用户私有目录（`0700`/`0600` 权限 + `CryptoKit` AES-GCM 密封存储），避免临时签名应用在启动或升级后反复弹窗索要系统密码。
+- **双端修复 Antigravity 图标偏红失真**：统一替换为蓝底主调纯径向渐变 SVG（下身与双腿高亮 Google 蓝，左上柔绿、顶峰暖黄、右上点缀珊瑚红，无滤镜偏移）。
+- **外轨完整 `tok/s` 单位与防贴边留白**：外轨统一完整展示 `tok/s` 单位，并在 `>= 100` 时自动取整（如 `166 tok/s`，详情气泡保留 `165.8 tok/s`），同步微收字号并在末项带速率时增加 `4pt` 底部圆弧留白，消除贴边感。
+
 ## [1.2.0] - 2026-11-29
 
 Windows x64 与 macOS Universal 双端正式对齐版本：统一 Pulse Desktop 悬浮交互、9 款 AI 应用清单以及 Codex / Antigravity 只读 `tok/s` 与上下文遥测。
@@ -116,7 +136,8 @@ Windows x64 与 macOS Universal 双端正式对齐版本：统一 Pulse Desktop 
 - 提供一次安装、开机自启、幂等修复、卸载和严格实时验证脚本。
 - 保持与 Codex 的外置只读边界，不修改 Codex、不创建任务、不发送模型请求。
 
-[Unreleased]: https://github.com/Yueyuyu/pulse-companion/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Yueyuyu/pulse-companion/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Yueyuyu/pulse-companion/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0
 [1.2.0-rc.1]: https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0-rc.1
 [1.1.0]: https://github.com/Yueyuyu/pulse-companion/compare/v1.0.0...v1.1.0
