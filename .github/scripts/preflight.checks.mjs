@@ -86,3 +86,16 @@ test('多个静态脚本分别检查，不把整个命令误当文件名', () =>
   failed(check('check', '--staged'), /missing\.mjs/);
   write('missing.mjs', ''); git('add', '.'); assert.equal(check('check', '--staged').status, 0);
 }));
+
+test('平台程序检查按当前系统执行，未配置平台回退到默认 programChecks', () => fixture(({ write, git, check }) => {
+  write('.github/preflight.json', JSON.stringify({
+    version: 1,
+    checks: [['node', '-e', 'process.exit(0)']],
+    programChecks: [['node', '-e', 'process.exit(9)']],
+    platformProgramChecks: { [process.platform]: [['node', '-e', 'process.exit(0)']] },
+    packageScripts: ['package.json']
+  }));
+  write('script.mjs', '// platform check\n'); git('add', '.');
+  const ok = check('verify', '--staged');
+  assert.equal(ok.status, 0, ok.stderr);
+}));

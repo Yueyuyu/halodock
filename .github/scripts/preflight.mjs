@@ -131,8 +131,10 @@ function verify(snapshot) {
     (!documentation.runtimeDocuments?.includes(name) && (documentation.files?.includes(name) ||
     (documentation.rootMarkdown && /^[^/]+\.md$/.test(name)) ||
     (name.endsWith('.md') && documentation.markdownDirectories?.some(directory => name.startsWith(directory))))));
-  const checks = [...config.checks, ...(maintenance ? [] : config.programChecks || [])];
-  if (!maintenance && !config.programChecks?.length) fail('未配置程序检查，不能签发程序改动的验证记录');
+  const platformChecks = config.platformProgramChecks?.[process.platform];
+  const programChecks = Array.isArray(platformChecks) ? platformChecks : (config.programChecks || []);
+  const checks = [...config.checks, ...(maintenance ? [] : programChecks)];
+  if (!maintenance && !programChecks.length) fail('未配置程序检查，不能签发程序改动的验证记录');
   fs.rmSync(receiptPath(snapshot), { force: true });
   for (const [command, ...args] of checks) run(command, args);
   cleanFor(snapshot);
