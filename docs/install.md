@@ -1,6 +1,6 @@
 # 安装 Pulse Companion
 
-Windows 安装程序与 Mac 磁盘镜像来自同一份 Companion 源码，各自使用原生桌面宿主。本文适用于 [1.2.0-rc.1 品牌图标公开预览](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0-rc.1)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
+Windows 安装程序与 Mac 磁盘镜像来自同一份 Companion 源码，各自使用原生桌面宿主。本文适用于 [v1.2.0 正式版](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
 
 ## 先选文件
 
@@ -46,8 +46,8 @@ shasum -a 256 Pulse-Companion-1.2.0-macOS-universal.dmg
 ## macOS：安装和使用
 
 1. 打开 `…-macOS-universal.dmg`，将 **Pulse Companion.app** 拖入「应用程序」。复制完成后弹出磁盘镜像，再从「应用程序」启动，不在只读镜像中长期运行。
-2. 打开并登录官方 Codex 桌面端（部分版本的应用文件名为 ChatGPT.app），点击菜单栏里的 Pulse Companion 查看周额度和最近的任务。它按应用身份识别正在运行的桌面端，使用随应用提供的命令行组件，不要求单独安装 CLI。此版只读取 Codex；Windows 支持的其他产品额度不会出现在 Mac 中。
-3. 需要提醒时在 Companion 中启用通知，并在「系统设置 → 通知」允许提示。任务行可打开原 Codex 对话。Mac 端不要求输入 Codex 密码。
+2. 打开已登录的桌面端 AI 应用（Codex、Antigravity、Cursor、Claude、Grok Bot 等），桌面边缘会自动出现纯黑悬浮轨，也可在顶部菜单栏切换查看。Codex 与 Antigravity 会在外轨和详情气泡中自动显示实时与最近一次的只读 `tok/s` 输出速率、上下文占比与缓存命中率；Cursor、Claude、Grok Bot 经你主动点击「使用官方网页登录」授权后只读查询，凭据保存在系统 Keychain，随时可停止读取并清除。
+3. 需要提醒时在 Companion 中启用通知，并在「系统设置 → 通知」允许提示。任务行可打开原 Codex 对话。Mac 端不要求输入 Codex 密码，也不提取第三方桌面应用会话。
 4. 更新前先从菜单栏退出 Companion，再用新版 DMG 替换同名 .app。卸载时退出应用，将「应用程序」内的 Pulse Companion 移到废纸篓。两端设置独立，不建议跨系统直接复制个人配置。
 
 ## 仍然看不到额度？

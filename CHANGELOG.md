@@ -6,6 +6,25 @@
 
 暂无其他变更。
 
+## [1.2.0] - 2026-11-29
+
+Windows x64 与 macOS Universal 双端正式对齐版本：统一 Pulse Desktop 悬浮交互、9 款 AI 应用清单以及 Codex / Antigravity 只读 `tok/s` 与上下文遥测。
+
+### 新增
+
+- **macOS 原生 Pulse Desktop 桌面悬浮轨**：新增原生无焦点 `NSPanel` 悬浮浮窗，1:1 复刻 64px 纯黑竖向胶囊、一体式气泡尖角、自动贴边（默认关闭）与手动贴边收起、320ms 离开宽限、斜向防误切、透明区穿透以及 4 至 9 款应用自动 3 项分页。
+- **双端只读 `tok/s` 输出速率与上下文遥测（Codex + Antigravity）**：
+  - 外轨百分比下方紧贴一行脉冲绿速率（如 `63.0/s`、`148.2/s`），空闲时保留展示最近一次对话速率；
+  - 气泡内新增可展开遥测区，展示本步输出与耗时、均值、峰值、近期趋势折线、上下文窗口占比与缓存命中率；
+  - Codex 仅解析本地会话尾部数值事件；Antigravity 在 macOS 使用只读 SQLite3、在 Windows 使用零外部 DLL 的纯 C# 只读 SQLite3+WAL 页扫描器（并支持 `usage-history-cache.json` 兜底），均只读 `gen_metadata` 纯数值字段，不读取聊天内容或凭据。
+- **macOS 端 9 应用全量对齐**：在 macOS 端补齐 Cursor（PKCE 官方网页只读授权）、Claude（本机回环 OAuth 仅 `user:profile` + 刷新令牌）、Grok Bot、Antigravity（官方 `agy CLI` 自动透传 macOS 系统代理），以及 ZCode、Kimi、豆包工作、WorkBuddy 窗口识别与品牌图标。
+- **文档与工程门禁**：重构中英双语 `README.md` / `README_EN.md` 并配高清展示图；`preflight` 支持 macOS 平台原生程序检查（`bash macos/test.sh`）。
+
+### 修复
+
+- **Antigravity 满额未计时窗口（`1970-01-01T00:00:00Z`）**：双端统一兼容官方 `agy CLI` 对满额（100%）尚未开始计时模型组返回的 Unix epoch 0 占位时间，展示为「满额，开始使用后计时」，同时继续严格过滤真正过期的历史读数。
+- **macOS 浮窗底部按钮命中与悬停收起**：改用 AppKit 实测真实气泡几何矩形并让短气泡紧凑贴合内容，彻底修复鼠标移向底部「刷新」按钮时提前收起和点击穿透问题，并通过 `FirstMouseHostingView` 实现非激活首击响应。
+
 ## [1.2.0-rc.1] - 2026-11-26
 
 首个同时提供 Windows Setup EXE 和本项目原生 macOS 通用 DMG 的公开预览。应用内显示的产品版本为 `1.2.0`。Windows 未做发行签名，Mac 未做 Developer ID 签名和苹果公证；本次不是稳定版。
@@ -97,7 +116,8 @@
 - 提供一次安装、开机自启、幂等修复、卸载和严格实时验证脚本。
 - 保持与 Codex 的外置只读边界，不修改 Codex、不创建任务、不发送模型请求。
 
-[Unreleased]: https://github.com/Yueyuyu/pulse-companion/compare/v1.2.0-rc.1...HEAD
+[Unreleased]: https://github.com/Yueyuyu/pulse-companion/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0
 [1.2.0-rc.1]: https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.0-rc.1
 [1.1.0]: https://github.com/Yueyuyu/pulse-companion/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.0.0
