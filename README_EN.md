@@ -22,7 +22,7 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 <img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="Pulse Companion floating rail, dual concentric quota rings, and expanded tok/s telemetry">
 
-*Left: Codex expanded bubble (auto-detected 5h + weekly dual rings for Plus, step `tok/s` sparkline, context usage & cache hit). Right: Antigravity expanded bubble (blue-dominant icon, auto/pinned model groups, compact `166 tok/s`, and header reorder controls).*
+*Left: Codex expanded bubble (dual rings, speed sparkline, context & cache hit). Right: Antigravity expanded bubble (model-group pin, outer-rail speed & reorder controls).*
 
 </div>
 
@@ -30,18 +30,14 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 ## Highlights
 
-- **Original Living Brand Marks & 6-State Motion (Windows + macOS, 100% MIT Original)**
-  Preserves instant brand recognition across all 9 providers (including Claude's warm terracotta `#E07A5F` and Antigravity's blue-dominant multi-radial arch) while animating each icon around its native geometry: **Codex knot speed-coupled rotation, Antigravity zero-G hover & lift sparks, Grok diagonal orbital comet, and Claude sunburst spin**. Clearly differentiates **idle, working (`tok/s` velocity-coupled), thinking (3 white dots), attention (macOS Dock gentle bounce + outer-rim 2 o'clock amber dot `#FFC226`), celebrating (2.6s transient micro-stars), and spent** — with Reduce Motion compliance, zero-CPU sleep when docked/offline, and a persistent **Icon Motion** toggle in the bubble and menus.
-- **Unified Pure-Black Floating Rail & Drag-to-Reorder (Windows + macOS)**
-  A sleek 64px vertical floating rail with hover-to-expand bubbles, edge docking (auto-dock off by default; manual dock always available), pin-to-keep-open toggle, 3-per-page pagination, and click-through transparent regions. **Long-press any app icon for `0.35s`** to drag and reorder apps vertically (normal drags still move the floating window with zero conflict; `↑ / ↓` buttons in the bubble header provide one-click fallback).
-- **Dual Concentric Quota Rings (5h + Weekly) & Auto Model-Group Focus**
-  Apps with both short and long quota windows (Antigravity `5h + weekly`, Codex Plus `5h + weekly`, Claude `5h + weekly`, Cursor `Auto + API`) automatically render **concentric outer + inner rings** with clear two-line labels (`5h 78%` / `周 89%`), while single-window plans (Codex Pro, Grok Bot) stay crisp single-ring. Antigravity automatically surfaces whichever model group (`Gemini` or `Claude and GPT`) has the lowest remaining headroom, with one-click pinning in the expanded bubble.
-- **Full-Unit Outer-Rail `tok/s` + Expandable Context & Cache Telemetry**
-  Shows a compact green generation speed line with the full `tok/s` unit (`66.2 tok/s` under 100, cleanly rounded `166 tok/s` at `>=100` to keep generous side margins on the 64px pill; full decimals always shown in the bubble) — retaining the **most recent conversation's speed** even while idle.
-- **Full 9-App Parity Across Windows & macOS**
-  Dynamically shows only currently open desktop apps across **Codex, Cursor, Claude, Grok Bot, Antigravity, ZCode, Kimi, Doubao Work, and WorkBuddy**.
-- **Strictly Read-Only, Zero Injection, Zero Password Prompts**
-  Never modifies or injects into host apps, never reads chat/prompt text, and never consumes model quota. Opt-in web tokens are sealed locally with Windows DPAPI or macOS user-private (`0700`/`0600`) `CryptoKit` AES-GCM storage so ad-hoc macOS upgrades never trigger repetitive Keychain password dialogs.
+| Feature | Summary |
+| :--- | :--- |
+| **Living Brand Marks** | Keeps all 9 authentic brand icons unmistakable, animating with `tok/s` and task state (gentle bounce + outer amber dot when attention is needed); one-click toggle. |
+| **Floating Rail & Reorder** | Sleek 64px vertical pill with hover bubbles, edge docking, pagination, and `0.35s` long-press vertical drag-to-reorder. |
+| **Dual Quota Rings** | Concentric `5h + weekly` rings for multi-window plans and crisp single rings for Pro/Grok; Antigravity auto-tracks the lowest model group with optional pinning. |
+| **Live `tok/s` Telemetry** | Compact generation speed right on the rail, plus average/peak sparkline, context occupancy, and cache hit ratio inside the bubble. |
+| **9-App Parity** | Automatically shows open windows across Codex, Antigravity, Cursor, Claude, Grok Bot, ZCode, Kimi, Doubao Work, and WorkBuddy on Windows & macOS. |
+| **100% Read-Only** | Zero injection, zero chat reading, zero quota spend; locally sealed opt-in tokens with no repetitive macOS Keychain password prompts. |
 
 ---
 
@@ -85,19 +81,19 @@ Both Windows and macOS public builds now share the exact same 9-app roster and t
 
 ## Quick Start
 
-1. **Launch your AI desktop app**: Open Codex, Antigravity, Cursor, Claude, or Grok Bot. Pulse Companion detects open desktop windows automatically.
-2. **Monitor dual-window quotas & full-unit speed**: Multi-window apps display concentric outer/inner rings with two-line percentages (`5h` + weekly), while single-window apps stay single-ring; Codex and Antigravity show compact green `tok/s` right underneath (`166 tok/s` for `>=100`, `66.2 tok/s` under 100).
-3. **Drag to reorder & hover for details**: **Long-press any icon for `0.35s`** to reorder apps vertically without conflicting with window dragging, or use the header `↑ / ↓` buttons. Hover any ring to inspect all quota groups (and pin a preferred Antigravity group), refresh, dock, or star up to 5 Codex tasks.
-4. **Opt-in web authorization**: Public builds never extract credentials from third-party apps. Authorize Cursor, Claude, or Grok Bot via official web login whenever you choose, or click **Stop Reading** at any time to revoke and wipe local storage.
+1. **Open your AI desktop app**: Launch Codex, Antigravity, Cursor, Claude, or Grok Bot and its brand ring appears automatically.
+2. **Hover for details**: Inspect dual-window quotas, pin an Antigravity model group, check speed sparklines, or toggle **Auto-Dock** and **Icon Motion**.
+3. **Drag to reorder**: Long-press any icon for `0.35s` to drag vertically, or click `↑ / ↓` in the bubble header.
+4. **Opt-in authorization**: Third-party quotas are strictly opt-in via official login or `agy CLI`, and can be revoked anytime.
 
 ---
 
 ## Read-Only & Privacy Guarantees
 
-- **Zero modification or injection**: Never alters Codex or any third-party application bundle, storage, or running process.
-- **No prompt or chat reading**: Telemetry parses only numeric counters and timestamps from local read-only rollout tails and Antigravity `gen_metadata` records.
-- **Isolated credential storage**: Opt-in web tokens are sealed locally with Windows DPAPI or macOS user-private (`0700`/`0600`) `CryptoKit` AES-GCM files (no repetitive macOS Keychain password prompts) using redirect-blocked HTTPS clients and strict host allowlists.
-- **Zero quota consumption**: Polling and local telemetry never send model inference requests.
+- **Zero injection**: Never alters any host app bundle, storage, or running process.
+- **No content reading**: Parses only numeric counters and timestamps — never chat text or code.
+- **Zero quota spend**: All queries are strictly read-only and never trigger model inference.
+- **Local encrypted storage**: Opt-in tokens stay locally sealed (Windows DPAPI / macOS AES-GCM) and are never uploaded.
 
 ---
 
