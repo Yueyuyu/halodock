@@ -65,6 +65,7 @@ namespace CodexQuotaOverlay
             dto["contextWindowTokens"] = ContextWindowTokens.HasValue ? (object)ContextWindowTokens.Value : null;
             dto["cachedInputTokens"] = CachedInputTokens.HasValue ? (object)CachedInputTokens.Value : null;
             dto["totalInputTokens"] = TotalInputTokens.HasValue ? (object)TotalInputTokens.Value : null;
+            dto["updatedAtMs"] = (long)Math.Round((UpdatedAtUtc - new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero)).TotalMilliseconds);
             return dto;
         }
 

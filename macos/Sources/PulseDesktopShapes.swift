@@ -14,6 +14,7 @@ enum PulseTokens {
     static let amber = Color(red: 1, green: 0.76, blue: 0.15)                    // #FFC226
     static let red = Color(red: 1, green: 0.31, blue: 0.26)                      // #FF4F42
     static let spent = Color(red: 0.85, green: 0.09, blue: 0.13)                 // #D91721
+    static let claude = Color(red: 224.0 / 255, green: 122.0 / 255, blue: 95.0 / 255) // #E07A5F
 
     static func color(for tone: PulseQuotaTone) -> Color {
         switch tone {
@@ -346,7 +347,7 @@ struct PulseAppBrandGlyph: View {
         case .cursor:
             CursorBrandGlyph(size: size, tint: tint)
         case .claude:
-            ClaudeBrandGlyph(size: size, tint: tint)
+            ClaudeBrandGlyph(size: size, tint: muted ? PulseTokens.muted : PulseTokens.claude)
         case .grokBot:
             GrokBrandGlyph(size: size, tint: tint)
         case .kimi:

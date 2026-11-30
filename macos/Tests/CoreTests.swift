@@ -481,6 +481,37 @@ enum CoreTests {
             attached: false, hasPager: false
         )
         try check(dualLayout.railHeight == 22 + 72 + 18 + 84 + 18 + 58 + 22, "dual-ring + speed layout height exact")
+
+        // Living Brand Marks (Plan 1) mood resolution & kinematics verification
+        let freshTel = ThreadTelemetry(
+            tokensPerSecond: 165.9, averageTokensPerSecond: 147.4, peakTokensPerSecond: 210.0,
+            lastOutputTokens: 1200, lastStepDuration: 7.2, recentSpeeds: [140.0, 165.9],
+            contextUsedTokens: 100000, contextWindowTokens: 512000, cachedInputTokens: 80000,
+            reasoningOutputTokens: nil, updatedAt: now.addingTimeInterval(-8)
+        )
+        let staleTel = ThreadTelemetry(
+            tokensPerSecond: 120.0, averageTokensPerSecond: 120.0, peakTokensPerSecond: 120.0,
+            lastOutputTokens: 800, lastStepDuration: 6.6, recentSpeeds: [120.0],
+            contextUsedTokens: nil, contextWindowTokens: nil, cachedInputTokens: nil,
+            reasoningOutputTokens: nil, updatedAt: now.addingTimeInterval(-120)
+        )
+        try check(PulseBrandMotionKinematics.resolveMood(muted: true, quotaState: .ready, outerRemaining: 80, hasAttentionTask: true, hasRunningTask: true, isCelebrating: true, telemetry: freshTel, now: now) == .offline, "offline overrides all")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 0, hasAttentionTask: true, hasRunningTask: true, isCelebrating: true, telemetry: freshTel, now: now) == .attention, "attention beats celebrating/working/spent")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 80, hasAttentionTask: false, hasRunningTask: false, isCelebrating: true, telemetry: nil, now: now) == .celebrating, "celebrating resolved")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .loading, outerRemaining: nil, hasAttentionTask: false, hasRunningTask: false, isCelebrating: false, telemetry: nil, now: now) == .thinking, "loading resolves to thinking")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 78, hasAttentionTask: false, hasRunningTask: false, isCelebrating: false, telemetry: freshTel, now: now) == .working, "fresh telemetry enters working")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 78, hasAttentionTask: false, hasRunningTask: false, isCelebrating: false, telemetry: staleTel, now: now) == .idle, "stale telemetry relaxes to idle")
+        try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 0, hasAttentionTask: false, hasRunningTask: false, isCelebrating: false, telemetry: nil, now: now) == .spent, "zero remaining enters spent")
+
+        let attnPeak = PulseBrandMotionKinematics.sample(appID: .antigravity, mood: .attention, speedTps: nil, time: 0.42, motionEnabled: true)
+        try check(attnPeak.showOuterAttentionDot && attnPeak.offsetY < -0.15 && attnPeak.whiteBloomAlpha > 0.1, "attention Dock bounce peak lifts with white bloom and outer amber dot")
+        let attnReduced = PulseBrandMotionKinematics.sample(appID: .codex, mood: .attention, speedTps: nil, time: 0.42, motionEnabled: false)
+        try check(attnReduced.showOuterAttentionDot && attnReduced.offsetY == 0 && attnReduced.rotationDegrees == 0, "reduced motion preserves static outer attention dot with zero motion")
+        let codexSlow = PulseBrandMotionKinematics.sample(appID: .codex, mood: .working, speedTps: 30, time: 1.0, motionEnabled: true)
+        let codexFast = PulseBrandMotionKinematics.sample(appID: .codex, mood: .working, speedTps: 180, time: 1.0, motionEnabled: true)
+        try check(codexFast.rotationDegrees > codexSlow.rotationDegrees && codexFast.showWorkingSparks && !codexSlow.showWorkingSparks, "Codex rotation & sparks scale with real tok/s")
+        let grokWork = PulseBrandMotionKinematics.sample(appID: .grokBot, mood: .working, speedTps: 90, time: 1.0, motionEnabled: true)
+        try check(grokWork.grokCometAngle != nil, "Grok Bot renders orbital comet")
     }
 
     static func transportTest(executable: URL) throws {

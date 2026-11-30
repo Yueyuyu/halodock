@@ -20,13 +20,27 @@ private struct PulseQuotaRingView: View {
     let appID: PulseAppID
     let remaining: Int?
     let secondaryRemaining: Int?
-    let mutedIcon: Bool
+    let mood: PulseBrandMood
+    let speedTps: Double?
+    let motionEnabled: Bool
+    let isWindowActive: Bool
 
-    init(appID: PulseAppID, remaining: Int?, secondaryRemaining: Int? = nil, mutedIcon: Bool) {
+    init(
+        appID: PulseAppID,
+        remaining: Int?,
+        secondaryRemaining: Int? = nil,
+        mood: PulseBrandMood = .idle,
+        speedTps: Double? = nil,
+        motionEnabled: Bool = true,
+        isWindowActive: Bool = true
+    ) {
         self.appID = appID
         self.remaining = remaining
         self.secondaryRemaining = secondaryRemaining
-        self.mutedIcon = mutedIcon
+        self.mood = mood
+        self.speedTps = speedTps
+        self.motionEnabled = motionEnabled
+        self.isWindowActive = isWindowActive
     }
 
     private var primaryTone: PulseQuotaTone { PulseQuotaTone.from(remaining: remaining) }
@@ -64,8 +78,15 @@ private struct PulseQuotaRingView: View {
                         .frame(width: 28, height: 28)
                 }
 
-                PulseAppBrandGlyph(appID: appID, size: 14, muted: mutedIcon)
-                    .frame(width: 22, height: 22)
+                PulseLivingBrandMarkView(
+                    appID: appID,
+                    glyphSize: 14,
+                    containerSize: 22,
+                    mood: mood,
+                    speedTps: speedTps,
+                    motionEnabled: motionEnabled,
+                    isWindowActive: isWindowActive
+                )
             } else {
                 Circle()
                     .stroke(PulseTokens.track, lineWidth: 4)
@@ -77,8 +98,23 @@ private struct PulseQuotaRingView: View {
                         .rotationEffect(.degrees(-90))
                         .frame(width: 36, height: 36)
                 }
-                PulseAppBrandGlyph(appID: appID, size: 16, muted: mutedIcon)
-                    .frame(width: 28, height: 28)
+                PulseLivingBrandMarkView(
+                    appID: appID,
+                    glyphSize: 16,
+                    containerSize: 28,
+                    mood: mood,
+                    speedTps: speedTps,
+                    motionEnabled: motionEnabled,
+                    isWindowActive: isWindowActive
+                )
+            }
+
+            if mood == .attention {
+                PulseOuterAttentionDot(
+                    isDual: isDual,
+                    motionEnabled: motionEnabled,
+                    isWindowActive: isWindowActive
+                )
             }
         }
         .frame(width: 40, height: 40)
@@ -313,12 +349,11 @@ private struct PulseDesktopDockView: View {
 
             ForEach(Array(visiblePageApps.enumerated()), id: \.element) { index, appID in
                 let slot = layout.slots[min(index, layout.slots.count - 1)]
-                let snap = model.snapshot(for: appID)
                 let display = model.railDisplay(for: appID)
                 let tel = model.telemetry(for: appID)
                 let tone = PulseQuotaTone.from(remaining: display.outer?.remaining)
-                let mutedIcon = (appID == .codex && (!model.connected || model.paused))
-                    || (appID != .codex && snap.readMode == .off)
+                let mood = model.brandMood(for: appID)
+                let isWindowActive = model.floatingVisible && dock.mode != .docked
 
                 let isReordering = (dock.reorderingApp == appID)
 
@@ -327,7 +362,10 @@ private struct PulseDesktopDockView: View {
                         appID: appID,
                         remaining: display.outer?.remaining,
                         secondaryRemaining: display.inner?.remaining,
-                        mutedIcon: mutedIcon
+                        mood: mood,
+                        speedTps: tel?.tokensPerSecond,
+                        motionEnabled: model.floatingLivingMotion,
+                        isWindowActive: isWindowActive
                     )
                     if let outer = display.outer, let inner = display.inner {
                         let innerTighter = inner.remaining < outer.remaining
@@ -484,21 +522,39 @@ private struct PulseDesktopDockView: View {
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 0) {
-                    // 自动贴边开关（与 Windows Pulse 同步，默认关闭）
-                    HStack {
-                        Text("自动贴边")
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(PulseTokens.muted)
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { model.floatingAutoDock },
-                            set: { newValue in
-                                if newValue != model.floatingAutoDock { model.toggleFloatingAutoDock() }
-                            }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                        .tint(PulseTokens.green)
+                    // 自动贴边 & 活体品牌图标动效开关（与 Windows Pulse 同步）
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("自动贴边")
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(PulseTokens.muted)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.floatingAutoDock },
+                                set: { newValue in
+                                    if newValue != model.floatingAutoDock { model.toggleFloatingAutoDock() }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            .tint(PulseTokens.green)
+                        }
+
+                        HStack {
+                            Text("图标动效")
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(PulseTokens.muted)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.floatingLivingMotion },
+                                set: { newValue in
+                                    if newValue != model.floatingLivingMotion { model.toggleFloatingLivingMotion() }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            .tint(PulseTokens.green)
+                        }
                     }
                     .padding(.bottom, 12)
 
@@ -1992,6 +2048,11 @@ final class FloatingWindowController: NSObject {
         autoDockItem.state = dashboard.floatingAutoDock ? .on : .off
         menu.addItem(autoDockItem)
 
+        let motionItem = NSMenuItem(title: "图标动效", action: #selector(handleToggleLivingMotion), keyEquivalent: "")
+        motionItem.target = self
+        motionItem.state = dashboard.floatingLivingMotion ? .on : .off
+        menu.addItem(motionItem)
+
         let topItem = NSMenuItem(title: "始终置顶", action: #selector(handleToggleTop), keyEquivalent: "")
         topItem.target = self
         topItem.state = dashboard.floatingAlwaysOnTop ? .on : .off
@@ -2028,6 +2089,7 @@ final class FloatingWindowController: NSObject {
     }
     @objc private func handleDockToEdge() { dockToEdge() }
     @objc private func handleToggleAutoDock() { dashboard.toggleFloatingAutoDock() }
+    @objc private func handleToggleLivingMotion() { dashboard.toggleFloatingLivingMotion() }
     @objc private func handleToggleTop() { dashboard.toggleFloatingAlwaysOnTop() }
     @objc private func handleResetPosition() { dashboard.requestResetFloatingPosition() }
     @objc private func handleHideFloating() { dashboard.toggleFloatingVisible() }

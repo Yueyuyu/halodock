@@ -3,6 +3,8 @@ import { quotaTone, quotaValue } from './model.js';
 
 const PINNED_GROUPS_KEY = 'pulse.pinnedQuotaGroups.v1';
 const APP_ORDER_KEY = 'pulse.appOrder.v1';
+const LIVING_MOTION_KEY = 'pulse.livingMotion.v1';
+const TELEMETRY_ACTIVE_FRESHNESS_MS = 30000;
 const REORDER_HOLD_MS = 350;
 const REORDER_MOVE_TOLERANCE = 6;
 
@@ -29,6 +31,7 @@ export function sanitizeTelemetry(raw) {
     contextWindowTokens: finite(raw.contextWindowTokens, 1, 1e9),
     cachedInputTokens: finite(raw.cachedInputTokens, 0, 1e9),
     totalInputTokens: finite(raw.totalInputTokens, 1, 1e9),
+    updatedAtMs: finite(raw.updatedAtMs, 1e12, 1e16),
   };
 }
 
@@ -122,6 +125,47 @@ export function saveAppOrder(ids) {
   } catch {
     // 忽略只读或受限环境
   }
+}
+
+export function loadLivingMotion() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return true;
+    const raw = window.localStorage.getItem(LIVING_MOTION_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveLivingMotion(enabled) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(LIVING_MOTION_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // 忽略只读或受限环境
+  }
+}
+
+export function resolveLivingBrandMood({ entry, outerRemaining, baseMood = 'idle', celebrating = false, nowMs = Date.now() }) {
+  if (!entry) return 'offline';
+  const tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
+  const muted = entry.readMode === 'off'
+    || (entry.id === 'codex' && (entry.quotaState === 'signed-out' || entry.quotaState === 'error'))
+    || (entry.quotaState === 'signed-out' && entry.taskState === 'unsupported');
+  if (muted) return 'offline';
+  if (baseMood === 'attention' || tasks.some(task => task.state === 'attention')) return 'attention';
+  if (celebrating) return 'celebrating';
+  if (entry.quotaState === 'loading' || entry.quotaState === 'authorizing' || entry.taskState === 'loading') return 'thinking';
+  const tel = entry.telemetry;
+  const telemetryFresh = Boolean(
+    tel && typeof tel.tokensPerSecond === 'number' && tel.tokensPerSecond > 0 &&
+    typeof tel.updatedAtMs === 'number' && Number.isFinite(tel.updatedAtMs) &&
+    (nowMs - tel.updatedAtMs) >= -5000 && (nowMs - tel.updatedAtMs) <= TELEMETRY_ACTIVE_FRESHNESS_MS
+  );
+  if (baseMood === 'working' || tasks.some(task => task.state === 'running') || telemetryFresh) return 'working';
+  if (entry.quotaState === 'ready' && outerRemaining === 0) return 'spent';
+  return 'idle';
 }
 
 export function applyAppOrder(entries, orderIds) {

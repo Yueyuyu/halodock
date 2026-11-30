@@ -26,9 +26,107 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="critical"] { stroke:var(--pd-red); }
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="spent"] { stroke:var(--pd-spent); }
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="unknown"] { stroke:var(--pd-muted); }
-[data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot-host,
-[data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot,
+[data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot { width:22px !important; height:22px !important; }
 [data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot img { width:14px !important; height:14px !important; }
+/* Claude 采用暖陶土标志色 #E07A5F，一眼区分于纯白单色品牌图标 */
+[data-ui-system="pulse-desktop"] [data-application="claude"] { --pd-brand-filter:brightness(0) saturate(100%) invert(58%) sepia(39%) saturate(724%) hue-rotate(326deg) brightness(95%) contrast(88%); }
+/* 活体品牌图腾（方案 1）：覆盖全部 9 应用 6 态 + A 原生轻跃与外环 2 点钟暖黄呼吸点 #FFC226 */
+[data-ui-system="pulse-desktop"] .pd-living-mark { position:relative; overflow:visible; }
+[data-ui-system="pulse-desktop"] .pd-living-glyph { display:inline-grid; place-items:center; width:100%; height:100%; transform-origin:center; will-change:transform,opacity; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-living-mood="offline"] .pd-living-glyph { opacity:0.55; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-living-mood="spent"] .pd-living-glyph { opacity:0.54; transform:translateY(10%) rotate(-7deg) scale(1.04,0.91); }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="spent"] .pd-living-glyph { animation:pd-spent-breathe 4.8s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="idle"] .pd-living-glyph { animation:pd-idle-breathe 3s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="idle"][data-app="codex"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="idle"][data-app="claude"] .pd-living-glyph { animation:pd-spin var(--pd-spin-dur,36s) linear infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="idle"][data-app="antigravity"] .pd-living-glyph { animation:pd-ag-idle var(--pd-float-dur,3.1s) ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="codex"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="claude"] .pd-living-glyph { animation:pd-spin var(--pd-spin-dur,3.2s) linear infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="antigravity"] .pd-living-glyph { animation:pd-ag-work var(--pd-float-dur,1.1s) ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="grok-bot"] .pd-living-glyph { animation:pd-grok-work 1.9s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="cursor"] .pd-living-glyph { animation:pd-cursor-work 1.7s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="kimi"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="zcode"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="doubao-work"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="workbuddy"] .pd-living-glyph { animation:pd-pulse-work 1.5s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="thinking"] .pd-living-glyph { animation:pd-thinking-tilt 3.2s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="attention"] .pd-living-glyph { animation:pd-attention-dock 1.85s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"] .pd-living-glyph { animation:pd-celebrate-hop 0.62s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"][data-app="codex"] .pd-living-glyph,
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"][data-app="claude"] .pd-living-glyph { animation:pd-celebrate-spin 1.1s linear infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-bloom { position:absolute; inset:-2px; border-radius:50%; background:radial-gradient(circle,rgba(255,255,255,0.28) 0%,rgba(255,255,255,0) 70%); pointer-events:none; animation:pd-bloom-pulse 1.85s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-thrust { position:absolute; left:50%; bottom:-2px; width:14px; height:10px; transform:translateX(-50%); border-radius:50%; background:radial-gradient(circle,rgba(74,155,255,0.42) 0%,rgba(74,155,255,0) 72%); pointer-events:none; animation:pd-thrust-glow 0.85s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-comet { position:absolute; inset:0; transform:rotate(-35deg); pointer-events:none; }
+[data-ui-system="pulse-desktop"] .pd-living-comet > i { position:absolute; left:50%; top:50%; width:2.8px; height:2.8px; margin:-1.4px 0 0 -1.4px; border-radius:50%; background:var(--pd-green); box-shadow:0 0 4px rgba(0,230,140,0.85); animation:pd-comet-orbit var(--pd-comet-dur,2.1s) linear infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-living-mood="idle"] .pd-living-comet > i { background:#fff; opacity:0.48; box-shadow:none; }
+[data-ui-system="pulse-desktop"] .pd-living-dots { position:absolute; right:-1px; top:-1px; display:flex; gap:1.5px; pointer-events:none; }
+[data-ui-system="pulse-desktop"] .pd-living-dots > i { width:2.2px; height:2.2px; border-radius:50%; background:#fff; opacity:0.72; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"] .pd-living-dots > i { animation:pd-dot-wave 1.4s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"] .pd-living-dots > i:nth-child(2) { animation-delay:0.22s; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"] .pd-living-dots > i:nth-child(3) { animation-delay:0.44s; }
+[data-ui-system="pulse-desktop"] .pd-living-sparks { position:absolute; inset:0; pointer-events:none; }
+[data-ui-system="pulse-desktop"] .pd-living-sparks > i { position:absolute; left:50%; top:50%; width:2.2px; height:2.2px; margin:-1.1px 0 0 -1.1px; border-radius:50%; background:var(--pd-green); opacity:0; }
+[data-ui-system="pulse-desktop"] .pd-sparks-warm > i { background:#FFB870; }
+[data-ui-system="pulse-desktop"] .pd-sparks-rise > i { background:#4A9BFF; animation:pd-spark-rise var(--pd-spark-dur,0.95s) ease-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-sparks-rise > i:nth-child(1) { margin-left:-4.5px; animation-delay:0s; }
+[data-ui-system="pulse-desktop"] .pd-sparks-rise > i:nth-child(2) { background:var(--pd-green); animation-delay:0.32s; }
+[data-ui-system="pulse-desktop"] .pd-sparks-rise > i:nth-child(3) { margin-left:2.5px; animation-delay:0.64s; }
+[data-ui-system="pulse-desktop"] .pd-sparks-radial > i,
+[data-ui-system="pulse-desktop"] .pd-sparks-warm > i { animation:pd-spark-out var(--pd-spark-dur,0.95s) ease-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-sparks-radial > i:nth-child(1), [data-ui-system="pulse-desktop"] .pd-sparks-warm > i:nth-child(1) { --pd-dx:7px; --pd-dy:-6px; animation-delay:0s; }
+[data-ui-system="pulse-desktop"] .pd-sparks-radial > i:nth-child(2), [data-ui-system="pulse-desktop"] .pd-sparks-warm > i:nth-child(2) { --pd-dx:-7px; --pd-dy:-4px; animation-delay:0.32s; }
+[data-ui-system="pulse-desktop"] .pd-sparks-radial > i:nth-child(3), [data-ui-system="pulse-desktop"] .pd-sparks-warm > i:nth-child(3) { --pd-dx:1px; --pd-dy:8px; animation-delay:0.64s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars { position:absolute; inset:0; pointer-events:none; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i { position:absolute; left:50%; top:50%; width:2.8px; height:2.8px; margin:-1.4px 0 0 -1.4px; border-radius:1px; transform:rotate(45deg); animation:pd-star-burst 0.88s ease-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(1) { background:var(--pd-green); --pd-dx:0px; --pd-dy:-10px; animation-delay:0s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(2) { background:#FFE45E; --pd-dx:9px; --pd-dy:-5px; animation-delay:0.12s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(3) { background:#5AA8FF; --pd-dx:9px; --pd-dy:5px; animation-delay:0.24s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(4) { background:#fff; --pd-dx:0px; --pd-dy:10px; animation-delay:0.36s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(5) { background:var(--pd-green); --pd-dx:-9px; --pd-dy:5px; animation-delay:0.48s; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(6) { background:#FFE45E; --pd-dx:-9px; --pd-dy:-5px; animation-delay:0.6s; }
+[data-ui-system="pulse-desktop"] .pd-attention-dot { position:absolute; left:30.9px; top:5.1px; width:6px; height:6px; border-radius:50%; background:var(--pd-amber); transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px #000,0 0 6px 1px rgba(255,194,38,0.48); pointer-events:none; z-index:2; }
+[data-ui-system="pulse-desktop"] .pd-attention-dot[data-motion="true"] { animation:pd-attn-dot-breathe 2.0s ease-in-out infinite; }
+@keyframes pd-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
+@keyframes pd-idle-breathe { 0%,100% { transform:scale(1,1); } 50% { transform:scale(1.03,0.97); } }
+@keyframes pd-ag-idle { 0%,100% { transform:translateY(0.7px); } 50% { transform:translateY(-0.7px); } }
+@keyframes pd-ag-work { 0%,100% { transform:translate(-0.7px,0.5px) rotate(-4deg); } 50% { transform:translate(0.7px,-1.3px) rotate(4deg); } }
+@keyframes pd-grok-work { 0%,100% { transform:rotate(-5deg) scale(1); } 50% { transform:rotate(5deg) scale(1.04); } }
+@keyframes pd-cursor-work { 0%,100% { transform:translateY(0.4px) rotate(-6deg); } 50% { transform:translateY(-0.8px) rotate(6deg); } }
+@keyframes pd-pulse-work { 0%,100% { transform:translateY(0) scale(1.04,0.96); } 50% { transform:translateY(-1px) scale(0.96,1.05); } }
+@keyframes pd-thinking-tilt { 0%,100% { transform:translate(-0.4px,0.5px) rotate(-11deg); } 50% { transform:translate(0.5px,-0.6px) rotate(-6deg); } }
+@keyframes pd-spent-breathe { 0%,100% { transform:translateY(10%) rotate(-7deg) scale(1.04,0.91); } 50% { transform:translateY(12%) rotate(-7deg) scale(1.05,0.9); } }
+@keyframes pd-attention-dock {
+  0%,50%,100% { transform:translateY(0) scale(1,1); }
+  5% { transform:translateY(6%) scale(1.07,0.93); }
+  22% { transform:translateY(-22%) scale(0.94,1.08); }
+  36% { transform:translateY(1%) scale(1.03,0.97); }
+  43% { transform:translateY(-6%) scale(0.98,1.02); }
+}
+@keyframes pd-bloom-pulse { 0%,50%,100% { opacity:0; transform:scale(0.85); } 22% { opacity:1; transform:scale(1.1); } 38% { opacity:0.45; transform:scale(1); } }
+@keyframes pd-thrust-glow { 0%,100% { opacity:0.45; transform:translateX(-50%) scale(0.9); } 50% { opacity:0.95; transform:translateX(-50%) scale(1.12); } }
+@keyframes pd-celebrate-hop { 0%,100% { transform:translateY(0) rotate(-7deg) scale(1.05,0.95); } 50% { transform:translateY(-16%) rotate(8deg) scale(0.94,1.09); } }
+@keyframes pd-celebrate-spin { 0% { transform:translateY(0) rotate(0deg) scale(1); } 50% { transform:translateY(-12%) rotate(180deg) scale(1.06); } 100% { transform:translateY(0) rotate(360deg) scale(1); } }
+@keyframes pd-comet-orbit {
+  0% { transform:translate(7.5px,0px); }
+  25% { transform:translate(0px,5.2px); }
+  50% { transform:translate(-7.5px,0px); }
+  75% { transform:translate(0px,-5.2px); }
+  100% { transform:translate(7.5px,0px); }
+}
+@keyframes pd-dot-wave { 0%,100% { opacity:0.25; transform:translateY(0); } 50% { opacity:1; transform:translateY(-1px); } }
+@keyframes pd-spark-rise { 0% { opacity:0; transform:translateY(5px) scale(0.7); } 30% { opacity:0.9; } 100% { opacity:0; transform:translateY(-8px) scale(0.5); } }
+@keyframes pd-spark-out { 0% { opacity:0; transform:translate(0,0) scale(0.7); } 30% { opacity:0.88; } 100% { opacity:0; transform:translate(var(--pd-dx,6px),var(--pd-dy,-6px)) scale(0.5); } }
+@keyframes pd-star-burst { 0% { opacity:0.95; transform:translate(0,0) rotate(45deg) scale(0.7); } 100% { opacity:0; transform:translate(var(--pd-dx,8px),var(--pd-dy,-8px)) rotate(135deg) scale(0.45); } }
+@keyframes pd-attn-dot-breathe { 0%,100% { transform:translate(-50%,-50%) scale(0.95); box-shadow:0 0 0 1.5px #000,0 0 5px 0.5px rgba(255,194,38,0.35); } 50% { transform:translate(-50%,-50%) scale(1.1); box-shadow:0 0 0 1.5px #000,0 0 8px 2px rgba(255,194,38,0.65); } }
+@media (prefers-reduced-motion:reduce) {
+  [data-ui-system="pulse-desktop"] .pd-living-mark *,
+  [data-ui-system="pulse-desktop"] .pd-attention-dot { animation:none !important; }
+  [data-ui-system="pulse-desktop"] .pd-living-bloom,
+  [data-ui-system="pulse-desktop"] .pd-living-thrust,
+  [data-ui-system="pulse-desktop"] .pd-living-sparks,
+  [data-ui-system="pulse-desktop"] .pd-living-stars,
+  [data-ui-system="pulse-desktop"] .pd-living-comet { display:none !important; }
+}
 [data-ui-system="pulse-desktop"] .pd-dual-values { display:flex; flex-direction:column; align-items:center; gap:1px; width:58px; }
 [data-ui-system="pulse-desktop"] .pd-dual-row { display:inline-flex; align-items:baseline; justify-content:center; gap:2.5px; line-height:12.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 [data-ui-system="pulse-desktop"] .pd-dual-tag { font-size:8.5px; font-weight:500; color:var(--pd-muted); }
@@ -112,21 +210,25 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
   if(norm.endsWith('/web/PulseDock.jsx')){
     let next=code;
 
-    // 1. Dual concentric ring support in PulseQuotaRing
+    // 1. Dual concentric ring + Living Brand Mark + outer-rim amber attention dot in PulseQuotaRing
     const ringSig="export function PulseQuotaRing({ remaining, state = 'ready', botState = state, mood = 'idle', motionEnabled = true, celebrating = false, persona = 'calm', shape = 'blob', useLogo = false, brandIcon = openai, brandLabel, colorIndex = 0 }) {";
-    const ringBody="  const value = state === 'ready' ? quotaValue(remaining) : null;\n  return <span className=\"pd-ring\" data-tone={quotaTone(value)} aria-hidden=\"true\">\n    <svg className=\"pd-ring-svg\" viewBox=\"-2 -2 40 40\"><circle className=\"pd-ring-track\" cx=\"18\" cy=\"18\" r=\"18\" /><circle className=\"pd-ring-value\" cx=\"18\" cy=\"18\" r=\"18\" pathLength=\"100\" strokeDasharray={`${value ?? 0} 100`} transform=\"rotate(-90 18 18)\" /></svg>";
+    const ringBody="  const value = state === 'ready' ? quotaValue(remaining) : null;\n  return <span className=\"pd-ring\" data-tone={quotaTone(value)} aria-hidden=\"true\">\n    <svg className=\"pd-ring-svg\" viewBox=\"-2 -2 40 40\"><circle className=\"pd-ring-track\" cx=\"18\" cy=\"18\" r=\"18\" /><circle className=\"pd-ring-value\" cx=\"18\" cy=\"18\" r=\"18\" pathLength=\"100\" strokeDasharray={`${value ?? 0} 100`} transform=\"rotate(-90 18 18)\" /></svg>\n    <BotMark mood={botState === 'error' ? 'offline' : botState === 'loading' ? 'loading' : value===0 && mood==='idle' ? 'spent' : mood} motionEnabled={motionEnabled} celebrating={celebrating} persona={persona} shape={shape} useLogo={useLogo} brandIcon={brandIcon} brandLabel={brandLabel} colorIndex={colorIndex}/>\n  </span>;";
     assert.ok(next.includes(ringSig)&&next.includes(ringBody),'Pinned PulseQuotaRing changed');
     next=next
-      .replace(ringSig,"export function PulseQuotaRing({ remaining, secondaryRemaining = null, state = 'ready', botState = state, mood = 'idle', motionEnabled = true, celebrating = false, persona = 'calm', shape = 'blob', useLogo = false, brandIcon = openai, brandLabel, colorIndex = 0 }) {")
+      .replace(ringSig,"export function PulseQuotaRing({ appId = 'codex', remaining, secondaryRemaining = null, speedTps = null, livingMood = null, state = 'ready', botState = state, mood = 'idle', motionEnabled = true, celebrating = false, persona = 'calm', shape = 'blob', useLogo = false, brandIcon = openai, brandLabel, colorIndex = 0 }) {")
       .replace(ringBody,`  const value = state === 'ready' ? quotaValue(remaining) : null;
   const secondaryValue = state === 'ready' && secondaryRemaining !== null && secondaryRemaining !== undefined ? quotaValue(secondaryRemaining) : null;
   const dual = value !== null && secondaryValue !== null;
+  const resolvedMood = livingMood ?? (botState === 'error' ? 'offline' : botState === 'loading' ? 'thinking' : value === 0 && mood === 'idle' ? 'spent' : celebrating && mood !== 'attention' ? 'celebrating' : mood);
   return <span className="pd-ring" data-tone={quotaTone(value)} data-dual={dual ? 'true' : undefined} aria-hidden="true">
     <svg className="pd-ring-svg" viewBox="-2 -2 40 40">
       <circle className="pd-ring-track" cx="18" cy="18" r={dual ? 18.5 : 18} />
       <circle className="pd-ring-value" cx="18" cy="18" r={dual ? 18.5 : 18} pathLength="100" strokeDasharray={\`\${value ?? 0} 100\`} transform="rotate(-90 18 18)" />
       {dual && <><circle className="pd-ring-inner-track" cx="18" cy="18" r="13.8" /><circle className="pd-ring-inner-value" data-tone={quotaTone(secondaryValue)} cx="18" cy="18" r="13.8" pathLength="100" strokeDasharray={\`\${secondaryValue} 100\`} transform="rotate(-90 18 18)" /></>}
-    </svg>`);
+    </svg>
+    <BotMark appId={appId} mood={resolvedMood} speedTps={speedTps} motionEnabled={motionEnabled} celebrating={celebrating && resolvedMood !== 'attention'} brandIcon={brandIcon} brandLabel={brandLabel} />
+    {resolvedMood === 'attention' && <span className="pd-attention-dot" data-motion={motionEnabled ? 'true' : 'false'} aria-hidden="true" />}
+  </span>;`);
 
     // 1.5 Apply persisted user app order before selecting & paginating entries
     const entriesDecl="const entries = applications?.length ? applications : [{id:'codex',name:'Codex',remaining,tasks,quotaState,taskState,resetLabel,sourceLabel,notice,iconMode:useLogo?'brand':'robot',persona,shape}];";
@@ -134,6 +236,8 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     next=next.replace(
       entriesDecl,
       `const [appOrder,setAppOrder]=useState(loadAppOrder);
+  const [livingMotion,setLivingMotion]=useState(loadLivingMotion);
+  const toggleLivingMotion=(checked)=>{setLivingMotion(checked);saveLivingMotion(checked);};
   const rawEntries = applications?.length ? applications : [{id:'codex',name:'Codex',remaining,tasks,quotaState,taskState,resetLabel,sourceLabel,notice,iconMode:useLogo?'brand':'robot',persona,shape}];
   const entries = applyAppOrder(rawEntries, appOrder);
   const moveEntry = (id, targetIdx) => {
@@ -214,9 +318,9 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
       "<div ref={rootRef} {...drag.handlers} onPointerDownCapture={e=>{reorder.handlers.onPointerDownCapture(e);drag.handlers.onPointerDownCapture(e);}} onPointerMoveCapture={e=>{reorder.handlers.onPointerMoveCapture(e);if(!reorder.isActive())drag.handlers.onPointerMoveCapture(e);}} onPointerUpCapture={e=>{reorder.handlers.onPointerUpCapture(e);drag.handlers.onPointerUpCapture(e);}} onPointerCancelCapture={e=>{reorder.handlers.onPointerCancelCapture(e);drag.handlers.onPointerCancelCapture(e);}} onClickCapture={e=>{reorder.handlers.onClickCapture(e);drag.handlers.onClickCapture(e);}} className=\"pd-dock\""
     );
 
-    // 4. Outer rail dual concentric ring + 5h/周 two-line labels + compact tok/s (>=100 integer) + reorder highlight
+    // 4. Outer rail dual concentric ring + living brand mood + 5h/周 two-line labels + compact tok/s (>=100 integer) + reorder highlight
     const summaryStart="return <button key={entry.id} type=\"button\" className=\"pd-summary\" data-application={entry.id} data-tone={quotaTone(entryValue)} style={{top:(attached?46:22)+index*76}}";
-    const ringUsage="<PulseQuotaRing remaining={entryValue} state={entry.quotaState}";
+    const ringUsage="<PulseQuotaRing remaining={entryValue} state={entry.quotaState} botState={entry.taskState} mood={active&&celebrating&&entryMood!=='attention'?'happy':entryMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={motionEnabled&&!disabled}";
     const valueSpan="<span className=\"pd-value\">{entryValue===null?'—':`${entryValue}%`}</span>";
     assert.ok(next.includes(summaryStart)&&next.includes(ringUsage)&&next.includes(valueSpan),'Pinned summary slot changed');
     next=next
@@ -224,9 +328,18 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
           const disp=resolveRailQuota(entry,pinnedGroups[entry.id]);
           const outerVal=disp.outer?quotaValue(disp.outer.remaining):entryValue;
           const innerVal=disp.inner?quotaValue(disp.inner.remaining):null;
+          const slotLivingMood=resolveLivingBrandMood({entry,outerRemaining:outerVal,baseMood:entryMood,celebrating:active&&celebrating&&entryMood!=='attention'});
           return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(outerVal)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
-      .replace(ringUsage,"<PulseQuotaRing remaining={outerVal} secondaryRemaining={innerVal} state={entry.quotaState}")
+      .replace(ringUsage,"<PulseQuotaRing appId={entry.id} remaining={outerVal} secondaryRemaining={innerVal} speedTps={entry.telemetry?.tokensPerSecond??null} livingMood={slotLivingMood} state={entry.quotaState} botState={entry.taskState} mood={slotLivingMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={livingMotion&&motionEnabled&&!disabled&&mode!=='docked'}")
       .replace(valueSpan,"{disp.isDual?<DualQuotaValue outer={disp.outer} inner={disp.inner}/>:<span className=\"pd-value\">{outerVal===null?'—':`${outerVal}%`}</span>}{hasSpd&&<span className=\"pd-speed\"><span>{entry.telemetry.tokensPerSecond>=100?entry.telemetry.tokensPerSecond.toFixed(0):entry.telemetry.tokensPerSecond.toFixed(1)}</span><span className=\"pd-speed-unit\">tok/s</span></span>}");
+
+    // 4.2 Bubble setting toggle for Living Brand Motion right below 自动贴边
+    const autoDockRow="{onAutoDockChange&&<label className=\"pd-window-setting\"><span>自动贴边</span><input type=\"checkbox\" checked={autoDock} disabled={disabled} onChange={event=>onAutoDockChange(event.target.checked)}/></label>}";
+    assert.ok(next.includes(autoDockRow),'Pinned autoDockRow changed');
+    next=next.replace(
+      autoDockRow,
+      `${autoDockRow}<label className="pd-window-setting"><span>图标动效</span><input type="checkbox" checked={livingMotion} disabled={disabled} onChange={event=>toggleLivingMotion(event.target.checked)}/></label>`
+    );
 
     // 4.5 Bubble header ↑ / ↓ fallback reorder buttons
     const actionsSlot='<div className="pd-actions"><button type="button" data-pd-primary';
@@ -250,7 +363,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     const start=next.indexOf('{(selected.canRead||selected.canAuthorize)&&onApplicationAccountAction&&<div className="pd-account"');
     const end=next.indexOf("{taskState !== 'ready' &&",start);
     assert.ok(start>=0&&end>start,'Pinned account slot changed');
-    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder} from './PublicTelemetry.jsx';\n"+
+    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion} from './PublicTelemetry.jsx';\n"+
       next.slice(0,start)+
       '<PublicTelemetrySection appId={selected.id} telemetry={selected.telemetry}/>'+
       '<PublicAccountControls entry={selected} disabled={disabled} action={onApplicationAccountAction}/>'+
@@ -342,6 +455,26 @@ try {
     {id:'grok-bot',name:'Grok Bot',brandIcon:'/grok.svg',iconMode:'brand',remaining:91,quotaState:'ready',taskState:'unsupported',tasks:[],telemetry:null}
   ]}));
   assert.doesNotMatch(grokMarkup,/pd-speed|pd-telemetry|pd-dual-values/,'无速率单窗口的 Grok Bot 不得伪造速率或双环');
+  assert.ok(grokMarkup.includes('图标动效')&&grokMarkup.includes('data-living-mood="idle"'),'单环待机应用应展示图标动效开关与待机活体图腾');
 
-  console.log('已验证公开 renderer：蓝底 Antigravity SVG、双同心环与多模型组切换、完整 tok/s 外轨与详情遥测通过。');
+  // 验证活体品牌图腾 6 态（需处理外环暖黄点、速率联动工作态、思考态三白点、耗尽态）且绝不触发私密或禁词
+  const nowMs=Date.now();
+  const livingStatesMarkup=renderToStaticMarkup(createElement(PulseDesktopDock,{mode:'expanded',applications:[
+    {id:'codex',name:'Codex',brandIcon:'/openai.svg',iconMode:'brand',remaining:64,quotaState:'ready',taskState:'ready',
+      tasks:[{id:'t-attn',title:'等待确认',state:'attention',watched:true}],telemetry:{...codexTel,updatedAtMs:nowMs}},
+    {id:'antigravity',name:'Antigravity',brandIcon:'/antigravity.svg',iconMode:'brand',remaining:78,quotaState:'ready',taskState:'unsupported',
+      tasks:[],telemetry:{...agyTel,updatedAtMs:nowMs}},
+    {id:'claude',name:'Claude',brandIcon:'/claude.svg',iconMode:'brand',remaining:0,quotaState:'ready',taskState:'unsupported',tasks:[],telemetry:null}
+  ]}));
+  assert.ok(livingStatesMarkup.includes('data-living-mood="attention"')&&livingStatesMarkup.includes('pd-attention-dot'),'需处理态应渲染 A 原生轻跃与外环暖黄呼吸点');
+  assert.ok(livingStatesMarkup.includes('data-app="antigravity" data-living-mood="working"')&&livingStatesMarkup.includes('pd-living-thrust'),'鲜活遥测的 Antigravity 应进入工作中悬浮态');
+  assert.ok(livingStatesMarkup.includes('data-app="claude" data-living-mood="spent"'),'额度为 0 的应用应进入额度耗尽态');
+  assert.doesNotMatch(livingStatesMarkup,/图标样式|机器人|pulse-upstream/);
+
+  const thinkingMarkup=renderToStaticMarkup(createElement(PulseDesktopDock,{mode:'expanded',applications:[
+    {id:'cursor',name:'Cursor',brandIcon:'/cursor.svg',iconMode:'brand',remaining:null,quotaState:'loading',taskState:'unsupported',tasks:[],telemetry:null}
+  ]}));
+  assert.ok(thinkingMarkup.includes('data-living-mood="thinking"')&&thinkingMarkup.includes('pd-living-dots'),'加载态应渲染思考中与三白点');
+
+  console.log('已验证公开 renderer：蓝底 Antigravity SVG、活体品牌图腾 6 态与外环暖黄点、双同心环与多模型组切换、完整 tok/s 外轨与详情遥测通过。');
 } finally {await server.close();}

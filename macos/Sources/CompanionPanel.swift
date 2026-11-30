@@ -186,6 +186,7 @@ private struct CompanionPanelView: View {
                 Menu {
                     Button(model.floatingVisible ? "隐藏桌面浮窗" : "显示桌面浮窗", action: model.toggleFloatingVisible)
                     Button(model.floatingAutoDock ? "关闭自动贴边" : "开启自动贴边", action: model.toggleFloatingAutoDock)
+                    Button(model.floatingLivingMotion ? "关闭图标动效" : "开启图标动效", action: model.toggleFloatingLivingMotion)
                     Button(model.floatingAlwaysOnTop ? "取消浮窗置顶" : "浮窗始终置顶", action: model.toggleFloatingAlwaysOnTop)
                     Button("重置浮窗位置", action: model.requestResetFloatingPosition)
                     Divider()

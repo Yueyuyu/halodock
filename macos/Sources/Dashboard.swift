@@ -20,11 +20,14 @@ final class Dashboard: ObservableObject {
     @Published private(set) var floatingVisible: Bool
     @Published private(set) var floatingAlwaysOnTop: Bool
     @Published private(set) var floatingAutoDock: Bool
+    @Published private(set) var floatingLivingMotion: Bool
+    @Published private(set) var celebratingApps: Set<PulseAppID> = []
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
     private let defaults: UserDefaults
     private lazy var center = UNUserNotificationCenter.current()
     private var timer: Timer?
+    private var celebrationWorkItems: [PulseAppID: DispatchWorkItem] = [:]
     private lazy var monitor = ReadOnlyMonitor { [weak self] event in self?.apply(event) }
     private lazy var multiApp = MultiAppQuotaCoordinator(
         defaults: defaults,
@@ -132,6 +135,42 @@ final class Dashboard: ObservableObject {
         snapshot(for: id).railDisplay(pinnedGroup: pinnedQuotaGroups[id])
     }
 
+    func brandMood(for id: PulseAppID, now: Date = Date()) -> PulseBrandMood {
+        let snap = snapshot(for: id)
+        let display = railDisplay(for: id)
+        let muted = (id == .codex && (!connected || paused)) || (id != .codex && snap.readMode == .off)
+        let rows = (id == .codex) ? (feed.rows ?? []) : []
+        let hasAttention = rows.contains(where: { $0.state == .attention })
+        let hasRunning = rows.contains(where: { $0.state == .running })
+        return PulseBrandMotionKinematics.resolveMood(
+            muted: muted,
+            quotaState: snap.quotaState,
+            outerRemaining: display.outer?.remaining,
+            hasAttentionTask: hasAttention,
+            hasRunningTask: hasRunning,
+            isCelebrating: celebratingApps.contains(id),
+            telemetry: telemetry(for: id),
+            now: now
+        )
+    }
+
+    private func triggerCelebration(for id: PulseAppID) {
+        celebrationWorkItems[id]?.cancel()
+        celebratingApps.insert(id)
+        let item = DispatchWorkItem { [weak self] in
+            self?.celebratingApps.remove(id)
+            self?.celebrationWorkItems.removeValue(forKey: id)
+        }
+        celebrationWorkItems[id] = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + PulseBrandMotionKinematics.celebrationDuration, execute: item)
+    }
+
+    private func cancelCelebration(for id: PulseAppID) {
+        celebrationWorkItems[id]?.cancel()
+        celebrationWorkItems.removeValue(forKey: id)
+        celebratingApps.remove(id)
+    }
+
     func applyExtraSnapshots(_ updated: [PulseAppID: AppQuotaSnapshot], codexOpen: Bool? = nil, telemetry: [PulseAppID: ThreadTelemetry]? = nil) {
         extraApps = updated
         if let codexOpen { codexRunning = codexOpen }
@@ -147,6 +186,7 @@ final class Dashboard: ObservableObject {
         floatingAlwaysOnTop = defaults.object(forKey: "floatingAlwaysOnTop") as? Bool ?? true
         // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
         floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
+        floatingLivingMotion = defaults.object(forKey: "floatingLivingMotion") as? Bool ?? true
         var restoredGroups: [PulseAppID: String] = [:]
         for id in PulseAppID.allCases {
             if let saved = defaults.string(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)"), !saved.isEmpty {
@@ -167,7 +207,13 @@ final class Dashboard: ObservableObject {
         RunLoop.main.add(clock, forMode: .common)
         timer = clock
     }
-    func stop() { timer?.invalidate(); monitor.stop(); multiApp.stop() }
+    func stop() {
+        timer?.invalidate()
+        for item in celebrationWorkItems.values { item.cancel() }
+        celebrationWorkItems.removeAll()
+        monitor.stop()
+        multiApp.stop()
+    }
     func tick(force: Bool = false) {
         if let reset = quota?.reset, reset <= Date() { quota = nil; onBadgeChange?(nil) }
         let codexTarget = paused ? CodexTarget.paused : CodexInstallation.detect()
@@ -197,14 +243,20 @@ final class Dashboard: ObservableObject {
         case .connected: connected = true; status = "Codex 已连接 · 只读"
         case .quota(let value): quota = value; onBadgeChange?(value?.remaining)
         case .threads(let value):
-            guard let value else { feed.reset(); return }
+            guard let value else { feed.reset(); cancelCelebration(for: .codex); return }
             let changed = feed.update(value)
+            if value.contains(where: { $0.state == .attention }) {
+                cancelCelebration(for: .codex)
+            } else if changed.contains(where: { $0.state == .completed }) {
+                triggerCelebration(for: .codex)
+            }
             if alerts { for task in changed { notify(task) } }
         }
     }
 
     private func clear(_ message: String) {
         status = message; connected = false; quota = nil; feed.reset()
+        cancelCelebration(for: .codex)
         onBadgeChange?(nil)
     }
 
@@ -232,6 +284,11 @@ final class Dashboard: ObservableObject {
         floatingAutoDock.toggle()
         defaults.set(floatingAutoDock, forKey: "floatingAutoDock")
         onFloatingSettingsChange?()
+    }
+
+    func toggleFloatingLivingMotion() {
+        floatingLivingMotion.toggle()
+        defaults.set(floatingLivingMotion, forKey: "floatingLivingMotion")
     }
 
     func requestResetFloatingPosition() {
