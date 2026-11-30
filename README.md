@@ -10,7 +10,7 @@
 
 **简体中文** | [English](README_EN.md)
 
-[![Release](https://img.shields.io/badge/release-v1.2.1-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)
+[![Release](https://img.shields.io/badge/release-v1.2.2-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#下载与安装)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#只读边界与隐私安全)
@@ -30,6 +30,8 @@
 
 ## 核心亮点
 
+- **原创活体品牌图腾与 6 态物理动效（Windows + macOS 双端同步，100% 原创 MIT）**
+  完整保留 9 家服务商的真实品牌矢量与一眼辨识度（Claude 升级为暖陶土 `#E07A5F`，Antigravity 保留蓝底多径向渐变），按各家几何特征定制专属动态语言：**Codex 六瓣随 `tok/s` 惯性旋转加速、Antigravity 反重力悬浮与蓝绿星屑、Grok 斜环轨道彗星、Claude 星芒旋放**。完整支持 **待机、工作中（30s 遥测鲜活联动）、思考中（纯白三点）、需处理（macOS Dock 式克制轻跃 + 外环 2 点钟暖黄呼吸点 `#FFC226`）、完成庆祝（2.6s 瞬态彩星）、额度耗尽** 6 种状态，兼容系统「减弱动态效果」，并可在气泡与菜单中一键开关「图标动效」（离线或贴边时零后台占用）。
 - **Pulse Desktop 纯黑实体浮条与自定义拖拽排序（Windows + macOS 双端统一）**
   64px 极简纯黑竖向悬浮轨，悬停展开一体式气泡详情，支持左/右屏边缘贴边收起（自动贴边默认关闭，手动贴边随时可用）、点击图钉固定面板、超过 3 个已打开应用自动 3 项分页，透明预留区完全穿透桌面点击；**长按任意应用图标 `0.35s` 即可上下拖拽重排顺序**（普通拖动仍照常移动整个浮窗，气泡右上角也提供 `↑ / ↓` 按钮兜底），排序偏好双端持久保存。
 - **双同心环多周期额度（5 小时 + 周）与多模型组自动追踪**
@@ -45,20 +47,20 @@
 
 ## 下载与安装
 
-前往 **[v1.2.1 正式版发布页](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)** 下载对应系统的安装包（历史版本 `v1.2.0`、`v1.2.0-rc.1` 与 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
+前往 **[v1.2.2 正式版发布页](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)** 下载对应系统的安装包（历史版本 `v1.2.1`、`v1.2.0`、`v1.2.0-rc.1` 与 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
 
 | 平台 | 推荐下载 | 架构与系统要求 | 安装后入口 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [Pulse-Companion-1.2.1-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
-| **macOS** | [Pulse-Companion-1.2.1-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
-| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
+| **Windows** | [Pulse-Companion-1.2.2-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
+| **macOS** | [Pulse-Companion-1.2.2-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
+| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
 
 <details>
 <summary><strong>安装说明与首次打开前的签名提示（展开查看）</strong></summary>
 
 - **Windows**：双击 `Setup.exe` 按当前用户安装，无需管理员权限、Git 或 Node.js。公开安装包采用官方品牌图标，不包含本机专用机器人资源。
 - **macOS**：打开 DMG 将 **Pulse Companion.app** 拖入「应用程序」，弹出镜像后从「应用程序」启动。它是独立原生 Swift/AppKit 宿主，并非上游 Pulse 的重新打包。
-- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) 核对 64 位哈希，详细校验步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
+- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) 核对 64 位哈希，详细校验步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
 
 </details>
 

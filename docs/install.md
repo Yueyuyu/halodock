@@ -1,13 +1,13 @@
 # 安装 Pulse Companion
 
-Windows 安装程序与 Mac 磁盘镜像来自同一份 Companion 源码，各自使用原生桌面宿主。本文适用于 [v1.2.1 正式版](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
+Windows 安装程序与 Mac 磁盘镜像来自同一份 Companion 源码，各自使用原生桌面宿主。本文适用于 [v1.2.2 正式版](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
 
 ## 先选文件
 
 | 文件 | 适用设备 | 含义 |
 | --- | --- | --- |
-| `Pulse-Companion-1.2.1-Windows-x64-Setup.exe` | 64 位 Intel / AMD Windows 10 或 11 | 双击安装，无需开发工具。不是 Windows ARM64 原生包。 |
-| `Pulse-Companion-1.2.1-macOS-universal.dmg` | macOS 13 或更新；Apple Silicon 或 Intel | 含本项目的通用原生 .app 和「应用程序」入口。 |
+| `Pulse-Companion-1.2.2-Windows-x64-Setup.exe` | 64 位 Intel / AMD Windows 10 或 11 | 双击安装，无需开发工具。不是 Windows ARM64 原生包。 |
+| `Pulse-Companion-1.2.2-macOS-universal.dmg` | macOS 13 或更新；Apple Silicon 或 Intel | 含本项目的通用原生 .app 和「应用程序」入口。 |
 | `SHA256SUMS.txt` | 两个平台 | 本次构建的 SHA-256，对应同一版本的两个文件。 |
 
 `Source code (zip)` / `Source code (tar.gz)` 由 GitHub 为每个标签自动生成，**不是额外的安装方式**。
@@ -17,13 +17,13 @@ Windows 安装程序与 Mac 磁盘镜像来自同一份 Companion 源码，各�
 把安装包和同一 Release 下的 `SHA256SUMS.txt` 下载到一个目录。Windows 在该目录打开 PowerShell：
 
 ```powershell
-Get-FileHash .\Pulse-Companion-1.2.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Pulse-Companion-1.2.2-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 Mac 在终端打开下载目录：
 
 ```sh
-shasum -a 256 Pulse-Companion-1.2.1-macOS-universal.dmg
+shasum -a 256 Pulse-Companion-1.2.2-macOS-universal.dmg
 ```
 
 将结果与清单中**同名文件**的 64 位哈希逐字比对，忽略字母大小写。哈希不匹配不要运行。哈希一致只能说明文件与发布附件一致，不能代替开发者签名、Apple 公证或安全软件检查。

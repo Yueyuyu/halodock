@@ -10,7 +10,7 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 [简体中文](README.md) | **English**
 
-[![Release](https://img.shields.io/badge/release-v1.2.1-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)
+[![Release](https://img.shields.io/badge/release-v1.2.2-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#download--install)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#download--install)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#read-only--privacy-guarantees)
@@ -30,6 +30,8 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 ## Highlights
 
+- **Original Living Brand Marks & 6-State Motion (Windows + macOS, 100% MIT Original)**
+  Preserves instant brand recognition across all 9 providers (including Claude's warm terracotta `#E07A5F` and Antigravity's blue-dominant multi-radial arch) while animating each icon around its native geometry: **Codex knot speed-coupled rotation, Antigravity zero-G hover & lift sparks, Grok diagonal orbital comet, and Claude sunburst spin**. Clearly differentiates **idle, working (`tok/s` velocity-coupled), thinking (3 white dots), attention (macOS Dock gentle bounce + outer-rim 2 o'clock amber dot `#FFC226`), celebrating (2.6s transient micro-stars), and spent** — with Reduce Motion compliance, zero-CPU sleep when docked/offline, and a persistent **Icon Motion** toggle in the bubble and menus.
 - **Unified Pure-Black Floating Rail & Drag-to-Reorder (Windows + macOS)**
   A sleek 64px vertical floating rail with hover-to-expand bubbles, edge docking (auto-dock off by default; manual dock always available), pin-to-keep-open toggle, 3-per-page pagination, and click-through transparent regions. **Long-press any app icon for `0.35s`** to drag and reorder apps vertically (normal drags still move the floating window with zero conflict; `↑ / ↓` buttons in the bubble header provide one-click fallback).
 - **Dual Concentric Quota Rings (5h + Weekly) & Auto Model-Group Focus**
@@ -45,20 +47,20 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 ## Download & Install
 
-Grab the installer for your platform from the **[v1.2.1 Release](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.1)** (earlier `v1.2.0`, `v1.2.0-rc.1`, and `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
+Grab the installer for your platform from the **[v1.2.2 Release](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)** (earlier `v1.2.1`, `v1.2.0`, `v1.2.0-rc.1`, and `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
 
 | Platform | Package | Requirements | Where It Lives |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [Pulse-Companion-1.2.1-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
-| **macOS** | [Pulse-Companion-1.2.1-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/Pulse-Companion-1.2.1-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
-| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
+| **Windows** | [Pulse-Companion-1.2.2-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
+| **macOS** | [Pulse-Companion-1.2.2-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
+| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
 
 <details>
 <summary><strong>Installation notes & code signing notice</strong></summary>
 
 - **Windows**: Run `Setup.exe` for a per-user installation (no admin rights, Git, or Node.js required). Public releases ship with official brand icons only.
 - **macOS**: Open the DMG, drag **Pulse Companion.app** into **Applications**, eject the disk image, and launch from **Applications**. It is a native Swift/AppKit app built in this repository.
-- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.1/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
+- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
 
 </details>
 
