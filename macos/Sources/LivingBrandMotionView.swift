@@ -22,7 +22,7 @@ struct PulseLivingBrandMarkView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: frameInterval, paused: !effectiveMotion)) { timeline in
-            let now = effectiveMotion ? timeline.date.timeIntervalSinceReferenceDate : 0.0
+            let now: TimeInterval = effectiveMotion ? timeline.date.timeIntervalSinceReferenceDate : 0.0
             let frame = PulseBrandMotionKinematics.sample(
                 appID: appID,
                 mood: mood,
@@ -31,25 +31,21 @@ struct PulseLivingBrandMarkView: View {
                 motionEnabled: effectiveMotion
             )
             ZStack {
-                // 柔和背光与专属微粒子层（纯原生 Canvas，零第三方素材）
                 if frame.whiteBloomAlpha > 0.01 || frame.thrustGlowAlpha > 0.01 || frame.showWorkingSparks || frame.showCelebrationStars {
                     LivingMarkBackdropCanvas(
                         appID: appID,
-                        mood: mood,
                         frame: frame,
                         time: now
                     )
                     .frame(width: containerSize, height: containerSize)
                 }
 
-                // 真实品牌矢量本体（零染色、保持 100% 一眼辨识度）
                 PulseAppBrandGlyph(appID: appID, size: glyphSize, muted: mood == .offline)
                     .opacity(frame.opacity)
-                    .scaleEffect(x: frame.scaleX, y: frame.scaleY)
+                    .scaleEffect(x: CGFloat(frame.scaleX), y: CGFloat(frame.scaleY))
                     .rotationEffect(.degrees(frame.rotationDegrees))
-                    .offset(x: frame.offsetX * glyphSize, y: frame.offsetY * glyphSize)
+                    .offset(x: CGFloat(frame.offsetX) * glyphSize, y: CGFloat(frame.offsetY) * glyphSize)
 
-                // 前景微元素：Grok 斜轨彗星 / 思考三白点
                 if frame.grokCometAngle != nil || frame.showThinkingDots {
                     LivingMarkForegroundCanvas(
                         mood: mood,
@@ -81,10 +77,10 @@ struct PulseOuterAttentionDot: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animated)) { timeline in
-            let t = animated ? timeline.date.timeIntervalSinceReferenceDate : 0.0
-            let wave = animated ? (0.5 - 0.5 * cos(t * 3.1)) : 0.5
+            let t: Double = animated ? timeline.date.timeIntervalSinceReferenceDate : 0.0
+            let wave: Double = animated ? (0.5 - 0.5 * cos(t * 3.1)) : 0.5
             let ringRadius: CGFloat = isDual ? 18.5 : 18.0
-            let coord = ringRadius * 0.7071 // 2 点钟 (-45°)
+            let coord: CGFloat = ringRadius * 0.7071
             let dotSize: CGFloat = 5.8 + CGFloat(wave) * 0.9
 
             ZStack {
@@ -107,97 +103,119 @@ struct PulseOuterAttentionDot: View {
 
 private struct LivingMarkBackdropCanvas: View {
     let appID: PulseAppID
-    let mood: PulseBrandMood
     let frame: PulseBrandMotionFrame
     let time: TimeInterval
 
     var body: some View {
         Canvas { context, size in
-            let cx = size.width / 2
-            let cy = size.height / 2
-            let r = min(size.width, size.height) * 0.48
-
-            // A 方案轻跃瞬间极淡纯白柔晕
-            if frame.whiteBloomAlpha > 0.01 {
-                let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
-                let grad = Gradient(colors: [
-                    Color.white.opacity(frame.whiteBloomAlpha),
-                    Color.white.opacity(0)
-                ])
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .radialGradient(grad, center: CGPoint(x: cx, y: cy), startRadius: r * 0.08, endRadius: r)
-                )
-            }
-
-            // Antigravity 工作态底部反重力微蓝推进光
-            if frame.thrustGlowAlpha > 0.01 {
-                let center = CGPoint(x: cx, y: cy + r * 0.35)
-                let glowR = r * 0.72
-                let rect = CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)
-                let grad = Gradient(colors: [
-                    Color(red: 0.29, green: 0.61, blue: 1.0).opacity(frame.thrustGlowAlpha),
-                    Color(red: 0.29, green: 0.61, blue: 1.0).opacity(0)
-                ])
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .radialGradient(grad, center: center, startRadius: 1, endRadius: glowR)
-                )
-            }
-
-            // 工作态高速输出微星点（速率越高越活跃）
-            if frame.showWorkingSparks {
-                let count = 3
-                let cycle = max(0.55, 1.25 / frame.energy)
-                for i in 0..<count {
-                    let ph = (time / cycle + Double(i) / Double(count)).truncatingRemainder(dividingBy: 1.0)
-                    let alpha = sin(ph * .pi) * 0.82
-                    let pr = max(1.0, r * 0.115 * (1.0 - ph * 0.35))
-                    let px: CGFloat
-                    let py: CGFloat
-                    let sparkColor: Color
-                    if appID == .antigravity {
-                        let lane = CGFloat(i - 1) * r * 0.34
-                        px = cx + lane + CGFloat(sin(time * 3 + Double(i))) * 1.0
-                        py = cy + r * 0.45 - CGFloat(ph) * r * 1.15
-                        sparkColor = (i % 2 == 0) ? Color(red: 0.29, green: 0.61, blue: 1.0) : PulseTokens.green
-                    } else {
-                        let angle = Double(i) * (2.0 * .pi / Double(count)) + time * 0.9
-                        let dist = r * (0.42 + CGFloat(ph) * 0.48)
-                        px = cx + CGFloat(cos(angle)) * dist
-                        py = cy + CGFloat(sin(angle)) * dist
-                        sparkColor = (appID == .claude) ? Color(red: 1.0, green: 0.72, blue: 0.44) : PulseTokens.green
-                    }
-                    let dotRect = CGRect(x: px - pr, y: py - pr, width: pr * 2, height: pr * 2)
-                    context.fill(Path(ellipseIn: dotRect), with: .color(sparkColor.opacity(alpha)))
-                }
-            }
-
-            // 完成庆祝瞬态彩星绽放
-            if frame.showCelebrationStars {
-                let palette: [Color] = [PulseTokens.green, Color(red: 1.0, green: 0.89, blue: 0.37), Color(red: 0.35, green: 0.66, blue: 1.0), .white]
-                let count = 6
-                for i in 0..<count {
-                    let ph = (time * 1.15 + Double(i) * 0.14).truncatingRemainder(dividingBy: 1.0)
-                    let alpha = (1.0 - ph) * 0.95
-                    let ang = Double(i) * (2.0 * .pi / Double(count)) - .pi / 2.0
-                    let dist = r * (0.28 + CGFloat(ph) * 0.70)
-                    let px = cx + CGFloat(cos(ang)) * dist
-                    let py = cy + CGFloat(sin(ang)) * dist
-                    let sr = max(1.1, r * 0.13 * (1.0 - ph * 0.35))
-                    var star = Path()
-                    for k in 0..<4 {
-                        let a = Double(k) * .pi / 2.0
-                        let p1 = CGPoint(x: px + CGFloat(cos(a)) * sr * 1.35, y: py + CGFloat(sin(a)) * sr * 1.35)
-                        let p2 = CGPoint(x: px + CGFloat(cos(a + .pi / 4.0)) * sr * 0.42, y: py + CGFloat(sin(a + .pi / 4.0)) * sr * 0.42)
-                        if k == 0 { star.move(to: p1) } else { star.addLine(to: p1) }
-                        star.addLine(to: p2)
-                    }
-                    star.closeSubpath()
-                    context.fill(star, with: .color(palette[i % palette.count].opacity(alpha)))
-                }
-            }
+            var ctx = context
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius: CGFloat = min(size.width, size.height) * 0.48
+            drawBloom(in: &ctx, center: center, radius: radius)
+            drawThrust(in: &ctx, center: center, radius: radius)
+            drawWorkingSparks(in: &ctx, center: center, radius: radius)
+            drawCelebrationStars(in: &ctx, center: center, radius: radius)
         }
+    }
+
+    private func drawBloom(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard frame.whiteBloomAlpha > 0.01 else { return }
+        let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2.0, height: radius * 2.0)
+        let grad = Gradient(colors: [
+            Color.white.opacity(frame.whiteBloomAlpha),
+            Color.white.opacity(0.0)
+        ])
+        context.fill(
+            Path(ellipseIn: rect),
+            with: .radialGradient(grad, center: center, startRadius: radius * 0.08, endRadius: radius)
+        )
+    }
+
+    private func drawThrust(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard frame.thrustGlowAlpha > 0.01 else { return }
+        let glowCenter = CGPoint(x: center.x, y: center.y + radius * 0.35)
+        let glowR: CGFloat = radius * 0.72
+        let rect = CGRect(x: glowCenter.x - glowR, y: glowCenter.y - glowR, width: glowR * 2.0, height: glowR * 2.0)
+        let skyBlue = Color(red: 0.29, green: 0.61, blue: 1.0)
+        let grad = Gradient(colors: [skyBlue.opacity(frame.thrustGlowAlpha), skyBlue.opacity(0.0)])
+        context.fill(
+            Path(ellipseIn: rect),
+            with: .radialGradient(grad, center: glowCenter, startRadius: 1.0, endRadius: glowR)
+        )
+    }
+
+    private func drawWorkingSparks(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard frame.showWorkingSparks else { return }
+        let count = 3
+        let cycle: Double = max(0.55, 1.25 / frame.energy)
+        let skyBlue = Color(red: 0.29, green: 0.61, blue: 1.0)
+        let warmGold = Color(red: 1.0, green: 0.72, blue: 0.44)
+
+        for i in 0..<count {
+            let phaseBase: Double = time / cycle + Double(i) / Double(count)
+            let ph: Double = phaseBase.truncatingRemainder(dividingBy: 1.0)
+            let alpha: Double = sin(ph * Double.pi) * 0.82
+            let pr: CGFloat = max(1.0, radius * 0.115 * CGFloat(1.0 - ph * 0.35))
+            let px: CGFloat
+            let py: CGFloat
+            let sparkColor: Color
+
+            if appID == .antigravity {
+                let lane: CGFloat = CGFloat(i - 1) * radius * 0.34
+                let drift: CGFloat = CGFloat(sin(time * 3.0 + Double(i)))
+                px = center.x + lane + drift
+                py = center.y + radius * 0.45 - CGFloat(ph) * radius * 1.15
+                sparkColor = (i % 2 == 0) ? skyBlue : PulseTokens.green
+            } else {
+                let angle: Double = Double(i) * (2.0 * Double.pi / Double(count)) + time * 0.9
+                let dist: CGFloat = radius * (0.42 + CGFloat(ph) * 0.48)
+                px = center.x + CGFloat(cos(angle)) * dist
+                py = center.y + CGFloat(sin(angle)) * dist
+                sparkColor = (appID == .claude) ? warmGold : PulseTokens.green
+            }
+
+            let dotRect = CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0)
+            context.fill(Path(ellipseIn: dotRect), with: .color(sparkColor.opacity(alpha)))
+        }
+    }
+
+    private func drawCelebrationStars(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard frame.showCelebrationStars else { return }
+        let palette: [Color] = [
+            PulseTokens.green,
+            Color(red: 1.0, green: 0.89, blue: 0.37),
+            Color(red: 0.35, green: 0.66, blue: 1.0),
+            Color.white
+        ]
+        let count = 6
+
+        for i in 0..<count {
+            let ph: Double = (time * 1.15 + Double(i) * 0.14).truncatingRemainder(dividingBy: 1.0)
+            let alpha: Double = (1.0 - ph) * 0.95
+            let ang: Double = Double(i) * (2.0 * Double.pi / Double(count)) - Double.pi * 0.5
+            let dist: CGFloat = radius * (0.28 + CGFloat(ph) * 0.70)
+            let px: CGFloat = center.x + CGFloat(cos(ang)) * dist
+            let py: CGFloat = center.y + CGFloat(sin(ang)) * dist
+            let sr: CGFloat = max(1.1, radius * 0.13 * CGFloat(1.0 - ph * 0.35))
+            let star = makeFourPointStar(center: CGPoint(x: px, y: py), radius: sr)
+            context.fill(star, with: .color(palette[i % palette.count].opacity(alpha)))
+        }
+    }
+
+    private func makeFourPointStar(center: CGPoint, radius: CGFloat) -> Path {
+        var star = Path()
+        let outer: CGFloat = radius * 1.35
+        let inner: CGFloat = radius * 0.42
+        for k in 0..<4 {
+            let a1: Double = Double(k) * Double.pi * 0.5
+            let a2: Double = a1 + Double.pi * 0.25
+            let p1 = CGPoint(x: center.x + CGFloat(cos(a1)) * outer, y: center.y + CGFloat(sin(a1)) * outer)
+            let p2 = CGPoint(x: center.x + CGFloat(cos(a2)) * inner, y: center.y + CGFloat(sin(a2)) * inner)
+            if k == 0 { star.move(to: p1) } else { star.addLine(to: p1) }
+            star.addLine(to: p2)
+        }
+        star.closeSubpath()
+        return star
     }
 }
 
@@ -210,46 +228,46 @@ private struct LivingMarkForegroundCanvas: View {
 
     var body: some View {
         Canvas { context, size in
-            let cx = size.width / 2
-            let cy = size.height / 2
-            let r = glyphSize * 0.56
+            var ctx = context
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius: CGFloat = glyphSize * 0.56
+            drawGrokComet(in: &ctx, center: center, radius: radius)
+            drawThinkingDots(in: &ctx, center: center, radius: radius)
+        }
+    }
 
-            // Grok 黑洞斜环轨道彗星
-            if let ang = frame.grokCometAngle {
-                let rx = r * 0.95
-                let ry = r * 0.66
-                let lx = CGFloat(cos(ang)) * rx
-                let ly = CGFloat(sin(ang)) * ry
-                // 沿 -35° 旋转对齐 Grok 斜切星环
-                let tilt = -0.61
-                let ct = CGFloat(cos(tilt)), st = CGFloat(sin(tilt))
-                let px = cx + lx * ct - ly * st
-                let py = cy + lx * st + ly * ct
-                let cometColor: Color = (mood == .working || mood == .celebrating) ? PulseTokens.green : .white
-                let alpha: Double = (mood == .idle) ? 0.48 : 0.96
-                let dotR = max(1.15, glyphSize * 0.085)
-                let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2, height: dotR * 2)
-                context.fill(Path(ellipseIn: rect), with: .color(cometColor.opacity(alpha)))
-            }
+    private func drawGrokComet(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard let ang = frame.grokCometAngle else { return }
+        let lx: CGFloat = CGFloat(cos(ang)) * radius * 0.95
+        let ly: CGFloat = CGFloat(sin(ang)) * radius * 0.66
+        let ct: CGFloat = CGFloat(cos(-0.61))
+        let st: CGFloat = CGFloat(sin(-0.61))
+        let px: CGFloat = center.x + lx * ct - ly * st
+        let py: CGFloat = center.y + lx * st + ly * ct
+        let cometColor: Color = (mood == .working || mood == .celebrating) ? PulseTokens.green : Color.white
+        let alpha: Double = (mood == .idle) ? 0.48 : 0.96
+        let dotR: CGFloat = max(1.15, glyphSize * 0.085)
+        let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2.0, height: dotR * 2.0)
+        context.fill(Path(ellipseIn: rect), with: .color(cometColor.opacity(alpha)))
+    }
 
-            // 思考中 / 加载中：右上 3 颗清爽纯白流淌圆点
-            if frame.showThinkingDots {
-                for i in 0..<3 {
-                    let alpha: Double
-                    if animated {
-                        let raw = (time * 2.2 - Double(i) * 0.35).truncatingRemainder(dividingBy: 1.4)
-                        let ph = raw < 0 ? raw + 1.4 : raw
-                        alpha = 0.28 + (ph < 0.7 ? (ph / 0.7) : max(0.0, 1.0 - (ph - 0.7) / 0.7)) * 0.72
-                    } else {
-                        alpha = 0.72
-                    }
-                    let px = cx + r * (0.34 + CGFloat(i) * 0.25)
-                    let py = cy - r * (0.76 + CGFloat(i) * 0.12)
-                    let dotR = max(1.0, glyphSize * (0.068 + CGFloat(i) * 0.012))
-                    let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2, height: dotR * 2)
-                    context.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)))
-                }
+    private func drawThinkingDots(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
+        guard frame.showThinkingDots else { return }
+        for i in 0..<3 {
+            let alpha: Double
+            if animated {
+                let raw: Double = (time * 2.2 - Double(i) * 0.35).truncatingRemainder(dividingBy: 1.4)
+                let ph: Double = raw < 0.0 ? raw + 1.4 : raw
+                let wave: Double = ph < 0.7 ? (ph / 0.7) : max(0.0, 1.0 - (ph - 0.7) / 0.7)
+                alpha = 0.28 + wave * 0.72
+            } else {
+                alpha = 0.72
             }
+            let px: CGFloat = center.x + radius * (0.34 + CGFloat(i) * 0.25)
+            let py: CGFloat = center.y - radius * (0.76 + CGFloat(i) * 0.12)
+            let dotR: CGFloat = max(1.0, glyphSize * (0.068 + CGFloat(i) * 0.012))
+            let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2.0, height: dotR * 2.0)
+            context.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)))
         }
     }
 }
