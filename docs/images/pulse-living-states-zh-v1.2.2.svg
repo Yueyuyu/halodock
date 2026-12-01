@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 264" width="820" height="264" role="img" aria-label="活体品牌图腾 — 6 种实时状态">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="820" y2="264" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E131D"/>
+      <stop offset="100%" stop-color="#151D2C"/>
+    </linearGradient>
+    <radialGradient id="whiteBloom" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amberGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#FFC226" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#FFC226" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agThrust" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#4A9BFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#4A9BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="agBase" x1="12" y1="23" x2="12" y2="1" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A9BFF"/><stop offset="55%" stop-color="#2F80FF"/><stop offset="100%" stop-color="#4285F4"/>
+    </linearGradient>
+    <radialGradient id="agGreen" cx="6.2" cy="8.8" r="7.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34A853" stop-opacity="0.95"/><stop offset="55%" stop-color="#34A853" stop-opacity="0.45"/><stop offset="100%" stop-color="#34A853" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agYellow" cx="10.8" cy="2.0" r="6.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBC05" stop-opacity="0.98"/><stop offset="52%" stop-color="#FBBC05" stop-opacity="0.45"/><stop offset="100%" stop-color="#FBBC05" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agRed" cx="16.4" cy="5.0" r="6.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EA4335" stop-opacity="0.96"/><stop offset="52%" stop-color="#EA4335" stop-opacity="0.42"/><stop offset="100%" stop-color="#EA4335" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agBlueCore" cx="12.0" cy="16.5" r="10.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#358BFF" stop-opacity="0.88"/><stop offset="60%" stop-color="#358BFF" stop-opacity="0.35"/><stop offset="100%" stop-color="#358BFF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="agClip">
+      <path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/>
+    </clipPath>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "PingFang SC", "Segoe UI", sans-serif; }
+    .mono { font-variant-numeric: tabular-nums; }
+    .idle-breathe { animation: idleBreathe 3.2s ease-in-out infinite; }
+    .grok-comet { animation: grokOrbit 4.2s linear infinite; }
+    .ag-work { animation: agWork 1.25s ease-in-out infinite; }
+    .ag-thrust { animation: agThrust 0.9s ease-in-out infinite; }
+    .spark-rise { animation: sparkRise 1.05s ease-out infinite; }
+    .s1 { animation-delay: 0s; } .s2 { animation-delay: 0.35s; } .s3 { animation-delay: 0.7s; }
+    .thinking-tilt { animation: thinkingTilt 3.2s ease-in-out infinite; }
+    .think-dot { animation: thinkDot 1.4s ease-in-out infinite; }
+    .d1 { animation-delay: 0s; } .d2 { animation-delay: 0.24s; } .d3 { animation-delay: 0.48s; }
+    .attn-dock { animation: attnDock 1.85s ease-in-out infinite; }
+    .attn-bloom { animation: attnBloom 1.85s ease-in-out infinite; }
+    .attn-dot-wrap { animation: attnDot 2.0s ease-in-out infinite; }
+    .celebrate-spin { animation: celebrateSpin 1.35s ease-in-out infinite; }
+    .st1 { animation: starBurst1 1.15s ease-out infinite 0s; }
+    .st2 { animation: starBurst2 1.15s ease-out infinite 0.14s; }
+    .st3 { animation: starBurst3 1.15s ease-out infinite 0.28s; }
+    .st4 { animation: starBurst4 1.15s ease-out infinite 0.42s; }
+    .st5 { animation: starBurst5 1.15s ease-out infinite 0.56s; }
+    .st6 { animation: starBurst6 1.15s ease-out infinite 0.70s; }
+    .spent-rest { opacity: 0.54; animation: spentRest 4.6s ease-in-out infinite; }
+
+    @keyframes idleBreathe { 0%,100% { transform: scale(1,1); } 50% { transform: scale(1.035,0.965); } }
+    @keyframes grokOrbit {
+      0% { transform: translate(11.5px,0px); }
+      25% { transform: translate(0px,7.8px); }
+      50% { transform: translate(-11.5px,0px); }
+      75% { transform: translate(0px,-7.8px); }
+      100% { transform: translate(11.5px,0px); }
+    }
+    @keyframes agWork { 0%,100% { transform: translate(-1px,1.2px) rotate(-4deg); } 50% { transform: translate(1px,-2.4px) rotate(4deg); } }
+    @keyframes agThrust { 0%,100% { opacity: 0.4; transform: scale(0.88); } 50% { opacity: 0.95; transform: scale(1.12); } }
+    @keyframes sparkRise { 0% { opacity: 0; transform: translateY(9px) scale(0.7); } 30% { opacity: 0.92; } 100% { opacity: 0; transform: translateY(-12px) scale(0.45); } }
+    @keyframes thinkingTilt { 0%,100% { transform: translate(-0.8px,0.8px) rotate(-11deg); } 50% { transform: translate(0.8px,-1px) rotate(-5deg); } }
+    @keyframes thinkDot { 0%,100% { opacity: 0.22; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-1.5px); } }
+    @keyframes attnDock {
+      0%,52%,100% { transform: translateY(0) scale(1,1); }
+      6% { transform: translateY(1.6px) scale(1.07,0.93); }
+      22% { transform: translateY(-5.2px) scale(0.94,1.08); }
+      36% { transform: translateY(0.4px) scale(1.03,0.97); }
+      44% { transform: translateY(-1.6px) scale(0.98,1.02); }
+    }
+    @keyframes attnBloom { 0%,52%,100% { opacity: 0; transform: scale(0.8); } 22% { opacity: 1; transform: scale(1.08); } 38% { opacity: 0.4; transform: scale(1); } }
+    @keyframes attnDot { 0%,100% { transform: scale(0.94); } 50% { transform: scale(1.12); } }
+    @keyframes celebrateSpin { 0% { transform: translateY(0) rotate(0deg) scale(1); } 45% { transform: translateY(-3.2px) rotate(180deg) scale(1.07); } 100% { transform: translateY(0) rotate(360deg) scale(1); } }
+    @keyframes starBurst1 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(0px,-15px) rotate(145deg) scale(0.4); } }
+    @keyframes starBurst2 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(13px,-7.5px) rotate(145deg) scale(0.4); } }
+    @keyframes starBurst3 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(13px,7.5px) rotate(145deg) scale(0.4); } }
+    @keyframes starBurst4 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(0px,15px) rotate(145deg) scale(0.4); } }
+    @keyframes starBurst5 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(-13px,7.5px) rotate(145deg) scale(0.4); } }
+    @keyframes starBurst6 { 0% { opacity: 0.96; transform: translate(0px,0px) rotate(45deg) scale(0.65); } 100% { opacity: 0; transform: translate(-13px,-7.5px) rotate(145deg) scale(0.4); } }
+    @keyframes spentRest { 0%,100% { transform: translateY(2.2px) rotate(-7deg) scale(1.04,0.91); } 50% { transform: translateY(2.8px) rotate(-7deg) scale(1.05,0.9); } }
+  </style>
+
+  <rect x="0.5" y="0.5" width="819" height="263" rx="20" fill="url(#bgGrad)" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+  <text x="20" y="29" fill="#E8EDF5" font-size="13" font-weight="600">活体品牌图腾 — 6 种实时状态</text>
+  <text x="800" y="29" text-anchor="end" fill="#8B95A5" font-size="11">100% 原创 MIT 动效 | macOS + Windows 双端同步</text>
+
+  <!-- Card 1: 待机 -->
+  <g>
+    <rect x="19" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="80" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Grok Bot</text>
+    <g transform="translate(80,114)">
+      <circle cx="0" cy="0" r="25.5" fill="none" stroke="#2A2D34" stroke-width="5.2"/>
+         <circle cx="0" cy="0" r="25.5" fill="none" stroke="#00E68C" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="145.80 160.22" transform="rotate(-90)"/>
+
+        <g class="idle-breathe">
+          <g transform="scale(0.95) translate(-12,-12)">
+            <path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815" fill="#FFFFFF" fill-rule="evenodd"/>
+          </g>
+        </g>
+        <g transform="rotate(-35)">
+          <circle r="1.9" fill="#FFFFFF" opacity="0.55" class="grok-comet"/>
+        </g>
+
+      <text x="0" y="55" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="600" class="mono">91%</text>
+    </g>
+    <line x1="37" y1="198" x2="123" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="80" y="218" text-anchor="middle" fill="#FFFFFF" font-size="12.5" font-weight="600">待机</text>
+    <text x="80" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">柔和呼吸与慢轨微光</text>
+  </g>
+
+  <!-- Card 2: 工作中 -->
+  <g>
+    <rect x="151" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="212" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Antigravity</text>
+    <g transform="translate(212,114)">
+      <circle cx="0" cy="0" r="26.5" fill="none" stroke="#2A2D34" stroke-width="4.0"/>
+         <circle cx="0" cy="0" r="26.5" fill="none" stroke="#00E68C" stroke-width="4" stroke-linecap="round" stroke-dasharray="129.87 166.50" transform="rotate(-90)"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3.2"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="#00E68C" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="110.72 124.41" transform="rotate(-90)"/>
+
+        <circle cx="0" cy="8" r="13" fill="url(#agThrust)" class="ag-thrust"/>
+        <circle cx="-6" cy="0" r="1.6" fill="#4A9BFF" class="spark-rise s1"/>
+        <circle cx="0" cy="0" r="1.6" fill="#00E68C" class="spark-rise s2"/>
+        <circle cx="6" cy="0" r="1.6" fill="#4A9BFF" class="spark-rise s3"/>
+        <g class="ag-work">
+          <g transform="scale(0.84) translate(-12,-12)" clip-path="url(#agClip)">
+            <rect x="-2" y="0" width="28" height="24" fill="url(#agBase)"/>
+            <rect x="-2" y="0" width="28" height="24" fill="url(#agGreen)"/>
+            <rect x="-2" y="0" width="28" height="24" fill="url(#agYellow)"/>
+            <rect x="-2" y="0" width="28" height="24" fill="url(#agRed)"/>
+            <rect x="-2" y="0" width="28" height="24" fill="url(#agBlueCore)"/>
+          </g>
+        </g>
+
+
+        <text x="0" y="48" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">5h </tspan><tspan fill="#FFFFFF" font-weight="600">78%</tspan></text>
+        <text x="0" y="61" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">周 </tspan><tspan fill="#D4D8E0" font-weight="500">89%</tspan></text>
+        <text x="0" y="75" text-anchor="middle" font-size="10.5" font-weight="600" fill="#00E68C" class="mono">166<tspan font-size="8.5" opacity="0.85"> tok/s</tspan></text>
+    </g>
+    <line x1="169" y1="198" x2="255" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="212" y="218" text-anchor="middle" fill="#00E68C" font-size="12.5" font-weight="600">工作中</text>
+    <text x="212" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">反重力悬浮与速率星屑</text>
+  </g>
+
+  <!-- Card 3: 思考中 -->
+  <g>
+    <rect x="283" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="344" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Cursor</text>
+    <g transform="translate(344,114)">
+      <circle cx="0" cy="0" r="25.5" fill="none" stroke="#2A2D34" stroke-width="5.2"/>
+
+
+        <g class="thinking-tilt">
+          <g transform="scale(0.92) translate(-12,-12)">
+            <path d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z" fill="#FFFFFF" fill-rule="evenodd"/>
+          </g>
+        </g>
+        <g transform="translate(8,-12)">
+          <circle cx="0" cy="0" r="1.7" fill="#FFFFFF" class="think-dot d1"/>
+          <circle cx="4.8" cy="-1.5" r="1.9" fill="#FFFFFF" class="think-dot d2"/>
+          <circle cx="9.8" cy="-3.2" r="2.1" fill="#FFFFFF" class="think-dot d3"/>
+        </g>
+
+      <text x="0" y="55" text-anchor="middle" fill="#8B95A5" font-size="14" font-weight="500" class="mono">—</text>
+    </g>
+    <line x1="301" y1="198" x2="387" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="344" y="218" text-anchor="middle" fill="#FFFFFF" font-size="12.5" font-weight="600">思考中</text>
+    <text x="344" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">好奇微倾与纯白三点</text>
+  </g>
+
+  <!-- Card 4: 需处理 -->
+  <g>
+    <rect x="415" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="476" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Codex</text>
+    <g transform="translate(476,114)">
+      <circle cx="0" cy="0" r="26.5" fill="none" stroke="#2A2D34" stroke-width="4.0"/>
+         <circle cx="0" cy="0" r="26.5" fill="none" stroke="#00E68C" stroke-width="4" stroke-linecap="round" stroke-dasharray="106.56 166.50" transform="rotate(-90)"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3.2"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="#FFC226" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="57.23 124.41" transform="rotate(-90)"/>
+
+        <circle cx="0" cy="0" r="15" fill="url(#whiteBloom)" class="attn-bloom"/>
+        <g class="attn-dock">
+          <g transform="scale(0.84) translate(-12,-12)">
+            <path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" fill="#FFFFFF" fill-rule="evenodd"/>
+          </g>
+        </g>
+
+      <g transform="translate(18.7,-18.7)">
+        <g class="attn-dot-wrap">
+          <circle cx="0" cy="0" r="9.5" fill="url(#amberGlow)"/>
+          <circle cx="0" cy="0" r="6.0" fill="#000000"/>
+          <circle cx="0" cy="0" r="4.1" fill="#FFC226"/>
+        </g>
+      </g>
+
+        <text x="0" y="50" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">5h </tspan><tspan fill="#FFFFFF" font-weight="600">64%</tspan></text>
+        <text x="0" y="64" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">周 </tspan><tspan fill="#FFC226" font-weight="600">46%</tspan></text>
+    </g>
+    <line x1="433" y1="198" x2="519" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="476" y="218" text-anchor="middle" fill="#FFC226" font-size="12.5" font-weight="600">需处理</text>
+    <text x="476" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">原生轻跃 + 外环暖黄点</text>
+  </g>
+
+  <!-- Card 5: 完成庆祝 -->
+  <g>
+    <rect x="547" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="608" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Claude</text>
+    <g transform="translate(608,114)">
+      <circle cx="0" cy="0" r="26.5" fill="none" stroke="#2A2D34" stroke-width="4.0"/>
+         <circle cx="0" cy="0" r="26.5" fill="none" stroke="#00E68C" stroke-width="4" stroke-linecap="round" stroke-dasharray="139.86 166.50" transform="rotate(-90)"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3.2"/>
+         <circle cx="0" cy="0" r="19.8" fill="none" stroke="#00E68C" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="89.57 124.41" transform="rotate(-90)"/>
+
+        <g>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#00E68C" class="star-burst st1"/>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#FFE45E" class="star-burst st2"/>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#5AA8FF" class="star-burst st3"/>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#FFFFFF" class="star-burst st4"/>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#00E68C" class="star-burst st5"/>
+          <rect x="-1.8" y="-1.8" width="3.6" height="3.6" rx="0.8" fill="#FFE45E" class="star-burst st6"/>
+        </g>
+        <g class="celebrate-spin">
+          <g transform="scale(0.84) translate(-12,-12)">
+            <path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#E07A5F" fill-rule="evenodd"/>
+          </g>
+        </g>
+
+
+        <text x="0" y="50" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">5h </tspan><tspan fill="#FFFFFF" font-weight="600">84%</tspan></text>
+        <text x="0" y="64" text-anchor="middle" font-size="11" class="mono"><tspan fill="#9AA4B2" font-size="9.5">周 </tspan><tspan fill="#D4D8E0" font-weight="500">72%</tspan></text>
+    </g>
+    <line x1="565" y1="198" x2="651" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="608" y="218" text-anchor="middle" fill="#00E68C" font-size="12.5" font-weight="600">完成庆祝</text>
+    <text x="608" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">2.6s 瞬态弹跳与彩星</text>
+  </g>
+
+  <!-- Card 6: 额度耗尽 -->
+  <g>
+    <rect x="679" y="46" width="122" height="200" rx="18" fill="#000000" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="740" y="67" text-anchor="middle" fill="#8B95A5" font-size="10.5" font-weight="500">Codex</text>
+    <g transform="translate(740,114)">
+      <circle cx="0" cy="0" r="25.5" fill="none" stroke="rgba(217,23,33,0.34)" stroke-width="5.2"/>
+
+
+        <g class="spent-rest">
+          <g transform="scale(0.92) translate(-12,-12)">
+            <path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" fill="#FFFFFF" fill-rule="evenodd"/>
+          </g>
+        </g>
+
+      <text x="0" y="55" text-anchor="middle" fill="#D91721" font-size="14" font-weight="600" class="mono">0%</text>
+    </g>
+    <line x1="697" y1="198" x2="783" y2="198" stroke="#1E222B" stroke-width="1"/>
+    <text x="740" y="218" text-anchor="middle" fill="#FF4F42" font-size="12.5" font-weight="600">额度耗尽</text>
+    <text x="740" y="234" text-anchor="middle" fill="#8B95A5" font-size="9.5">红环与半透明静息</text>
+  </g>
+</svg>

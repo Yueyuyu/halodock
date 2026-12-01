@@ -24,6 +24,12 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 *Left: Codex expanded bubble (dual rings, speed sparkline, context & cache hit). Right: Antigravity expanded bubble (model-group pin, outer-rail speed & reorder controls).*
 
+<br>
+
+<img src="docs/images/pulse-living-states-en-v1.2.2.svg" width="820" alt="Pulse Companion Living Brand Marks 6 Real-Time States">
+
+*Living Brand Marks in 6 real-time states: Idle, Working (speed-coupled), Thinking, Attention (bounce + outer amber dot), Celebrating, and Spent.*
+
 </div>
 
 ---

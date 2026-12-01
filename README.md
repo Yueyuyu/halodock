@@ -24,6 +24,12 @@
 
 *左：Codex 展开态（双环进度、速率趋势、上下文与缓存命中）；右：Antigravity 展开态（多模型组切换、外轨速率与排序按钮）。*
 
+<br>
+
+<img src="docs/images/pulse-living-states-zh-v1.2.2.svg" width="820" alt="Pulse Companion 活体品牌图腾 6 种实时状态动效展示">
+
+*活体品牌图腾 6 种实时状态：待机、工作中（速率联动）、思考中、需处理（轻跃 + 外环暖黄点）、完成庆祝与额度耗尽。*
+
 </div>
 
 ---
