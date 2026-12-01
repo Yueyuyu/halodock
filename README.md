@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="assets/icons/upstream/pulse-icon.svg" width="84" height="84" alt="Pulse Companion">
+<img src="assets/icons/halodock-icon.svg" width="84" height="84" alt="HaloDock">
 
-# Pulse Companion
+# HaloDock
 
-**为桌面端 AI 编程助手打造的轻量级、只读桌面悬浮伴侣**
+**为桌面端 AI 编程助手打造的轻量级、只读双环悬浮轨**
 
-实时监控多款 AI 应用剩余额度、单步输出速率（`tok/s`）、上下文占用与缓存命中率，并在 Codex 任务完成或需要处理时第一时间提醒、一键跳回原对话。
+实时查看多款 AI 应用剩余额度、单步输出速率（`tok/s`）、上下文占用与缓存命中率，并在 Codex 任务完成或需要处理时第一时间提醒、一键跳回原对话。
 
 **简体中文** | [English](README_EN.md)
 
-[![Release](https://img.shields.io/badge/release-v1.2.2-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)
+[![Release](https://img.shields.io/badge/release-v1.3.0-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#下载与安装)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#只读边界与隐私安全)
@@ -20,13 +20,13 @@
 
 <br>
 
-<img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="Pulse Companion 桌面悬浮轨、双同心环额度与 tok/s 遥测展开详情">
+<img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="HaloDock 桌面悬浮轨、双同心环额度与 tok/s 遥测展开详情">
 
 *左：Codex 展开态（双环进度、速率趋势、上下文与缓存命中）；右：Antigravity 展开态（多模型组切换、外轨速率与排序按钮）。*
 
 <br>
 
-<img src="docs/images/pulse-living-states-zh-v1.2.2.svg" width="820" alt="Pulse Companion 活体品牌图腾 6 种实时状态动效展示">
+<img src="docs/images/pulse-living-states-zh-v1.2.2.svg" width="820" alt="HaloDock 活体品牌图腾 6 种实时状态动效展示">
 
 *活体品牌图腾 6 种实时状态：待机、工作中（速率联动）、思考中、需处理（轻跃 + 外环暖黄点）、完成庆祝与额度耗尽。*
 
@@ -49,20 +49,20 @@
 
 ## 下载与安装
 
-前往 **[v1.2.2 正式版发布页](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)** 下载对应系统的安装包（历史版本 `v1.2.1`、`v1.2.0`、`v1.2.0-rc.1` 与 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
+前往 **[v1.3.0 正式版发布页](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)** 下载对应系统的安装包（历史版本 `v1.2.2` 至 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
 
 | 平台 | 推荐下载 | 架构与系统要求 | 安装后入口 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [Pulse-Companion-1.2.2-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
-| **macOS** | [Pulse-Companion-1.2.2-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
-| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
+| **Windows** | [HaloDock-1.3.0-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
+| **macOS** | [HaloDock-1.3.0-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
+| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
 
 <details>
-<summary><strong>安装说明与首次打开前的签名提示（展开查看）</strong></summary>
+<summary><strong>安装说明、老版本迁移与首次打开签名提示（展开查看）</strong></summary>
 
-- **Windows**：双击 `Setup.exe` 按当前用户安装，无需管理员权限、Git 或 Node.js。公开安装包采用官方品牌图标，不包含本机专用机器人资源。
-- **macOS**：打开 DMG 将 **Pulse Companion.app** 拖入「应用程序」，弹出镜像后从「应用程序」启动。它是独立原生 Swift/AppKit 宿主，并非上游 Pulse 的重新打包。
-- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) 核对 64 位哈希，详细校验步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
+- **Windows**：双击 `Setup.exe` 按当前用户安装，无需管理员权限、Git 或 Node.js。从旧版 `Pulse Companion` 升级时会自动平滑接管并保留个人偏好与已授权凭据。
+- **macOS**：打开 DMG 将 **HaloDock.app** 拖入「应用程序」，弹出镜像后从「应用程序」启动。首次启动时自动从旧版 `Pulse Companion` 迁移浮窗偏好、排序与已保存凭据，无需重新授权（随后可删掉旧的 `Pulse Companion.app`）。
+- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) 核对 64 位哈希，详细步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
 
 </details>
 
@@ -125,7 +125,7 @@ bash macos/build-dmg.sh ./dist
 .\build.ps1
 .\verify.ps1 -Development -Offline
 
-# Windows：编译并自测 Pulse 宿主
+# Windows：编译并自测 WebView2 宿主
 .\scripts\test-pulse-host.ps1
 
 # Windows：构建干净的公开品牌版 Setup EXE
@@ -143,4 +143,4 @@ bash macos/build-dmg.sh ./dist
 
 ## 致谢与许可
 
-Pulse Companion（原 Codex Desktop Companion）是独立社区项目，基于 [MIT License](LICENSE) 开源，不是 OpenAI、Anthropic、Cursor、Google 或 [上游 Pulse](https://github.com/qunqin24/Pulse) 的官方发行版。界面视觉体系来自配套的 [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop)，第三方品牌图标与组件许可详见 `docs/licenses/` 及 [UPSTREAM.md](https://github.com/Yueyuyu/ui-design-lab/blob/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop/UPSTREAM.md)。
+**HaloDock**（曾用名 Pulse Companion）是独立开源项目，基于 [MIT License](LICENSE) 发布，应用图标与活体品牌图腾动效引擎均为 100% 原创 MIT 作品。项目不是 OpenAI、Anthropic、Cursor、Google 或其他厂商的官方产品。部分悬浮轨与气泡几何路径基于 [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) 及 Apache-2.0 许可的早期布局算法适配，第三方品牌标志与开源许可声明见 `docs/licenses/`。

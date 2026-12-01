@@ -1,6 +1,6 @@
-# Pulse Companion 项目规则
+# HaloDock 项目规则
 
-本项目原名 Codex Desktop Companion，当前对外名称为 Pulse Companion。处理安装、修复或功能改动前，先读 `README.md`、`docs/architecture.md` 与相关源码。已有未提交改动必须保留，不能把工作树中的新功能误称为已发布。
+本项目曾用名 Codex Desktop Companion / Pulse Companion，当前独立品牌名称为 **HaloDock**（GitHub 仓库 `Yueyuyu/halodock`，应用图标为 `assets/icons/halodock-icon.svg` 原创 MIT 双环光晕）。处理安装、修复或功能改动前，先读 `README.md`、`docs/architecture.md` 与相关源码。已有未提交改动必须保留，不能把工作树中的新功能误称为已发布。
 
 ## 当前默认入口（2026-09-21）
 
@@ -13,7 +13,7 @@
 - 当前 Codex 已接入真实额度、任务、关注持久化、通知和跳转。Cursor / Claude / Grok Bot 优先自动读取对应桌面来源，独立网页登录仅作备用；本机来源解析通过不等于真实额度接口通过。其他四项额度和所有新应用任务能力仍未接通，不能称七项完整接入。相关开发先读 `docs/account-authorization.md`。
 - 每个已接入应用独立条目和品牌/机器人选择；图标偏好按应用 ID 保存。Lab 继续固定示例，与实时数据隔离。
 - 沿用 Pulse 图标、造型、配色与动作，不重画另一套。Quiet Workspace 与早期 WPF 自绘草稿保留为历史/回退，不覆盖 Lab 的原设计套系。
-- 2026-09-22 托盘/应用图标沿用 Pulse 原版圆环与脉冲线，只做 Windows 小尺寸适配；源 SVG、ICO 和来源说明在 `assets/icons/`。托盘静态、按主任务栏 DPI 选帧，不混同桌面每应用的品牌/机器人偏好；常规构建不引入图像工具依赖。
+- 2026-12-01 品牌全面独立为 **HaloDock**：应用图标统一使用原创 MIT 双环光晕（`assets/icons/halodock-icon.svg`、`halodock-app.ico`、`halodock-tray.ico`），macOS 产出 `HaloDock.app` / `HaloDock-*-macOS-universal.dmg` 并兼容自动迁移旧 `PulseCompanion` 偏好与凭据；Windows 产出 `HaloDock-*-Windows-x64-Setup.exe`，内部保留 `PulseWebPreview.exe`、`CodexQuotaOverlay.exe`、`AppId`、namespace、Mutex、设置/安装路径与后台任务兼容标识，确保老用户原位平滑升级。
 - 产品版本以 `VERSION` 为准；是否已有公开预览或正式版以对应 GitHub Release 为准。机器人授权未解决，仅限本机隔离缓存和构建，不公开上传、打包或作为 Release。先读 Lab `systems/pulse-desktop/UPSTREAM.md`。
 
 ## 不可破坏的边界
@@ -22,8 +22,8 @@
 - 数据访问保持只读；不得创建任务、发送模型请求或写入 Codex 会话日志。
 - 不记录或输出 Token、Cookie、账号密码及完整账户响应；个人关注标题也不应提交公开 Git。
 - 2026-09-22 用户明确授权必要时只读复用已登记应用的登录令牌，限对应产品官方额度查询。顺序为本机接口/有效缓存、对应桌面登录、手动备用网页登录。不读取密码、不导出或持久化借用凭据、不读取/轮换第三方 refresh token、不改其存储、不扫描全局浏览器。用户停止读取的偏好跨重启有效。
-- 对外名称统一 Pulse Companion，但保留 `PulseWebPreview.exe`、`CodexQuotaOverlay.exe`、namespace、Mutex、虚拟资源域名、设置/安装路径及 `Codex Desktop Companion.lnk` 兼容标识。没有明确迁移方案不得全局替换。
-- 用户已要求将 GitHub 仓库与本地目录统一为 `pulse-companion`，并将当前 Companion 改动提交、推送到 `main`。不因此提交配套 Lab 的其他改动、不发布 Release；以后仍须遵循明确授权。
+- 对外名称统一 **HaloDock**，Windows 侧内部兼容标识（`PulseWebPreview.exe`、`CodexQuotaOverlay.exe`、`AppId`、namespace、Mutex、虚拟资源域名、设置/安装路径）在没有明确迁移方案前不得破坏性替换。
+- 用户已要求将独立品牌统一为 **HaloDock**（仓库名 `halodock`）。不因此提交配套 Lab 的其他改动；以后提交、推送、重命名或发布 Release 仍须遵循明确授权。
 - 真实 Pulse 与旧版共用单实例锁，避免重复通知/设置竞争；不迁移或清空原关注记录。
 - Codex 协议或布局变化时先复现、验证，再最小适配；不关闭校验或伪造正常状态。
 

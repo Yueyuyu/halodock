@@ -2078,7 +2078,7 @@ final class FloatingWindowController: NSObject {
         pauseItem.target = self
         menu.addItem(pauseItem)
 
-        let quitItem = NSMenuItem(title: "退出 Pulse Companion", action: #selector(handleQuit), keyEquivalent: "")
+        let quitItem = NSMenuItem(title: "退出 HaloDock", action: #selector(handleQuit), keyEquivalent: "")
         quitItem.target = self
         menu.addItem(quitItem)
         return menu

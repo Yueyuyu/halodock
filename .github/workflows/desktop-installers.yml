@@ -56,7 +56,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content -Raw VERSION).Trim()
-          $file = "$env:RUNNER_TEMP/public-out/Pulse-Companion-$version-Windows-x64-Setup.exe"
+          $file = "$env:RUNNER_TEMP/public-out/HaloDock-$version-Windows-x64-Setup.exe"
           ./release/windows/test-installer.ps1 -InstallerPath $file
           "file=$file" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -81,7 +81,7 @@ jobs:
         run: |
           bash macos/build-dmg.sh "$RUNNER_TEMP/public-out"
           version="$(tr -d '\r\n' < VERSION)"
-          file="$RUNNER_TEMP/public-out/Pulse-Companion-$version-macOS-universal.dmg"
+          file="$RUNNER_TEMP/public-out/HaloDock-$version-macOS-universal.dmg"
           test -s "$file"
           echo "file=$file" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -114,7 +114,7 @@ jobs:
           version="$(tr -d '\r\n' < VERSION)"
           cd dist
           test "$(ls -1A | wc -l)" -eq 2
-          sha256sum -- "Pulse-Companion-$version-Windows-x64-Setup.exe" "Pulse-Companion-$version-macOS-universal.dmg" > SHA256SUMS.txt
+          sha256sum -- "HaloDock-$version-Windows-x64-Setup.exe" "HaloDock-$version-macOS-universal.dmg" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

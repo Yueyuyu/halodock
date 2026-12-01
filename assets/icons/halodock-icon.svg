@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="hdBg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141923"/>
+      <stop offset="100%" stop-color="#06080C"/>
+    </linearGradient>
+    <linearGradient id="hdOuter" x1="20" y1="20" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00F5A0"/>
+      <stop offset="60%" stop-color="#00D98B"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="hdInner" x1="36" y1="92" x2="92" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#hdBg)" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
+  <circle cx="64" cy="64" r="41" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="9"/>
+  <circle cx="64" cy="64" r="41" fill="none" stroke="url(#hdOuter)" stroke-width="9" stroke-linecap="round" stroke-dasharray="198 258" transform="rotate(-90 64 64)"/>
+  <circle cx="64" cy="64" r="26.5" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="7"/>
+  <circle cx="64" cy="64" r="26.5" fill="none" stroke="url(#hdInner)" stroke-width="7" stroke-linecap="round" stroke-dasharray="116 167" transform="rotate(-90 64 64)"/>
+  <path d="M64 49 L67.6 60.4 L79 64 L67.6 67.6 L64 79 L60.4 67.6 L49 64 L60.4 60.4 Z" fill="#FFFFFF"/>
+</svg>

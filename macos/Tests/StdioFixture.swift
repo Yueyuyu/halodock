@@ -21,7 +21,7 @@ enum StdioFixture {
             switch method {
             case "initialize":
                 guard !handshaken, let params = obj["params"] as? [String: Any],
-                      let meta = params["clientInfo"] as? [String: String], meta["name"] == "pulse_companion" else { exit(12) }
+                      let meta = params["clientInfo"] as? [String: String], meta["name"] == "halodock" else { exit(12) }
                 handshaken = true
                 send(["id": id, "result": ["userAgent": "offline-fixture"]])
             case "initialized":

@@ -105,7 +105,7 @@ namespace CodexCompanion.PulseWebPreview {
                   bool envelope=bytes.Count<=8192&&header.Contains("\r\n\r\n")&&request.Length==3&&request[0]=="GET"&&request[2]=="HTTP/1.1"&&
                     lines.Count(line=>line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))==1&&lines.Any(line=>String.Equals(line,"Host: localhost:"+port,StringComparison.OrdinalIgnoreCase));
                   bool valid=envelope&&CallbackMatches(request[1],state,out code),denied=envelope&&CallbackDenied(request[1],state);
-                  byte[] body=Encoding.UTF8.GetBytes(valid?"授权回调已接收，请返回 Pulse Companion 查看结果。":denied?"你已拒绝授权，未保存新的登录凭据。可以关闭本页。":"无效的授权回调。请返回 Companion 重试。");
+                  byte[] body=Encoding.UTF8.GetBytes(valid?"授权回调已接收，请返回 HaloDock 查看结果。":denied?"你已拒绝授权，未保存新的登录凭据。可以关闭本页。":"无效的授权回调。请返回 HaloDock 重试。");
                   byte[] prefix=Encoding.ASCII.GetBytes("HTTP/1.1 "+(valid?"200 OK":"400 Bad Request")+"\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: "+body.Length+"\r\n\r\n");
                   await stream.WriteAsync(prefix,0,prefix.Length,connection.Token);await stream.WriteAsync(body,0,body.Length,connection.Token);
                   if(denied)throw new PulseAccountException("denied");

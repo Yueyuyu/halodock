@@ -40,7 +40,7 @@ namespace CodexCompanion.PulseWebPreview {
     internal WidgetWindow(string root,bool live=false) {
       Live=live;
       renderer=root;
-      Title=live?"Pulse Companion · 实时状态":"Pulse Companion · 本机示例";
+      Title=live?"HaloDock · 实时状态":"HaloDock · 本机示例";
       WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
       AllowsTransparency=true; Background=Brushes.Transparent;
       ShowInTaskbar=false; Topmost=true; ShowActivated=false;
@@ -77,7 +77,7 @@ namespace CodexCompanion.PulseWebPreview {
         core.DownloadStarting+=delegate(object sender,CoreWebView2DownloadStartingEventArgs e) {e.Cancel=true;};
         await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__PULSE_HOST_MODE__="+(Live?"'live'":"'demo'")+";");
         core.WebMessageReceived+=OnMessage;
-        core.NavigationCompleted+=delegate(object sender,CoreWebView2NavigationCompletedEventArgs e) {if(!e.IsSuccess && Failed!=null) Failed("Pulse Companion 界面加载失败："+e.WebErrorStatus);};
+        core.NavigationCompleted+=delegate(object sender,CoreWebView2NavigationCompletedEventArgs e) {if(!e.IsSuccess && Failed!=null) Failed("HaloDock 界面加载失败："+e.WebErrorStatus);};
         core.Navigate("https://pulse-preview.local/index.html");
       } catch(Exception error) {if(Failed!=null) Failed(error.GetType().Name+": "+error.Message);}
     }

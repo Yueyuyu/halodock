@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="assets/icons/upstream/pulse-icon.svg" width="84" height="84" alt="Pulse Companion">
+<img src="assets/icons/halodock-icon.svg" width="84" height="84" alt="HaloDock">
 
-# Pulse Companion
+# HaloDock
 
-**A lightweight, 100% read-only floating desktop companion for AI coding assistants**
+**A lightweight, 100% read-only floating quota & speed dock for AI coding assistants**
 
-Track remaining quotas, live & last-turn output speed (`tok/s`), context window occupancy, and cache hit ratio at a glance — plus non-intrusive Codex task notifications with one-click deep links back to your thread.
+Track dual-window quotas, live & last-turn output speed (`tok/s`), context occupancy, and cache hit ratio at a glance — plus non-intrusive Codex task notifications with one-click thread deep links.
 
 [简体中文](README.md) | **English**
 
-[![Release](https://img.shields.io/badge/release-v1.2.2-00E68C?style=flat-square)](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)
+[![Release](https://img.shields.io/badge/release-v1.3.0-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#download--install)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#download--install)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#read-only--privacy-guarantees)
@@ -20,13 +20,13 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 <br>
 
-<img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="Pulse Companion floating rail, dual concentric quota rings, and expanded tok/s telemetry">
+<img src="docs/images/pulse-desktop-showcase-v1.2.1.png" width="820" alt="HaloDock floating rail, dual concentric quota rings, and expanded tok/s telemetry">
 
 *Left: Codex expanded bubble (dual rings, speed sparkline, context & cache hit). Right: Antigravity expanded bubble (model-group pin, outer-rail speed & reorder controls).*
 
 <br>
 
-<img src="docs/images/pulse-living-states-en-v1.2.2.svg" width="820" alt="Pulse Companion Living Brand Marks 6 Real-Time States">
+<img src="docs/images/pulse-living-states-en-v1.2.2.svg" width="820" alt="HaloDock Living Brand Marks 6 Real-Time States">
 
 *Living Brand Marks in 6 real-time states: Idle, Working (speed-coupled), Thinking, Attention (bounce + outer amber dot), Celebrating, and Spent.*
 
@@ -49,20 +49,20 @@ Track remaining quotas, live & last-turn output speed (`tok/s`), context window 
 
 ## Download & Install
 
-Grab the installer for your platform from the **[v1.2.2 Release](https://github.com/Yueyuyu/pulse-companion/releases/tag/v1.2.2)** (earlier `v1.2.1`, `v1.2.0`, `v1.2.0-rc.1`, and `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
+Grab the installer for your platform from the **[v1.3.0 Release](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)** (earlier `v1.2.2` through `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
 
 | Platform | Package | Requirements | Where It Lives |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [Pulse-Companion-1.2.2-Windows-x64-Setup.exe](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
-| **macOS** | [Pulse-Companion-1.2.2-macOS-universal.dmg](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/Pulse-Companion-1.2.2-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
-| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
+| **Windows** | [HaloDock-1.3.0-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
+| **macOS** | [HaloDock-1.3.0-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
+| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
 
 <details>
-<summary><strong>Installation notes & code signing notice</strong></summary>
+<summary><strong>Installation notes, upgrade migration & code signing notice</strong></summary>
 
-- **Windows**: Run `Setup.exe` for a per-user installation (no admin rights, Git, or Node.js required). Public releases ship with official brand icons only.
-- **macOS**: Open the DMG, drag **Pulse Companion.app** into **Applications**, eject the disk image, and launch from **Applications**. It is a native Swift/AppKit app built in this repository.
-- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/pulse-companion/releases/download/v1.2.2/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
+- **Windows**: Run `Setup.exe` for a per-user installation (no admin rights, Git, or Node.js required). Upgrading from earlier `Pulse Companion` builds seamlessly preserves settings and saved credentials.
+- **macOS**: Open the DMG, drag **HaloDock.app** into **Applications**, eject the disk image, and launch from **Applications**. First launch automatically migrates preferences, app ordering, and sealed credentials from `Pulse Companion`.
+- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
 
 </details>
 
@@ -70,7 +70,7 @@ Grab the installer for your platform from the **[v1.2.2 Release](https://github.
 
 ## Supported Apps
 
-Both Windows and macOS public builds now share the exact same 9-app roster and transparent capability boundaries:
+Both Windows and macOS public builds share the exact same 9-app roster and transparent capability boundaries:
 
 | Application | Windows | macOS | Quota Source | `tok/s` & Context Telemetry | Tasks, Watchlist & Alerts |
 | :--- | :---: | :---: | :--- | :---: | :---: |
@@ -118,7 +118,7 @@ bash macos/build-dmg.sh ./dist
 .\build.ps1
 .\verify.ps1 -Development -Offline
 
-# Windows: compile & self-test Pulse WebView2 host
+# Windows: compile & self-test WebView2 host
 .\scripts\test-pulse-host.ps1
 
 # Windows: build clean public brand Setup EXE
@@ -134,4 +134,4 @@ bash macos/build-dmg.sh ./dist
 
 ## Credits & License
 
-Pulse Companion (formerly Codex Desktop Companion) is an independent open-source project released under the [MIT License](LICENSE). It is not an official release of OpenAI, Anthropic, Cursor, Google, or [upstream Pulse](https://github.com/qunqin24/Pulse). The desktop visual language comes from [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop); third-party brand icons and license notices are documented in `docs/licenses/` and [UPSTREAM.md](https://github.com/Yueyuyu/ui-design-lab/blob/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop/UPSTREAM.md).
+**HaloDock** (formerly Pulse Companion) is an independent open-source project released under the [MIT License](LICENSE). Its app icon and Living Brand Marks motion engine are 100% original MIT-licensed works. It is not an official release of OpenAI, Anthropic, Cursor, Google, or any other provider. Floating rail & bubble path geometries are adapted from [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) and Apache-2.0 layout primitives; third-party brand marks and notices are documented in `docs/licenses/`.

@@ -18,8 +18,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         self.item = item
         item.button?.image = CompanionPanel.statusIcon()
         item.button?.imagePosition = .imageLeading
-        item.button?.toolTip = "Pulse Companion Codex 额度与任务"
-        item.button?.setAccessibilityLabel("Pulse Companion")
+        item.button?.toolTip = "HaloDock AI 额度与任务"
+        item.button?.setAccessibilityLabel("HaloDock")
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
         panel = CompanionPanel.make(dashboard)
@@ -66,7 +66,7 @@ enum PulseCompanion {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--self-test"] { exit(OfflineBundleSmoke.run() ? 0 : 1) }
         guard arguments.isEmpty || (arguments.count == 1 && arguments[0].hasPrefix("-psn_")) else { exit(64) }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.yueyuyu.pulse-companion")
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.yueyuyu.halodock")
             .contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) else { return }
         // 只影响本进程；Codex 在写入期间退出时由连接层处理 EPIPE，不使菜单栏一起退出。
         signal(SIGPIPE, SIG_IGN)
@@ -82,10 +82,10 @@ enum OfflineBundleSmoke {
     /// 从打包后的可执行文件调用：不启动监视器、不创建菜单栏项、不请求通知、不开对话、
     /// 不读真实偏好。真实面板布局在未展示的窗口渲染，不能替代真机交互或真实账户验收。
     @MainActor static func run() -> Bool {
-        guard Bundle.main.bundleIdentifier == "io.github.yueyuyu.pulse-companion",
+        guard Bundle.main.bundleIdentifier == "io.github.yueyuyu.halodock",
               let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !version.isEmpty, let icon = CompanionPanel.icon,
-              let settings = UserDefaults(suiteName: "io.github.yueyuyu.pulse-companion.smoke." + UUID().uuidString) else {
+              let settings = UserDefaults(suiteName: "io.github.yueyuyu.halodock.smoke." + UUID().uuidString) else {
             print("FAIL bundle metadata/icon"); return false
         }
         let originalSize = icon.size

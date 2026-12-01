@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd -P)"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/pulse-companion-test.XXXXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/halodock-test.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 if [[ "$(uname -s)" == Darwin ]]; then
   swiftc=(xcrun --sdk macosx swiftc)

@@ -1,13 +1,13 @@
 ﻿; Run through build-installer.ps1. There is no wildcard source or private renderer fallback.
 [Setup]
 AppId=PulseCompanion.PublicBrand
-AppName=Pulse Companion
+AppName=HaloDock
 AppVersion={#ProductVersion}
-AppPublisher=Pulse Companion contributors
-AppPublisherURL=https://github.com/Yueyuyu/pulse-companion
-AppSupportURL=https://github.com/Yueyuyu/pulse-companion/issues
+AppPublisher=HaloDock contributors
+AppPublisherURL=https://github.com/Yueyuyu/halodock
+AppSupportURL=https://github.com/Yueyuyu/halodock/issues
 DefaultDirName={localappdata}\CodexDesktopCompanion\pulse\{#DeploymentId}
-DefaultGroupName=Pulse Companion
+DefaultGroupName=HaloDock
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UsePreviousAppDir=no
@@ -22,18 +22,18 @@ RestartApplications=no
 WizardStyle=modern
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\PulseWebPreview.exe
-UninstallDisplayName=Pulse Companion (Windows x64)
-OutputBaseFilename=Pulse-Companion-{#ProductVersion}-Windows-x64-Setup
+UninstallDisplayName=HaloDock (Windows x64)
+OutputBaseFilename=HaloDock-{#ProductVersion}-Windows-x64-Setup
 VersionInfoVersion={#ProductVersion}.0
-VersionInfoDescription=Pulse Companion Windows x64 Setup
+VersionInfoDescription=HaloDock Windows x64 Setup
 InfoBeforeFile=installation-info.txt
 
 [Files]
 #include PayloadInclude
 
 [Icons]
-Name: "{group}\Pulse Companion"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\install-tools\public-lifecycle.ps1"" -Action Start"; WorkingDir: "{app}"; IconFilename: "{app}\PulseWebPreview.exe"; Flags: runminimized
-Name: "{group}\卸载 Pulse Companion"; Filename: "{uninstallexe}"
+Name: "{group}\HaloDock"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\install-tools\public-lifecycle.ps1"" -Action Start"; WorkingDir: "{app}"; IconFilename: "{app}\PulseWebPreview.exe"; Flags: runminimized
+Name: "{group}\卸载 HaloDock"; Filename: "{uninstallexe}"
 
 [Messages]
 WizardInfoBefore=安装之前：数据与授权
@@ -117,7 +117,7 @@ begin
     Activated := True;
     if Code = 10 then begin
       Log('Pulse installed; immediate launch deferred. Use the Start menu or log on again.');
-      if not WizardSilent then MsgBox('安装已完成，但当前会话没有立即启动。可以在开始菜单打开 Pulse Companion，或等下次登录。', mbInformation, MB_OK);
+      if not WizardSilent then MsgBox('安装已完成，但当前会话没有立即启动。可以在开始菜单打开 HaloDock，或等下次登录。', mbInformation, MB_OK);
     end;
   end;
 end;
@@ -130,7 +130,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpFinished) and ActivationFailed then begin
-    WizardForm.FinishedHeadingLabel.Caption := 'Pulse Companion 未能完成激活';
+    WizardForm.FinishedHeadingLabel.Caption := 'HaloDock 未能完成激活';
     WizardForm.FinishedLabel.Caption := '程序文件已安装，但后台设置未完成。请检查当前用户的任务计划和安装目录权限，再运行同一安装包重试；也可在 Windows「已安装的应用」中卸载。个人设置和备份不会被删除。';
   end;
 end;

@@ -31,7 +31,7 @@ struct StoredAccountCredential: Codable, Equatable {
     }
 }
 
-/// 仅保存 Pulse Companion 自己经官方网页授权获得的凭据。
+/// 仅保存 HaloDock 自己经官方网页授权获得的凭据。
 /// 使用当前用户私有目录（0700）与 0600 权限文件 + AES-GCM 密封存储，
 /// 不调用旧版登录钥匙串 ACL，避免临时签名应用在启动或升级后反复弹窗索要系统密码。
 final class LocalAccountCredentialVault: @unchecked Sendable {
@@ -46,7 +46,15 @@ final class LocalAccountCredentialVault: @unchecked Sendable {
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-            self.directory = appSupport.appendingPathComponent("PulseCompanion/accounts", isDirectory: true)
+            let newDir = appSupport.appendingPathComponent("HaloDock/accounts", isDirectory: true)
+            let legacyDir = appSupport.appendingPathComponent("PulseCompanion/accounts", isDirectory: true)
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: newDir.path) && fm.fileExists(atPath: legacyDir.path) {
+                try? fm.createDirectory(at: newDir.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try? fm.copyItem(at: legacyDir, to: newDir)
+                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: newDir.path)
+            }
+            self.directory = newDir
         }
         self.keyFile = self.directory.appendingPathComponent(".vault.key")
     }
@@ -487,8 +495,8 @@ enum PulseOfficialWebLogin {
                         let denied = validEnvelope && PulseTokenValidation.claudeCallbackDenied(target: reqParts[1], expectedState: expectedState)
 
                         let bodyText = code != nil
-                            ? "授权回调已接收，请返回 Pulse Companion 查看结果。"
-                            : (denied ? "你已拒绝授权，未保存新的登录凭据。可以关闭本页。" : "无效的授权回调。请返回 Pulse Companion 重试。")
+                            ? "授权回调已接收，请返回 HaloDock 查看结果。"
+                            : (denied ? "你已拒绝授权，未保存新的登录凭据。可以关闭本页。" : "无效的授权回调。请返回 HaloDock 重试。")
                         let bodyData = Data(bodyText.utf8)
                         let statusLine = code != nil ? "200 OK" : "400 Bad Request"
                         let respHead = "HTTP/1.1 \(statusLine)\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: \(bodyData.count)\r\n\r\n"
@@ -834,7 +842,7 @@ final class MultiAppQuotaCoordinator {
     private let defaults: UserDefaults
     private let vault = LocalAccountCredentialVault()
     private let http = PulseAccountHTTP()
-    private let telemetryQueue = DispatchQueue(label: "io.github.yueyuyu.pulse-companion.telemetry", qos: .utility)
+    private let telemetryQueue = DispatchQueue(label: "io.github.yueyuyu.halodock.telemetry", qos: .utility)
     private let agyTelemetry = AntigravityTelemetryReader()
     private let onUpdate: ([PulseAppID: AppQuotaSnapshot]) -> Void
     private let onTelemetryUpdate: ([PulseAppID: ThreadTelemetry]) -> Void

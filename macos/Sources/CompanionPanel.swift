@@ -6,7 +6,7 @@ enum CompanionPanel {
     static let size = NSSize(width: 360, height: 524)
 
     static let icon: NSImage? = {
-        guard let location = Bundle.main.url(forResource: "Pulse", withExtension: "icns") else { return nil }
+        guard let location = Bundle.main.url(forResource: "HaloDock", withExtension: "icns") else { return nil }
         return NSImage(contentsOf: location)
     }()
 
@@ -174,7 +174,7 @@ private struct CompanionPanelView: View {
                     Image(nsImage: mark).resizable().frame(width: 38, height: 38).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pulse Companion").font(.headline)
+                    Text("HaloDock").font(.headline)
                     HStack(spacing: 5) {
                         Circle().fill(model.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
                         Text(verbatim: model.status).font(.caption).foregroundStyle(.secondary)
@@ -196,7 +196,7 @@ private struct CompanionPanelView: View {
                            (model.loginStatus == .requiresApproval ? "打开系统登录项设置…" : "登录时启动"), action: model.toggleLogin)
                     Divider()
                     Text("已支持 Codex、Cursor、Claude、Grok Bot、Antigravity 等 9 款应用")
-                    Button("退出 Pulse Companion") { NSApp.terminate(nil) }
+                    Button("退出 HaloDock") { NSApp.terminate(nil) }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).fixedSize().help("设置与退出").accessibilityLabel("设置与退出")
             }

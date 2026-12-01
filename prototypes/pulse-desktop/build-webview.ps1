@@ -46,9 +46,9 @@ if($PublicBrandHost) {
   $sources+=Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src') -Filter '*.cs' -Recurse | ForEach-Object {$_.FullName}
 }
 $executable=Join-Path $outputRoot 'PulseWebPreview.exe'
-$appIcon=Join-Path $repoRoot 'assets\icons\pulse-app.ico'
-$trayIcon=Join-Path $repoRoot 'assets\icons\pulse-tray.ico'
-foreach($icon in @($appIcon,$trayIcon)){if(!(Test-Path -LiteralPath $icon)){throw "缺少 Pulse 图标：$icon"}}
+$appIcon=Join-Path $repoRoot 'assets\icons\halodock-app.ico'
+$trayIcon=Join-Path $repoRoot 'assets\icons\halodock-tray.ico'
+foreach($icon in @($appIcon,$trayIcon)){if(!(Test-Path -LiteralPath $icon)){throw "缺少 HaloDock 图标：$icon"}}
 & $compiler /nologo /target:winexe /main:CodexCompanion.PulseWebPreview.Program /platform:x64 /codepage:65001 /warn:4 ('/out:'+$executable) ('/win32manifest:'+(Join-Path $PSScriptRoot 'preview.manifest')) ('/win32icon:'+$appIcon) ('/resource:'+$trayIcon+',PulseCompanion.TrayIcon') @variant @references @sources
 if($LASTEXITCODE -ne 0){throw 'Windows WebView2 宿主编译失败。'}
 if($PublicBrandHost) {
@@ -61,7 +61,7 @@ if(-not $HostOnly){
     Copy-Item -Path (Join-Path $UiLabPath '.local-cache\pulse-desktop\*') -Destination $renderer -Recurse -Force
 }
 if($PublicBrandHost){Write-Output "已构建公开品牌版宿主：$executable（未安装）"}
-else {Write-Output "已构建 Pulse Companion：$executable（仅限本机，不可公开分发；未更新已安装副本）"}
+else {Write-Output "已构建 HaloDock：$executable（仅限本机，不可公开分发；未更新已安装副本）"}
 if($Verify){
   $captureRoot=Join-Path $repoRoot 'artifacts\pulse-webview'
   New-Item -ItemType Directory -Force -Path $captureRoot | Out-Null

@@ -1,6 +1,6 @@
 # Windows 自动桌面读取与备用网页登录
 
-**先区分版本。** 公开品牌版（Windows 与 macOS v1.2.2）默认只读取 Codex。Cursor、Claude、Grok Bot 的额度需用户在对应官方页面为 Companion 授权（Windows 使用当前用户 DPAPI，macOS 使用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储，避免临时签名应用触发钥匙串密码弹窗）；Antigravity 只委托已安装的官方 `agy` CLI，并只读本地纯数值生成元数据统计 `tok/s`。公开版不包含其他桌面应用的会话提取或进程内存读取实现，也不继承本机专用版的授权。
+**先区分版本。** HaloDock 公开品牌版（Windows 与 macOS v1.3.0）默认只读取 Codex。Cursor、Claude、Grok Bot 的额度需用户在对应官方页面为 Companion 授权（Windows 使用当前用户 DPAPI，macOS 使用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储，避免临时签名应用触发钥匙串密码弹窗）；Antigravity 只委托已安装的官方 `agy` CLI，并只读本地纯数值生成元数据统计 `tok/s`。公开版不包含其他桌面应用的会话提取或进程内存读取实现，也不继承本机专用版的授权。
 
 下面的自动来源、优先级与历史验收专指 **Windows 本机专用版**，不能当作公开安装包的能力承诺。
 

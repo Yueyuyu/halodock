@@ -59,7 +59,7 @@ enum MonitorEvent {
 }
 
 final class ReadOnlyMonitor {
-    private let queue = DispatchQueue(label: "io.github.yueyuyu.pulse-companion.codex", qos: .utility)
+    private let queue = DispatchQueue(label: "io.github.yueyuyu.halodock.codex", qos: .utility)
     private let emit: @MainActor (MonitorEvent) -> Void
     private let desiredLock = NSLock()
     private var desired: CodexTarget?

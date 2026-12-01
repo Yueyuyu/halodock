@@ -10,11 +10,11 @@ $setup=(Resolve-Path -LiteralPath $InstallerPath).Path
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $expected=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'public-package.json') | ConvertFrom-Json
 $version=[IO.File]::ReadAllText((Join-Path $repo 'VERSION')).Trim()
-if((Split-Path -Leaf $setup) -cne "Pulse-Companion-$version-Windows-x64-Setup.exe"){throw 'Unexpected installer filename.'}
+if((Split-Path -Leaf $setup) -cne "HaloDock-$version-Windows-x64-Setup.exe"){throw 'Unexpected installer filename.'}
 . (Join-Path $repo 'scripts/common.ps1')
 $root=Get-CompanionInstallRoot
 $settings=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'CodexQuotaOverlay'
-$menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'Pulse Companion'
+$menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'HaloDock'
 $manifest=Join-Path $root 'pulse-install.json'
 $deploy=Join-Path $root ('pulse/'+$expected.deploymentId)
 $registry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PulseCompanion.PublicBrand_is1'
@@ -65,7 +65,7 @@ function Test-ActiveTask {
 function Test-Uninstalled {
     $deadline=[DateTime]::UtcNow.AddSeconds(20)
     while((Test-Path -LiteralPath (Join-Path $deploy 'unins000.exe')) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
-    return (!(Test-Path -LiteralPath $deploy) -and !(Test-Path -LiteralPath $manifest) -and !(Test-Path -LiteralPath (Join-Path $menu 'Pulse Companion.lnk')) -and !(Test-Path -LiteralPath $registry) -and !(Get-PulseBackgroundTask))
+    return (!(Test-Path -LiteralPath $deploy) -and !(Test-Path -LiteralPath $manifest) -and !(Test-Path -LiteralPath (Join-Path $menu 'HaloDock.lnk')) -and !(Test-Path -LiteralPath $registry) -and !(Get-PulseBackgroundTask))
 }
 $success=$false
 try {
@@ -141,7 +141,7 @@ try {
     Assert-Check ($result.passed -and $result.checks -ccontains 'public-brand-only-private-preferences-unchanged-and-third-party-opt-in') 'offline-host-validates-brand-and-consent'
     Assert-Check ($result.checks -ccontains 'paired-public-renderer-production-eligibility') 'installed-renderer-passes-production-initialization-guard'
     Assert-Check ($result.checks -ccontains 'public-binary-official-sources-only-no-private-readers') 'installed-host-contains-no-private-credential-readers'
-    $shortcut=Join-Path $menu 'Pulse Companion.lnk'
+    $shortcut=Join-Path $menu 'HaloDock.lnk'
     $link=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     Assert-Check ((Test-Path -LiteralPath $shortcut) -and $link.Arguments.Contains('public-lifecycle.ps1') -and $link.Arguments.EndsWith('-Action Start') -and (Test-Path -LiteralPath $registry)) 'start-menu-and-registered-uninstaller'
     $priorRecordHash=(Get-FileHash -LiteralPath $manifest).Hash

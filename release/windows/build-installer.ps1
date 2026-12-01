@@ -7,7 +7,7 @@ $contract=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'public-package
 $version=[IO.File]::ReadAllText((Join-Path $repo 'VERSION')).Trim()
 if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a semantic product VERSION.'}
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-$name="Pulse-Companion-$version-Windows-x64-Setup.exe"
+$name="HaloDock-$version-Windows-x64-Setup.exe"
 $published=Join-Path $output $name
 if(Test-Path -LiteralPath $published){throw "Output already exists: $published"}
 $tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -103,7 +103,7 @@ try {
     }
     $include=Join-Path $work 'payload.iss'
     [IO.File]::WriteAllLines($include,[string[]]$entries,[Text.UTF8Encoding]::new($true))
-    & $compiler '/Qp' ('/DProductVersion='+$version) ('/DDeploymentId='+$contract.deploymentId) ('/DPayloadInclude='+$include) ('/DIconFile='+(Join-Path $repo 'assets/icons/pulse-app.ico')) ('/O'+$compileOutput) (Join-Path $PSScriptRoot 'setup.iss')
+    & $compiler '/Qp' ('/DProductVersion='+$version) ('/DDeploymentId='+$contract.deploymentId) ('/DPayloadInclude='+$include) ('/DIconFile='+(Join-Path $repo 'assets/icons/halodock-app.ico')) ('/O'+$compileOutput) (Join-Path $PSScriptRoot 'setup.iss')
     if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed.'}
     $built=Join-Path $compileOutput $name
     if(!(Test-Path -LiteralPath $built -PathType Leaf) -or @(Get-ChildItem -LiteralPath $compileOutput -File).Count -ne 1){throw 'Unexpected setup output.'}

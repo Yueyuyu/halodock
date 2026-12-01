@@ -177,7 +177,30 @@ final class Dashboard: ObservableObject {
         if let telemetry { extraTelemetry = telemetry }
     }
 
+    private static func migrateLegacyPulseDefaultsIfNeeded(_ defaults: UserDefaults) {
+        guard defaults === UserDefaults.standard,
+              !defaults.bool(forKey: "halodockMigratedFromPulseV1"),
+              let legacy = UserDefaults(suiteName: "io.github.yueyuyu.pulse-companion") else { return }
+        let legacyDict = legacy.persistentDomain(forName: "io.github.yueyuyu.pulse-companion") ?? [:]
+        if !legacyDict.isEmpty {
+            let keysToCopy = [
+                "favoriteThreadIDs", "paused", "taskAlerts",
+                "floatingWindowVisible", "floatingAlwaysOnTop", "floatingAutoDock", "floatingLivingMotion",
+                "pulseAppOrder", "floatingRailX", "floatingRailY",
+                "floatingDockSide", "floatingDockAttached", "floatingDockPinned"
+            ]
+            for key in keysToCopy where defaults.object(forKey: key) == nil {
+                if let value = legacyDict[key] { defaults.set(value, forKey: key) }
+            }
+            for (key, value) in legacyDict where (key.hasPrefix("pulsePinnedQuotaGroup.") || key.hasPrefix("pulseReadMode.")) && defaults.object(forKey: key) == nil {
+                defaults.set(value, forKey: key)
+            }
+        }
+        defaults.set(true, forKey: "halodockMigratedFromPulseV1")
+    }
+
     init(defaults: UserDefaults = .standard) {
+        Self.migrateLegacyPulseDefaultsIfNeeded(defaults)
         self.defaults = defaults
         favorites = Favorites(stored: defaults.stringArray(forKey: "favoriteThreadIDs") ?? [])
         paused = defaults.bool(forKey: "paused")
@@ -360,7 +383,7 @@ final class Dashboard: ObservableObject {
                 let location = Bundle.main.bundleURL.standardizedFileURL.path
                 let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
                 guard location.hasPrefix("/Applications/") || location.hasPrefix(userApps + "/") else {
-                    note = "先将 Pulse Companion 拖到「应用程序」，再启用登录启动。"
+                    note = "先将 HaloDock 拖到「应用程序」，再启用登录启动。"
                     return
                 }
                 try service.register()

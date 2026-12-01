@@ -12,7 +12,7 @@ namespace CodexCompanion.PulseWebPreview {
     readonly string verification;
     internal ControlsWindow(WidgetWindow window,string output) {
       widget=window;verification=output;
-      Title="Pulse Companion · 设计验证（示例数据）";Width=380;Height=320;ResizeMode=ResizeMode.NoResize;
+      Title="HaloDock · 设计验证（示例数据）";Width=380;Height=320;ResizeMode=ResizeMode.NoResize;
       var stack=new StackPanel {Margin=new Thickness(18)};
       stack.Children.Add(new TextBlock {Text="同一份 Pulse 界面 · WebView2",FontSize=17,FontWeight=FontWeights.SemiBold});
       stack.Children.Add(new TextBlock {Text="本窗口仅用示例，不影响已安装的实时版。",Margin=new Thickness(0,8,0,12)});

@@ -37,16 +37,16 @@ namespace CodexCompanion.PulseWebPreview {
       preferences=verify?new PulseWindowSettings():PulseWindowSettings.Load();
       notifier=new TaskLightNotifier(verify?(Action<TaskToastKind,TaskSnapshot>)delegate {}:null);
       notifier.TaskActivated+=delegate(object sender,TaskActivatedEventArgs e){OpenTask(e.Task);};
-      widget.Title="Pulse Companion · 应用状态";widget.Topmost=Model.AlwaysOnTop;
+      widget.Title="HaloDock · 应用状态";widget.Topmost=Model.AlwaysOnTop;
       widget.Ready+=Start;
       widget.Command+=Command;
       widget.PlacementChanged+=SavePlacement;
       widget.Failed+=delegate {Model.Disconnect();Model.Notice="桌面呈现连接异常，请从托盘刷新或重新启动";};
-      tray=new Forms.NotifyIcon {Text="Pulse Companion · 应用状态"};
+      tray=new Forms.NotifyIcon {Text="HaloDock · 应用状态"};
       trayArtwork=new PulseTrayIcon(tray,widget.Dispatcher,!verify);
       tray.Visible=!verify;
       var menu=new Forms.ContextMenuStrip();
-      menu.Items.Add("展开 Pulse Companion",null,delegate {ShowFromTray();});
+      menu.Items.Add("展开 HaloDock",null,delegate {ShowFromTray();});
       menu.Items.Add("立即刷新",null,delegate {Refresh();});
       menu.Items.Add("贴边收起",null,delegate {widget.Send("mode","docked");});
       autoDock=new Forms.ToolStripMenuItem("自动贴边") {Checked=preferences.AutoDock,CheckOnClick=true};
@@ -169,7 +169,7 @@ namespace CodexCompanion.PulseWebPreview {
       autoDock.Checked=preferences.AutoDock;widget.AutoDock=preferences.AutoDock;
       widget.Send("auto-dock",preferences.AutoDock);widget.Send("window-notice",notice);Publish();
     }
-    void ShowFromTray() {Tick(null,EventArgs.Empty);if(openApplications.Count>0){widget.Show();widget.Send("mode","expanded");}else tray.ShowBalloonTip(3000,"Pulse Companion 后台运行中","打开已登记的 AI 应用后会自动显示桌面浮条。",Forms.ToolTipIcon.Info);}
+    void ShowFromTray() {Tick(null,EventArgs.Empty);if(openApplications.Count>0){widget.Show();widget.Send("mode","expanded");}else tray.ShowBalloonTip(3000,"HaloDock 后台运行中","打开已登记的 AI 应用后会自动显示桌面浮条。",Forms.ToolTipIcon.Info);}
     internal void ApplyPresence(bool running) {
       bool visible=PulseBackgroundPolicy.ShouldShow(background,running);
       if(visible&&!widget.IsVisible)widget.Show();else if(!visible&&widget.IsVisible)widget.Hide();

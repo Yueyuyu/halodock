@@ -1,10 +1,22 @@
 # 变更记录
 
-本文件记录 Pulse Companion（原 Codex Desktop Companion）的开发与公开版本变化。版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，内容格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+本文件记录 **HaloDock**（曾用名 Pulse Companion / Codex Desktop Companion）的开发与公开版本变化。版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，内容格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## [Unreleased]
 
 暂无其他变更。
+
+## [1.3.0] - 2026-12-01
+
+独立开源品牌里程碑版：正式更名为 **HaloDock**（仓库迁移至 `Yueyuyu/halodock`），全面启用 100% 原创 MIT「双环光晕」应用图标，同时保持老版本用户配置与已授权凭据平滑无痛迁移。
+
+### 品牌与图标独立化
+
+- **全新独立品牌名 `HaloDock`**：统一更新 macOS 应用（`HaloDock.app`、`io.github.yueyuyu.halodock`、`HaloDock-1.3.0-macOS-universal.dmg`）、Windows 安装程序（`HaloDock-1.3.0-Windows-x64-Setup.exe`、开始菜单、系统托盘与程序集信息）、CI 流水线与中英文文档。
+- **100% 原创 MIT「双环光晕」全套图标**：移除上游心电图旧图标，全新原创设计 `assets/icons/halodock-icon.svg`、Windows 9 帧多尺寸 `halodock-app.ico`（32 位 BGRA DIB + 256px PNG）与 8 帧高清晰托盘 `halodock-tray.ico`，并同步更新 Windows `--live-self-test` 原生图标像素与抗锯齿校验。
+- **老版本无痛平滑兼容**：
+  - macOS `HaloDock.app` 首次启动自动从旧版 `io.github.yueyuyu.pulse-companion` 迁移偏好、排序、固定模型组以及 `~/Library/Application Support/PulseCompanion/accounts/` 密封凭据，无需重新登录；
+  - Windows 保留 `AppId` 与部署兼容标识，运行新版 `HaloDock-1.3.0-Windows-x64-Setup.exe` 即可原位升级，自动保留个人设置与已授权账户。
 
 ## [1.2.2] - 2026-11-30
 

@@ -111,7 +111,7 @@ final class CodexRPC {
         switch request {
         case .initialize:
             message["method"] = "initialize"
-            message["params"] = ["clientInfo": ["name": "pulse_companion", "title": "Pulse Companion",
+            message["params"] = ["clientInfo": ["name": "halodock", "title": "HaloDock",
                                                  "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1"],
                                  "capabilities": ["experimentalApi": false]] as JSONObject
         case .quota:
