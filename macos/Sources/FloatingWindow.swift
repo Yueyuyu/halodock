@@ -10,10 +10,12 @@ final class PulseDockState: ObservableObject {
     @Published var pinned: Bool = false
     @Published var selectedApp: PulseAppID = .codex
     @Published var reorderingApp: PulseAppID? = nil
+    @Published var reorderEdgeDirection: Int = 0
     @Published var isHoveringRail: Bool = false
     @Published var showSpeedDetails: Bool = false
     @Published var measuredContentHeight: CGFloat = 220
     @Published var measuredPanelHeight: CGFloat = 340
+    @Published var canvasHeight: CGFloat = CGFloat(FloatingPlacement.canvasHeight)
 }
 
 private struct PulseQuotaRingView: View {
@@ -235,13 +237,13 @@ private struct PulseDesktopDockView: View {
     private var activeIndex: Int {
         apps.firstIndex(of: activeApp) ?? 0
     }
-    private var pageCount: Int { max(1, (apps.count + 2) / 3) }
-    private var currentPage: Int { activeIndex / 3 }
+    private var perPage: Int { FloatingPlacement.clampAppsPerPage(model.floatingAppsPerPage) }
+    private var pageCount: Int { FloatingPlacement.pageCount(totalApps: apps.count, perPage: perPage) }
+    private var currentPage: Int { FloatingPlacement.pageIndex(forAppIndex: activeIndex, perPage: perPage) }
     private var visiblePageApps: [PulseAppID] {
-        let start = currentPage * 3
-        let end = min(apps.count, start + 3)
-        guard start < end else { return [activeApp] }
-        return Array(apps[start..<end])
+        let range = FloatingPlacement.pageSliceRange(totalApps: apps.count, page: currentPage, perPage: perPage)
+        guard !range.isEmpty, range.upperBound <= apps.count else { return [activeApp] }
+        return Array(apps[range])
     }
     private var activePageSlotIndex: Int {
         visiblePageApps.firstIndex(of: activeApp) ?? 0
@@ -308,7 +310,7 @@ private struct PulseDesktopDockView: View {
             }
         }
         .frame(width: CGFloat(FloatingPlacement.canvasWidth),
-               height: CGFloat(FloatingPlacement.canvasHeight),
+               height: dock.canvasHeight,
                alignment: dock.side == .right ? .topTrailing : .topLeading)
     }
 
@@ -340,11 +342,27 @@ private struct PulseDesktopDockView: View {
             }
 
             if !dock.attached {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(PulseTokens.grabMark)
-                    .frame(width: 14, height: 2)
-                    .opacity(dock.isHoveringRail ? 1 : 0)
-                    .padding(.top, 9)
+                if dock.reorderingApp != nil && pageCount > 1 && currentPage > 0 {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(dock.reorderEdgeDirection == -1 ? PulseTokens.green : PulseTokens.muted.opacity(0.85))
+                        .scaleEffect(dock.reorderEdgeDirection == -1 ? 1.18 : 1.0)
+                        .animation(.easeOut(duration: 0.12), value: dock.reorderEdgeDirection)
+                        .padding(.top, 5)
+                } else {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(PulseTokens.grabMark)
+                        .frame(width: 14, height: 2)
+                        .opacity(dock.isHoveringRail ? 1 : 0)
+                        .padding(.top, 9)
+                }
+            } else if dock.reorderingApp != nil && pageCount > 1 && currentPage > 0 {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(dock.reorderEdgeDirection == -1 ? PulseTokens.green : PulseTokens.muted.opacity(0.85))
+                    .scaleEffect(dock.reorderEdgeDirection == -1 ? 1.18 : 1.0)
+                    .animation(.easeOut(duration: 0.12), value: dock.reorderEdgeDirection)
+                    .padding(.top, 26)
             }
 
             ForEach(Array(visiblePageApps.enumerated()), id: \.element) { index, appID in
@@ -431,21 +449,36 @@ private struct PulseDesktopDockView: View {
             }
 
             if pageCount > 1 {
+                let isFlippingPrev = (dock.reorderEdgeDirection == -1)
+                let isFlippingNext = (dock.reorderEdgeDirection == 1)
                 HStack(spacing: 2) {
                     Text("‹")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(PulseTokens.ink)
+                        .font(.system(size: 16, weight: isFlippingPrev ? .bold : .regular))
+                        .foregroundStyle(isFlippingPrev ? PulseTokens.green : PulseTokens.ink)
                         .frame(width: 16, height: 24)
                     Text(verbatim: "\(currentPage + 1)/\(pageCount)")
                         .font(.system(size: 11, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(PulseTokens.muted)
+                        .foregroundStyle((isFlippingPrev || isFlippingNext) ? PulseTokens.green : PulseTokens.muted)
                     Text("›")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(PulseTokens.ink)
+                        .font(.system(size: 16, weight: isFlippingNext ? .bold : .regular))
+                        .foregroundStyle(isFlippingNext ? PulseTokens.green : PulseTokens.ink)
                         .frame(width: 16, height: 24)
                 }
                 .frame(width: CGFloat(FloatingPlacement.railWidth - 8), height: 24)
+                .background(
+                    Group {
+                        if isFlippingNext {
+                            Capsule(style: .continuous)
+                                .fill(PulseTokens.green.opacity(0.18))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .stroke(PulseTokens.green.opacity(0.65), lineWidth: 1)
+                                )
+                        }
+                    }
+                )
+                .animation(.easeOut(duration: 0.12), value: dock.reorderEdgeDirection)
                 .padding(.top, CGFloat(layout.railHeight - 36))
             }
         }
@@ -456,7 +489,8 @@ private struct PulseDesktopDockView: View {
         let leadingPad: CGFloat = dock.side == .left ? 38 : 18
         let trailingPad: CGFloat = dock.side == .right ? 38 : 18
         let slot = railLayout.slots[min(activePageSlotIndex, railLayout.slots.count - 1)]
-        let pointerCentre = CGFloat(slot.ringCenterY)
+        let panelTopOffset = FloatingPlacement.panelTopOffset(forRingCenterY: slot.ringCenterY, attached: dock.attached)
+        let pointerCentre = CGFloat(slot.ringCenterY - panelTopOffset)
         let snap = activeSnapshot
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -554,6 +588,54 @@ private struct PulseDesktopDockView: View {
                             .labelsHidden()
                             .toggleStyle(.checkbox)
                             .tint(PulseTokens.green)
+                        }
+
+                        HStack {
+                            Text("每页数量")
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(PulseTokens.muted)
+                            Spacer()
+                            HStack(spacing: 0) {
+                                Button {
+                                    model.adjustFloatingAppsPerPage(by: -1)
+                                } label: {
+                                    Text("−")
+                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(perPage > FloatingPlacement.minAppsPerPage ? PulseTokens.ink : PulseTokens.muted.opacity(0.35))
+                                        .frame(width: 22, height: 20)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(perPage <= FloatingPlacement.minAppsPerPage)
+                                .help("减少每页显示的应用数量")
+
+                                Text(verbatim: "\(perPage)")
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PulseTokens.ink)
+                                    .frame(minWidth: 20)
+
+                                Button {
+                                    model.adjustFloatingAppsPerPage(by: 1)
+                                } label: {
+                                    Text("+")
+                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(perPage < FloatingPlacement.maxAppsPerPage ? PulseTokens.ink : PulseTokens.muted.opacity(0.35))
+                                        .frame(width: 22, height: 20)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(perPage >= FloatingPlacement.maxAppsPerPage)
+                                .help("增加每页显示的应用数量（设为 9 即全部同页显示）")
+                            }
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(0.08))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                                    )
+                            )
                         }
                     }
                     .padding(.bottom, 12)
@@ -658,6 +740,7 @@ private struct PulseDesktopDockView: View {
                 }
             }
         )
+        .padding(.top, CGFloat(panelTopOffset))
     }
 
     private func dualQuotaLine(tag: String, remaining: Int, emphasized: Bool) -> some View {
@@ -1203,12 +1286,19 @@ private final class PulseCanvasHostView: NSView {
         let clickXFromLeft = Double(local.x - rail.minX)
         let clickYFromTop = Double(rail.maxY - local.y)
         let startMouse = NSEvent.mouseLocation
-        let allowReorder = (canReorderAtYProvider?(clickYFromTop) == true)
+        var allowReorder = (canReorderAtYProvider?(clickYFromTop) == true)
         let longPressDeadline = Date().addingTimeInterval(0.35)
         var mode: Int = 0 // 0=pending, 1=window-drag, 2=app-reorder
 
         while true {
-            let until: Date = (mode == 0 && allowReorder) ? longPressDeadline : .distantFuture
+            let until: Date
+            if mode == 0 && allowReorder {
+                until = longPressDeadline
+            } else if mode == 2 {
+                until = Date().addingTimeInterval(0.05)
+            } else {
+                until = .distantFuture
+            }
             guard let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: until, inMode: .eventTracking, dequeue: true) else {
                 if mode == 0 && allowReorder {
                     if onReorderStart?(clickYFromTop) == true {
@@ -1217,8 +1307,21 @@ private final class PulseCanvasHostView: NSView {
                         continue
                     } else {
                         // 无法进入排序时退回等待释放或普通拖动
-                        break
+                        allowReorder = false
+                        continue
                     }
+                }
+                if mode == 2 {
+                    if (NSEvent.pressedMouseButtons & 1) == 0 {
+                        onReorderEnd?()
+                        return
+                    }
+                    let winPt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                    let pt = convert(winPt, from: nil)
+                    if let curRail = railHitRectProvider?() {
+                        onReorderMove?(Double(curRail.maxY - pt.y))
+                    }
+                    continue
                 }
                 break
             }
@@ -1238,7 +1341,8 @@ private final class PulseCanvasHostView: NSView {
                 } else if mode == 1 {
                     onDragMove?(dx, dy)
                 } else if mode == 2 {
-                    let pt = convert(nextEvent.locationInWindow, from: nil)
+                    let winPt = window.convertPoint(fromScreen: current)
+                    let pt = convert(winPt, from: nil)
                     if let curRail = railHitRectProvider?() {
                         onReorderMove?(Double(curRail.maxY - pt.y))
                     }
@@ -1281,6 +1385,13 @@ final class FloatingWindowController: NSObject {
     private var dragStartRailOrigin = FloatingPoint(x: 0, y: 0)
     private var lastSyncedRailHeight: Double = FloatingPlacement.floatingRailHeight
     private var isDragging = false
+    private var reorderEdgeEnteredAt: Date?
+    private var reorderEdgeDirection: Int = 0
+    private var lastCrossPageFlipAt: Date?
+
+    private static let reorderEdgeDwell: TimeInterval = 0.22
+    private static let reorderCrossPageCooldown: TimeInterval = 0.55
+    private static let reorderPostFlipSettle: TimeInterval = 0.18
 
     private static let railXKey = "pulseRailOriginX"
     private static let railYKey = "pulseRailOriginY"
@@ -1306,18 +1417,50 @@ final class FloatingWindowController: NSObject {
         }
     }
 
-    private func currentPageApps() -> [PulseAppID] {
+    private func currentAppsPerPage() -> Int {
+        FloatingPlacement.clampAppsPerPage(dashboard.floatingAppsPerPage)
+    }
+
+    private func currentPageCount() -> Int {
+        FloatingPlacement.pageCount(totalApps: dashboard.visibleApps.count, perPage: currentAppsPerPage())
+    }
+
+    private func currentPageIndex() -> Int {
         let apps = dashboard.visibleApps
         let activeIdx = apps.firstIndex(of: dockState.selectedApp) ?? 0
-        let page = activeIdx / 3
-        let start = page * 3
-        let end = min(apps.count, start + 3)
-        guard start < end else { return apps.isEmpty ? [.codex] : [apps[0]] }
-        return Array(apps[start..<end])
+        return FloatingPlacement.pageIndex(forAppIndex: activeIdx, perPage: currentAppsPerPage())
+    }
+
+    private func currentPageApps() -> [PulseAppID] {
+        let apps = dashboard.visibleApps
+        let range = FloatingPlacement.pageSliceRange(totalApps: apps.count, page: currentPageIndex(), perPage: currentAppsPerPage())
+        guard !range.isEmpty, range.upperBound <= apps.count else { return apps.isEmpty ? [.codex] : [apps[0]] }
+        return Array(apps[range])
     }
 
     private func currentHasPager() -> Bool {
-        dashboard.visibleApps.count > 3
+        currentPageCount() > 1
+    }
+
+    private func currentPanelTopOffset() -> Double {
+        let layout = currentMultiLayout()
+        let pageApps = currentPageApps()
+        let slotIdx = pageApps.firstIndex(of: dockState.selectedApp) ?? 0
+        guard !layout.slots.isEmpty else { return 0.0 }
+        let slot = layout.slots[min(max(slotIdx, 0), layout.slots.count - 1)]
+        return FloatingPlacement.panelTopOffset(forRingCenterY: slot.ringCenterY, attached: dockState.attached)
+    }
+
+    private func currentCanvasHeight() -> Double {
+        let railH: Double
+        if dockState.mode == .docked {
+            railH = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager()).railHeight
+        } else {
+            railH = currentRailSize().height
+        }
+        let panelOffset = (dockState.mode == .expanded) ? currentPanelTopOffset() : 0.0
+        let panelH = (dockState.mode == .expanded) ? Double(dockState.measuredPanelHeight) : 0.0
+        return FloatingPlacement.requiredCanvasHeight(railHeight: railH, panelTopOffset: panelOffset, panelHeight: panelH)
     }
 
     private func currentRailSlots() -> [RailSlotSpec] {
@@ -1370,10 +1513,21 @@ final class FloatingWindowController: NSObject {
         guard !isDragging else { return }
         let newSize = currentRailSize()
         if abs(newSize.height - lastSyncedRailHeight) > 0.5 && dockState.mode != .docked {
-            // 保持侧轨顶边不动，向下自然伸缩高度。
+            // 保持侧轨顶边不动，向下自然伸缩高度；若增高后底部超出当前屏可见区且屏幕容纳得下，轻柔上移保证全部槽位立即可见。
             let oldTop = railOrigin.y + lastSyncedRailHeight
-            railOrigin = FloatingPoint(x: railOrigin.x, y: oldTop - newSize.height)
+            var nextOrigin = FloatingPoint(x: railOrigin.x, y: oldTop - newSize.height)
+            let screens = orderedVisibleFrames()
+            if let screen = screenContainingRail(screens) ?? screens.first {
+                if nextOrigin.y < screen.minY && newSize.height <= screen.height {
+                    nextOrigin = FloatingPoint(x: nextOrigin.x, y: min(screen.minY + 12.0, screen.maxY - newSize.height))
+                }
+                nextOrigin = FloatingPlacement.clampRailOrigin(nextOrigin, railSize: newSize, visibleFrame: screen)
+            }
+            railOrigin = nextOrigin
             lastSyncedRailHeight = newSize.height
+            saveRailOrigin()
+            syncWindowFrame()
+        } else {
             syncWindowFrame()
         }
     }
@@ -1429,15 +1583,35 @@ final class FloatingWindowController: NSObject {
         updateExpansionMonitors()
     }
 
+    private static func previewCanvasHeight(for model: Dashboard, mode: DockMode, attached: Bool, selectedApp: PulseAppID) -> Double {
+        let apps = model.visibleApps
+        let activeApp = apps.contains(selectedApp) ? selectedApp : (apps.first ?? .codex)
+        let activeIdx = apps.firstIndex(of: activeApp) ?? 0
+        let perPage = FloatingPlacement.clampAppsPerPage(model.floatingAppsPerPage)
+        let page = FloatingPlacement.pageIndex(forAppIndex: activeIdx, perPage: perPage)
+        let pageCount = FloatingPlacement.pageCount(totalApps: apps.count, perPage: perPage)
+        let range = FloatingPlacement.pageSliceRange(totalApps: apps.count, page: page, perPage: perPage)
+        let pageApps = (!range.isEmpty && range.upperBound <= apps.count) ? Array(apps[range]) : [activeApp]
+        let slots = pageApps.map { RailSlotSpec(hasSpeed: model.telemetry(for: $0) != nil, hasDualQuota: model.railDisplay(for: $0).isDual) }
+        let layout = FloatingPlacement.multiAppLayout(slots: slots, attached: attached, hasPager: pageCount > 1)
+        let slotIdx = pageApps.firstIndex(of: activeApp) ?? 0
+        let ringY = layout.slots[min(slotIdx, max(layout.slots.count - 1, 0))].ringCenterY
+        let panelOffset = (mode == .expanded) ? FloatingPlacement.panelTopOffset(forRingCenterY: ringY, attached: attached) : 0.0
+        let panelH = (mode == .expanded) ? 460.0 : 0.0
+        return FloatingPlacement.requiredCanvasHeight(railHeight: layout.railHeight, panelTopOffset: panelOffset, panelHeight: panelH)
+    }
+
     static func offscreenBitmap(_ model: Dashboard, mode: DockMode = .compact, attached: Bool = false,
                                 side: DockSide = .right, selectedApp: PulseAppID = .codex,
                                 expandedSpeedDetails: Bool = false) -> NSBitmapImageRep? {
+        let canvasH = previewCanvasHeight(for: model, mode: mode, attached: attached, selectedApp: selectedApp)
         let state = PulseDockState()
         state.mode = mode
         state.attached = attached
         state.side = side
         state.selectedApp = selectedApp
         state.showSpeedDetails = expandedSpeedDetails
+        state.canvasHeight = CGFloat(canvasH)
         let view = PulseDesktopDockView(
             model: model, dock: state,
             onTogglePin: {}, onCollapse: {}, onDockToEdge: {},
@@ -1447,7 +1621,7 @@ final class FloatingWindowController: NSObject {
         let renderer = ImageRenderer(content: view)
         renderer.proposedSize = ProposedViewSize(
             width: CGFloat(FloatingPlacement.canvasWidth),
-            height: CGFloat(FloatingPlacement.canvasHeight)
+            height: CGFloat(canvasH)
         )
         renderer.scale = 2
         guard let image = renderer.cgImage else { return nil }
@@ -1457,19 +1631,21 @@ final class FloatingWindowController: NSObject {
     static func windowPreviewBitmap(_ model: Dashboard, mode: DockMode = .expanded, attached: Bool = false,
                                     side: DockSide = .right, selectedApp: PulseAppID = .codex,
                                     expandedSpeedDetails: Bool = false) -> NSBitmapImageRep? {
+        let canvasH = previewCanvasHeight(for: model, mode: mode, attached: attached, selectedApp: selectedApp)
         let state = PulseDockState()
         state.mode = mode
         state.attached = attached
         state.side = side
         state.selectedApp = selectedApp
         state.showSpeedDetails = expandedSpeedDetails
+        state.canvasHeight = CGFloat(canvasH)
         let view = PulseDesktopDockView(
             model: model, dock: state,
             onTogglePin: {}, onCollapse: {}, onDockToEdge: {},
             onOpenTask: { _ in }, onPanelHeightChange: { _ in },
             onBubbleAnchorView: { _ in }
         )
-        let rect = NSRect(x: 0, y: 0, width: FloatingPlacement.canvasWidth, height: FloatingPlacement.canvasHeight)
+        let rect = NSRect(x: 0, y: 0, width: FloatingPlacement.canvasWidth, height: canvasH)
         let host = FirstMouseHostingView(rootView: view)
         host.frame = rect
         let win = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -1579,17 +1755,20 @@ final class FloatingWindowController: NSObject {
         }
         return FloatingPlacement.panelFrameInCanvas(
             panelHeight: Double(dockState.measuredPanelHeight),
-            side: dockState.side
+            panelTopOffset: currentPanelTopOffset(),
+            side: dockState.side,
+            canvasHeight: Double(dockState.canvasHeight)
         ).cgRect
     }
 
     private func currentRailHitRectInCanvas() -> CGRect {
         let size = currentRailSize()
-        var rect = FloatingPlacement.railFrameInCanvas(railSize: size, side: dockState.side).cgRect
+        let canvasH = Double(dockState.canvasHeight)
+        var rect = FloatingPlacement.railFrameInCanvas(railSize: size, side: dockState.side, canvasHeight: canvasH).cgRect
         if dockState.mode == .docked {
             let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager()).railHeight
             let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
-            rect.origin.y = CGFloat(FloatingPlacement.canvasHeight - topOffset - FloatingPlacement.sliverHeight)
+            rect.origin.y = CGFloat(canvasH - topOffset - FloatingPlacement.sliverHeight)
         }
         return rect
     }
@@ -1639,6 +1818,7 @@ final class FloatingWindowController: NSObject {
                     } else {
                         cancelPendingAppSwitch()
                         dockState.selectedApp = target
+                        syncWindowFrame()
                     }
                 } else {
                     cancelPendingAppSwitch()
@@ -1659,6 +1839,7 @@ final class FloatingWindowController: NSObject {
             self.pendingAppSwitchWorkItem = nil
             if self.dockState.selectedApp != target {
                 self.dockState.selectedApp = target
+                self.syncWindowFrame()
             }
         }
         pendingAppSwitchWorkItem = item
@@ -1675,12 +1856,13 @@ final class FloatingWindowController: NSObject {
         cancelPendingAppSwitch()
         if isPagerRegion(yFromTop: yFromTop) {
             let apps = dashboard.visibleApps
-            let pageCount = max(1, (apps.count + 2) / 3)
+            let perPage = currentAppsPerPage()
+            let pageCount = FloatingPlacement.pageCount(totalApps: apps.count, perPage: perPage)
             let activeIdx = apps.firstIndex(of: dockState.selectedApp) ?? 0
-            let currentPage = activeIdx / 3
+            let currentPage = FloatingPlacement.pageIndex(forAppIndex: activeIdx, perPage: perPage)
             let step = xFromLeft < (FloatingPlacement.railWidth / 2.0) ? -1 : 1
             let nextPage = (currentPage + step + pageCount) % pageCount
-            dockState.selectedApp = apps[nextPage * 3]
+            dockState.selectedApp = apps[min(nextPage * perPage, max(apps.count - 1, 0))]
             handleModelLayoutChange()
             return
         }
@@ -1691,6 +1873,8 @@ final class FloatingWindowController: NSObject {
             dockState.selectedApp = clickedApp
             if dockState.mode != .expanded {
                 expandTemporarily()
+            } else {
+                syncWindowFrame()
             }
         }
     }
@@ -1753,7 +1937,7 @@ final class FloatingWindowController: NSObject {
 
     private func canStartReorder(atYFromTop yFromTop: Double) -> Bool {
         guard dockState.mode != .docked,
-              currentPageApps().count > 1,
+              dashboard.visibleApps.count > 1,
               !isPagerRegion(yFromTop: yFromTop) else { return false }
         return true
     }
@@ -1762,6 +1946,10 @@ final class FloatingWindowController: NSObject {
         guard canStartReorder(atYFromTop: yFromTop) else { return false }
         cancelLeaveGrace()
         cancelPendingAppSwitch()
+        reorderEdgeEnteredAt = nil
+        reorderEdgeDirection = 0
+        lastCrossPageFlipAt = nil
+        dockState.reorderEdgeDirection = 0
         let target = appAt(yFromTop: yFromTop)
         dockState.reorderingApp = target
         dockState.selectedApp = target
@@ -1769,29 +1957,113 @@ final class FloatingWindowController: NSObject {
             dockState.mode = .compact
         }
         isDragging = true
+        syncWindowFrame()
         return true
+    }
+
+    private func syncRailTopAnchorDuringDrag() {
+        let newSize = currentRailSize()
+        if abs(newSize.height - lastSyncedRailHeight) > 0.5 && dockState.mode != .docked {
+            let oldTop = railOrigin.y + lastSyncedRailHeight
+            railOrigin = FloatingPoint(x: railOrigin.x, y: oldTop - newSize.height)
+            lastSyncedRailHeight = newSize.height
+        }
+        syncWindowFrame()
+    }
+
+    @discardableResult
+    private func performCrossPageReorder(moving: PulseAppID, direction: Int, now: Date) -> Bool {
+        let allVisible = dashboard.visibleApps
+        let perPage = currentAppsPerPage()
+        let activeIdx = allVisible.firstIndex(of: moving) ?? 0
+        let page = FloatingPlacement.pageIndex(forAppIndex: activeIdx, perPage: perPage)
+        guard let targetIdx = FloatingPlacement.crossPageTargetIndex(
+            direction: direction,
+            currentPage: page,
+            perPage: perPage,
+            totalApps: allVisible.count
+        ) else { return false }
+        if dashboard.moveVisibleApp(moving, toVisibleIndex: targetIdx) {
+            dockState.selectedApp = moving
+            lastCrossPageFlipAt = now
+            reorderEdgeEnteredAt = nil
+            reorderEdgeDirection = 0
+            dockState.reorderEdgeDirection = 0
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            syncRailTopAnchorDuringDrag()
+            return true
+        }
+        return false
     }
 
     private func handleReorderMove(atYFromTop yFromTop: Double) {
         guard let moving = dockState.reorderingApp else { return }
+        let now = Date()
+        let allVisible = dashboard.visibleApps
+        guard allVisible.count > 1, let movingGlobalIdx = allVisible.firstIndex(of: moving) else { return }
+        let perPage = currentAppsPerPage()
+        let page = FloatingPlacement.pageIndex(forAppIndex: movingGlobalIdx, perPage: perPage)
+        let pageCount = FloatingPlacement.pageCount(totalApps: allVisible.count, perPage: perPage)
+        let layout = currentMultiLayout()
+
+        let edgeDir = FloatingPlacement.reorderEdgeFlipDirection(
+            yFromTop: yFromTop,
+            layout: layout,
+            currentPage: page,
+            pageCount: pageCount
+        )
+        if edgeDir != 0 {
+            let cooldownPassed = lastCrossPageFlipAt.map { now.timeIntervalSince($0) >= Self.reorderCrossPageCooldown } ?? true
+            if cooldownPassed {
+                if reorderEdgeDirection != edgeDir || reorderEdgeEnteredAt == nil {
+                    reorderEdgeDirection = edgeDir
+                    reorderEdgeEnteredAt = now
+                    dockState.reorderEdgeDirection = edgeDir
+                } else if let entered = reorderEdgeEnteredAt, now.timeIntervalSince(entered) >= Self.reorderEdgeDwell {
+                    _ = performCrossPageReorder(moving: moving, direction: edgeDir, now: now)
+                }
+            } else if dockState.reorderEdgeDirection != 0 {
+                dockState.reorderEdgeDirection = 0
+            }
+            return
+        }
+
+        if reorderEdgeEnteredAt != nil || reorderEdgeDirection != 0 || dockState.reorderEdgeDirection != 0 {
+            reorderEdgeEnteredAt = nil
+            reorderEdgeDirection = 0
+            dockState.reorderEdgeDirection = 0
+        }
+
+        if let flippedAt = lastCrossPageFlipAt, now.timeIntervalSince(flippedAt) < Self.reorderPostFlipSettle {
+            return
+        }
+
         let pageApps = currentPageApps()
         guard pageApps.count > 1, let currentSlot = pageApps.firstIndex(of: moving) else { return }
         let nextSlot = FloatingPlacement.reorderTargetIndex(
             currentIndex: currentSlot,
             yFromTop: yFromTop,
-            layout: currentMultiLayout()
+            layout: layout
         )
         guard nextSlot != currentSlot else { return }
-        let allVisible = dashboard.visibleApps
-        let pageStart = (allVisible.firstIndex(of: moving) ?? 0) / 3 * 3
+        let pageStart = page * perPage
         let targetVisibleIndex = min(max(pageStart + nextSlot, 0), allVisible.count - 1)
         if dashboard.moveVisibleApp(moving, toVisibleIndex: targetVisibleIndex) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            syncWindowFrame()
+            syncRailTopAnchorDuringDrag()
         }
     }
 
     private func handleReorderEnd() {
+        if let moving = dockState.reorderingApp,
+           reorderEdgeEnteredAt != nil,
+           reorderEdgeDirection != 0 {
+            _ = performCrossPageReorder(moving: moving, direction: reorderEdgeDirection, now: Date())
+        }
+        reorderEdgeEnteredAt = nil
+        reorderEdgeDirection = 0
+        lastCrossPageFlipAt = nil
+        dockState.reorderEdgeDirection = 0
         dockState.reorderingApp = nil
         isDragging = false
         handleModelLayoutChange()
@@ -1961,20 +2233,29 @@ final class FloatingWindowController: NSObject {
 
     private func syncWindowFrame() {
         guard let panel else { return }
+        let canvasH = currentCanvasHeight()
+        if abs(dockState.canvasHeight - CGFloat(canvasH)) > 0.5 {
+            dockState.canvasHeight = CGFloat(canvasH)
+        }
+        let targetOrigin: FloatingPoint
         if dockState.mode == .docked {
             let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager()).railHeight
             let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
-            let anchorOrigin = FloatingPoint(
+            targetOrigin = FloatingPoint(
                 x: dockState.side == .right ? (railOrigin.x + FloatingPlacement.sliverHitWidth - FloatingPlacement.canvasWidth) : railOrigin.x,
-                y: railOrigin.y + FloatingPlacement.sliverHeight + topOffset - FloatingPlacement.canvasHeight
+                y: railOrigin.y + FloatingPlacement.sliverHeight + topOffset - canvasH
             )
-            panel.setFrameOrigin(anchorOrigin.cgPoint)
-            return
+        } else {
+            let size = currentRailSize()
+            lastSyncedRailHeight = size.height
+            targetOrigin = FloatingPlacement.canvasOrigin(forRailOrigin: railOrigin, railSize: size, side: dockState.side, canvasHeight: canvasH)
         }
-        let size = currentRailSize()
-        lastSyncedRailHeight = size.height
-        let origin = FloatingPlacement.canvasOrigin(forRailOrigin: railOrigin, railSize: size, side: dockState.side)
-        panel.setFrameOrigin(origin.cgPoint)
+        let targetFrame = NSRect(origin: targetOrigin.cgPoint, size: NSSize(width: FloatingPlacement.canvasWidth, height: canvasH))
+        if abs(panel.frame.size.height - targetFrame.size.height) > 0.5 || abs(panel.frame.size.width - targetFrame.size.width) > 0.5 {
+            panel.setFrame(targetFrame, display: true)
+        } else {
+            panel.setFrameOrigin(targetOrigin.cgPoint)
+        }
     }
 
     private func restoreOrInitPosition() {
@@ -2053,6 +2334,19 @@ final class FloatingWindowController: NSObject {
         motionItem.state = dashboard.floatingLivingMotion ? .on : .off
         menu.addItem(motionItem)
 
+        let perPageParent = NSMenuItem(title: "每页数量（当前 \(currentAppsPerPage()) 个）", action: nil, keyEquivalent: "")
+        let perPageMenu = NSMenu()
+        for count in FloatingPlacement.minAppsPerPage...FloatingPlacement.maxAppsPerPage {
+            let title = (count == FloatingPlacement.maxAppsPerPage) ? "\(count) 个（全部同页）" : "\(count) 个"
+            let item = NSMenuItem(title: title, action: #selector(handleSelectAppsPerPage(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = count
+            item.state = (count == currentAppsPerPage()) ? .on : .off
+            perPageMenu.addItem(item)
+        }
+        perPageParent.submenu = perPageMenu
+        menu.addItem(perPageParent)
+
         let topItem = NSMenuItem(title: "始终置顶", action: #selector(handleToggleTop), keyEquivalent: "")
         topItem.target = self
         topItem.state = dashboard.floatingAlwaysOnTop ? .on : .off
@@ -2090,6 +2384,7 @@ final class FloatingWindowController: NSObject {
     @objc private func handleDockToEdge() { dockToEdge() }
     @objc private func handleToggleAutoDock() { dashboard.toggleFloatingAutoDock() }
     @objc private func handleToggleLivingMotion() { dashboard.toggleFloatingLivingMotion() }
+    @objc private func handleSelectAppsPerPage(_ sender: NSMenuItem) { dashboard.setFloatingAppsPerPage(sender.tag) }
     @objc private func handleToggleTop() { dashboard.toggleFloatingAlwaysOnTop() }
     @objc private func handleResetPosition() { dashboard.requestResetFloatingPosition() }
     @objc private func handleHideFloating() { dashboard.toggleFloatingVisible() }

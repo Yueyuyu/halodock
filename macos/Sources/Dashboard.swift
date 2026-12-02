@@ -21,6 +21,7 @@ final class Dashboard: ObservableObject {
     @Published private(set) var floatingAlwaysOnTop: Bool
     @Published private(set) var floatingAutoDock: Bool
     @Published private(set) var floatingLivingMotion: Bool
+    @Published private(set) var floatingAppsPerPage: Int
     @Published private(set) var celebratingApps: Set<PulseAppID> = []
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
@@ -210,6 +211,8 @@ final class Dashboard: ObservableObject {
         // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
         floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
         floatingLivingMotion = defaults.object(forKey: "floatingLivingMotion") as? Bool ?? true
+        let savedPerPage = defaults.object(forKey: "floatingAppsPerPage") as? Int ?? FloatingPlacement.defaultAppsPerPage
+        floatingAppsPerPage = FloatingPlacement.clampAppsPerPage(savedPerPage)
         var restoredGroups: [PulseAppID: String] = [:]
         for id in PulseAppID.allCases {
             if let saved = defaults.string(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)"), !saved.isEmpty {
@@ -312,6 +315,18 @@ final class Dashboard: ObservableObject {
     func toggleFloatingLivingMotion() {
         floatingLivingMotion.toggle()
         defaults.set(floatingLivingMotion, forKey: "floatingLivingMotion")
+    }
+
+    func setFloatingAppsPerPage(_ count: Int) {
+        let clamped = FloatingPlacement.clampAppsPerPage(count)
+        guard clamped != floatingAppsPerPage else { return }
+        floatingAppsPerPage = clamped
+        defaults.set(clamped, forKey: "floatingAppsPerPage")
+        onFloatingSettingsChange?()
+    }
+
+    func adjustFloatingAppsPerPage(by delta: Int) {
+        setFloatingAppsPerPage(floatingAppsPerPage + delta)
     }
 
     func requestResetFloatingPosition() {

@@ -86,7 +86,11 @@ enum FloatingPlacement {
     static let dualSlotHeight: Double = 70.0      // 方案 A 双同心环 + 两行周期百分比（5h / 周）
     static let dualSpeedSlotHeight: Double = 84.0 // 方案 A 双同心环 + 两行周期百分比 + 绿色速率行
     static let slotGap: Double = 18.0             // 多应用项垂直间隔（单环时与 76px 步进一致）
-    static let pagerHeight: Double = 32.0         // 超过 3 个打开应用时底部分页栏高度（对齐 PulseDock.jsx）
+    static let pagerHeight: Double = 32.0         // 多页时底部分页栏高度（对齐 PulseDock.jsx）
+    static let minAppsPerPage: Int = 1
+    static let maxAppsPerPage: Int = 9
+    static let defaultAppsPerPage: Int = 3
+    static let maxStaticPointerCentre: Double = 210.0
     static let floatingEndPad: Double = 22.0
     static let bottomSpeedExtraPad: Double = 4.0  // 底部项带 tok/s 时额外抬高 4pt，避开胶囊底部圆弧收窄区
     static let attachedEndPad: Double = 46.0
@@ -115,9 +119,43 @@ enum FloatingPlacement {
         return spec.hasSpeed ? speedSlotHeight : baseSlotHeight
     }
 
-    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（支持双同心环、速率行与 3 项分页）。
+    static func clampAppsPerPage(_ value: Int) -> Int {
+        min(max(value, minAppsPerPage), maxAppsPerPage)
+    }
+
+    static func pageCount(totalApps: Int, perPage: Int) -> Int {
+        let size = clampAppsPerPage(perPage)
+        return max(1, (max(totalApps, 1) + size - 1) / size)
+    }
+
+    static func pageIndex(forAppIndex index: Int, perPage: Int) -> Int {
+        let size = clampAppsPerPage(perPage)
+        return max(0, index) / size
+    }
+
+    static func pageSliceRange(totalApps: Int, page: Int, perPage: Int) -> Range<Int> {
+        let size = clampAppsPerPage(perPage)
+        let clampedTotal = max(0, totalApps)
+        let start = max(0, page) * size
+        let end = min(clampedTotal, start + size)
+        if start < end { return start..<end }
+        return 0..<min(clampedTotal, 1)
+    }
+
+    /// 槽位靠下（第 4 项及以后）时将气泡整体下移，使气泡尖角稳定贴合当前环心且不拉成巨型空框。
+    static func panelTopOffset(forRingCenterY ringCenterY: Double, attached: Bool) -> Double {
+        let anchor = attached ? (attachedEndPad + 18.0) : (floatingEndPad + 18.0)
+        return max(0.0, ringCenterY - max(anchor, maxStaticPointerCentre))
+    }
+
+    /// 根据当前单页侧轨高度与下移后的详情气泡动态计算透明画布高度，避免多槽位时裁切。
+    static func requiredCanvasHeight(railHeight: Double, panelTopOffset: Double, panelHeight: Double) -> Double {
+        max(canvasHeight, ceil(max(railHeight, panelTopOffset + panelHeight) + 16.0))
+    }
+
+    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（支持双同心环、速率行与自定义每页数量）。
     static func multiAppLayout(slots specs: [RailSlotSpec], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
-        let items = specs.isEmpty ? [RailSlotSpec(hasSpeed: false, hasDualQuota: false)] : Array(specs.prefix(3))
+        let items = specs.isEmpty ? [RailSlotSpec(hasSpeed: false, hasDualQuota: false)] : Array(specs.prefix(maxAppsPerPage))
         let endPad = attached ? attachedEndPad : floatingEndPad
         var cursor = endPad
         var slots: [RailSlotLayout] = []
@@ -178,6 +216,34 @@ enum FloatingPlacement {
             }
         }
         return currentIndex
+    }
+
+    /// 跨页拖拽边缘触发方向：拖过顶边返回 -1（翻上一页），拖入底部分页栏或超过底槽返回 +1（翻下一页）。
+    static func reorderEdgeFlipDirection(yFromTop y: Double, layout: MultiAppRailLayout, currentPage: Int, pageCount: Int) -> Int {
+        guard pageCount > 1 else { return 0 }
+        let topThreshold = (layout.slots.first?.top ?? floatingEndPad) - 4.0
+        if currentPage > 0 && y < topThreshold {
+            return -1
+        }
+        let bottomThreshold = (layout.slots.last.map { $0.top + $0.height } ?? (layout.railHeight - pagerHeight)) + 4.0
+        if currentPage + 1 < pageCount && y > bottomThreshold {
+            return 1
+        }
+        return 0
+    }
+
+    /// 计算跨页拖拽的目标全局索引：向前翻页落到上一页末位，向后翻页落到下一页首位。
+    static func crossPageTargetIndex(direction: Int, currentPage: Int, perPage: Int, totalApps: Int) -> Int? {
+        guard totalApps > 1 else { return nil }
+        let size = clampAppsPerPage(perPage)
+        if direction < 0 && currentPage > 0 {
+            return min(max(currentPage * size - 1, 0), totalApps - 1)
+        }
+        if direction > 0 {
+            let nextStart = (currentPage + 1) * size
+            return nextStart < totalApps ? nextStart : nil
+        }
+        return nil
     }
 
     /// 默认靠主屏右侧中下部浮动停放，展开时详情气泡向左延展。
@@ -241,11 +307,11 @@ enum FloatingPlacement {
     }
 
     /// 详情气泡在画布内（AppKit 左下角坐标系）的局部矩形。
-    static func panelFrameInCanvas(panelHeight: Double, side: DockSide,
+    static func panelFrameInCanvas(panelHeight: Double, panelTopOffset: Double = 0.0, side: DockSide,
                                    canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight) -> FloatingRect {
-        let clampedH = min(max(panelHeight, 120.0), canvasHeight)
+        let clampedH = min(max(panelHeight, 120.0), max(120.0, canvasHeight - panelTopOffset))
         let x = (side == .right) ? 0.0 : (railWidth + railPanelGap)
-        let y = canvasHeight - clampedH
+        let y = canvasHeight - panelTopOffset - clampedH
         return FloatingRect(x: x, y: y, width: panelWidth, height: clampedH)
     }
 

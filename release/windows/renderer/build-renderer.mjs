@@ -144,6 +144,19 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-group-pin-auto { background:rgba(255,255,255,0.11); color:#fff; }
 [data-ui-system="pulse-desktop"] .pd-group-pin-active { background:rgba(0,230,140,0.16); color:var(--pd-green); }
 [data-ui-system="pulse-desktop"] .pd-summary[data-reordering="true"] { background:rgba(255,255,255,0.12); box-shadow:inset 0 0 0 1px rgba(0,230,140,0.65); border-radius:14px; transform:scale(1.04); transition:transform 140ms ease; }
+[data-ui-system="pulse-desktop"] .pd-reorder-top-cue { position:absolute; left:50%; top:4px; transform:translateX(-50%); font-size:10px; font-weight:700; line-height:12px; color:var(--pd-muted); pointer-events:none; transition:color 120ms ease,transform 120ms ease; z-index:3; }
+[data-ui-system="pulse-desktop"] .pd-dock[data-attached="true"] .pd-reorder-top-cue { top:26px; }
+[data-ui-system="pulse-desktop"] .pd-reorder-top-cue[data-active="true"] { color:var(--pd-green); transform:translateX(-50%) scale(1.18); }
+[data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="-1"] > button:first-child,
+[data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="-1"] > span { color:var(--pd-green); font-weight:700; }
+[data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] { background:rgba(0,230,140,0.18); box-shadow:inset 0 0 0 1px rgba(0,230,140,0.65); border-radius:999px; }
+[data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] > button:last-child,
+[data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] > span { color:var(--pd-green); font-weight:700; }
+[data-ui-system="pulse-desktop"] .pd-per-page-stepper { display:inline-flex; align-items:center; border-radius:6px; background:rgba(255,255,255,0.08); box-shadow:inset 0 0 0 1px rgba(255,255,255,0.12); overflow:hidden; }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn { width:22px; height:20px; border:0; background:none; color:#fff; font:600 12px/20px var(--pd-font); cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn:hover:not(:disabled) { background:rgba(255,255,255,0.10); }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn:disabled { color:rgba(255,255,255,0.32); cursor:default; }
+[data-ui-system="pulse-desktop"] .pd-stepper-val { min-width:20px; text-align:center; font:600 11.5px/20px var(--pd-font); font-variant-numeric:tabular-nums; color:#fff; }
 [data-ui-system="pulse-desktop"] .pd-order-btn { width:20px; height:28px; display:inline-flex; align-items:center; justify-content:center; border:0; background:none; color:var(--pd-muted); font-size:12px; font-weight:600; cursor:pointer; padding:0; }
 [data-ui-system="pulse-desktop"] .pd-order-btn:hover:not(:disabled) { color:#fff; }
 [data-ui-system="pulse-desktop"] .pd-order-btn:disabled { opacity:0.32; cursor:default; }
@@ -230,14 +243,16 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     {resolvedMood === 'attention' && <span className="pd-attention-dot" data-motion={motionEnabled ? 'true' : 'false'} aria-hidden="true" />}
   </span>;`);
 
-    // 1.5 Apply persisted user app order before selecting & paginating entries
+    // 1.5 Apply persisted user app order & configurable appsPerPage before selecting & paginating entries
     const entriesDecl="const entries = applications?.length ? applications : [{id:'codex',name:'Codex',remaining,tasks,quotaState,taskState,resetLabel,sourceLabel,notice,iconMode:useLogo?'brand':'robot',persona,shape}];";
     assert.ok(next.includes(entriesDecl),'Pinned entries declaration changed');
     next=next.replace(
       entriesDecl,
       `const [appOrder,setAppOrder]=useState(loadAppOrder);
   const [livingMotion,setLivingMotion]=useState(loadLivingMotion);
+  const [appsPerPage,setAppsPerPage]=useState(loadAppsPerPage);
   const toggleLivingMotion=(checked)=>{setLivingMotion(checked);saveLivingMotion(checked);};
+  const changeAppsPerPage=(value)=>{const clamped=clampAppsPerPage(value);setAppsPerPage(clamped);saveAppsPerPage(clamped);};
   const rawEntries = applications?.length ? applications : [{id:'codex',name:'Codex',remaining,tasks,quotaState,taskState,resetLabel,sourceLabel,notice,iconMode:useLogo?'brand':'robot',persona,shape}];
   const entries = applyAppOrder(rawEntries, appOrder);
   const moveEntry = (id, targetIdx) => {
@@ -247,6 +262,15 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
       return nextOrder;
     });
   };`
+    );
+
+    const pagingDecl="const page=Math.floor(selectedIndex/3),pageCount=Math.ceil(entries.length/3);\n  const visibleEntries=entries.slice(page*3,page*3+3);";
+    assert.ok(next.includes(pagingDecl),'Pinned paging declaration changed');
+    next=next.replace(
+      pagingDecl,
+      `const perPage=clampAppsPerPage(appsPerPage);
+  const page=Math.floor(selectedIndex/perPage),pageCount=Math.ceil(entries.length/perPage);
+  const visibleEntries=entries.slice(page*perPage,page*perPage+perPage);`
     );
 
     // 2. Task row inline tok/s badge
@@ -286,21 +310,32 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
   const lastHasSpeed=visibleEntries.length>0&&Boolean(visibleEntries[visibleEntries.length-1].telemetry&&Number.isFinite(visibleEntries[visibleEntries.length-1].telemetry.tokensPerSecond));
   const bottomExtra=!attached&&pageCount===1&&lastHasSpeed?4:0;
   const railHeight=Math.max(102,slotCursor+endPad+bottomExtra+(pageCount>1?32:0));
-  const panelOffset=Math.max(0,(slotTops[selectedIndex%3]??endPad)-endPad);`
+  const panelOffset=Math.max(0,(slotTops[selectedIndex%perPage]??endPad)-endPad);`
     );
 
-    // 3.5 Wire 0.35s long-press reorder hook cleanly alongside useDockDrag
+    const layoutEffect="useLayoutEffect(()=>{rootRef.current?.dispatchEvent(new Event('pulse:layout',{bubbles:true}));},[selected.id,railHeight,panelHeight,mode]);";
+    assert.ok(next.includes(layoutEffect),'Pinned layoutEffect changed');
+    next=next.replace(
+      layoutEffect,
+      "useLayoutEffect(()=>{rootRef.current?.dispatchEvent(new Event('pulse:layout',{bubbles:true}));},[selected.id,railHeight,panelHeight,panelOffset,perPage,mode]);"
+    );
+
+    // 3.5 Wire 0.35s long-press cross-page reorder hook cleanly alongside useDockDrag
     const dragInit="const drag=useDockDrag(rootRef,onDragStart?event=>{\n    setAttached(false);\n    if(mode==='docked')onModeChange?.('compact');\n    return onDragStart(event);\n  }:undefined);";
     assert.ok(next.includes(dragInit),'Pinned dragInit changed');
     next=next.replace(
       dragInit,
       `const reorder=useRailReorder({
     rootRef,
-    enabled:mode!=='docked'&&visibleEntries.length>1,
+    enabled:mode!=='docked'&&entries.length>1,
+    entries,
     visibleEntries,
     page,
+    pageCount,
+    perPage,
     slotTops,
     slotHeights,
+    railHeight,
     onReorder:(id,targetIdx)=>moveEntry(id,targetIdx),
     onEnterReorder:(id)=>{setSelectedId(id);if(mode==='expanded'&&!pinned)onModeChange?.('compact');}
   });
@@ -318,12 +353,16 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
       "<div ref={rootRef} {...drag.handlers} onPointerDownCapture={e=>{reorder.handlers.onPointerDownCapture(e);drag.handlers.onPointerDownCapture(e);}} onPointerMoveCapture={e=>{reorder.handlers.onPointerMoveCapture(e);if(!reorder.isActive())drag.handlers.onPointerMoveCapture(e);}} onPointerUpCapture={e=>{reorder.handlers.onPointerUpCapture(e);drag.handlers.onPointerUpCapture(e);}} onPointerCancelCapture={e=>{reorder.handlers.onPointerCancelCapture(e);drag.handlers.onPointerCancelCapture(e);}} onClickCapture={e=>{reorder.handlers.onClickCapture(e);drag.handlers.onClickCapture(e);}} className=\"pd-dock\""
     );
 
-    // 4. Outer rail dual concentric ring + living brand mood + 5h/周 two-line labels + compact tok/s (>=100 integer) + reorder highlight
+    // 4. Outer rail dual concentric ring + living brand mood + 5h/周 two-line labels + compact tok/s (>=100 integer) + reorder highlight + cross-page pager
+    const grabBtn='<button type="button" className="pd-drag" aria-label="按住拖动浮条，单击展开详情" onClick={event=>changeMode(\'expanded\',event.detail===0)}><span className="pd-grab-mark"/></button>';
     const summaryStart="return <button key={entry.id} type=\"button\" className=\"pd-summary\" data-application={entry.id} data-tone={quotaTone(entryValue)} style={{top:(attached?46:22)+index*76}}";
     const ringUsage="<PulseQuotaRing remaining={entryValue} state={entry.quotaState} botState={entry.taskState} mood={active&&celebrating&&entryMood!=='attention'?'happy':entryMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={motionEnabled&&!disabled}";
+    const colorIndexAttr="colorIndex={page*3+index}";
     const valueSpan="<span className=\"pd-value\">{entryValue===null?'—':`${entryValue}%`}</span>";
-    assert.ok(next.includes(summaryStart)&&next.includes(ringUsage)&&next.includes(valueSpan),'Pinned summary slot changed');
+    const pagerMarkup="{pageCount>1&&<div className=\"pd-pages\" aria-label=\"应用分页\"><button type=\"button\" aria-label=\"上一组应用\" onClick={()=>setSelectedId(entries[((page-1+pageCount)%pageCount)*3].id)}>‹</button><span>{page+1}/{pageCount}</span><button type=\"button\" aria-label=\"下一组应用\" onClick={()=>setSelectedId(entries[((page+1)%pageCount)*3].id)}>›</button></div>}";
+    assert.ok(next.includes(grabBtn)&&next.includes(summaryStart)&&next.includes(ringUsage)&&next.includes(colorIndexAttr)&&next.includes(valueSpan)&&next.includes(pagerMarkup),'Pinned summary/pager slot changed');
     next=next
+      .replace(grabBtn,`${grabBtn}{reorder.reorderingId&&pageCount>1&&page>0&&<span className="pd-reorder-top-cue" data-active={reorder.reorderEdgeDir===-1?'true':'false'} aria-hidden="true">⌃</span>}`)
       .replace(summaryStart,`const hasSpd=Boolean(entry.telemetry&&Number.isFinite(entry.telemetry.tokensPerSecond));
           const disp=resolveRailQuota(entry,pinnedGroups[entry.id]);
           const outerVal=disp.outer?quotaValue(disp.outer.remaining):entryValue;
@@ -331,14 +370,16 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
           const slotLivingMood=resolveLivingBrandMood({entry,outerRemaining:outerVal,baseMood:entryMood,celebrating:active&&celebrating&&entryMood!=='attention'});
           return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(outerVal)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
       .replace(ringUsage,"<PulseQuotaRing appId={entry.id} remaining={outerVal} secondaryRemaining={innerVal} speedTps={entry.telemetry?.tokensPerSecond??null} livingMood={slotLivingMood} state={entry.quotaState} botState={entry.taskState} mood={slotLivingMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={livingMotion&&motionEnabled&&!disabled&&mode!=='docked'}")
-      .replace(valueSpan,"{disp.isDual?<DualQuotaValue outer={disp.outer} inner={disp.inner}/>:<span className=\"pd-value\">{outerVal===null?'—':`${outerVal}%`}</span>}{hasSpd&&<span className=\"pd-speed\"><span>{entry.telemetry.tokensPerSecond>=100?entry.telemetry.tokensPerSecond.toFixed(0):entry.telemetry.tokensPerSecond.toFixed(1)}</span><span className=\"pd-speed-unit\">tok/s</span></span>}");
+      .replace(colorIndexAttr,"colorIndex={page*perPage+index}")
+      .replace(valueSpan,"{disp.isDual?<DualQuotaValue outer={disp.outer} inner={disp.inner}/>:<span className=\"pd-value\">{outerVal===null?'—':`${outerVal}%`}</span>}{hasSpd&&<span className=\"pd-speed\"><span>{entry.telemetry.tokensPerSecond>=100?entry.telemetry.tokensPerSecond.toFixed(0):entry.telemetry.tokensPerSecond.toFixed(1)}</span><span className=\"pd-speed-unit\">tok/s</span></span>}")
+      .replace(pagerMarkup,"{pageCount>1&&<div className=\"pd-pages\" data-reorder-edge={reorder.reorderEdgeDir||undefined} aria-label=\"应用分页\"><button type=\"button\" aria-label=\"上一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page-1+pageCount)%pageCount)*perPage,entries.length-1)].id)}>‹</button><span>{page+1}/{pageCount}</span><button type=\"button\" aria-label=\"下一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page+1)%pageCount)*perPage,entries.length-1)].id)}>›</button></div>}");
 
-    // 4.2 Bubble setting toggle for Living Brand Motion right below 自动贴边
+    // 4.2 Bubble setting toggles for Living Brand Motion & Per-Page Count right below 自动贴边
     const autoDockRow="{onAutoDockChange&&<label className=\"pd-window-setting\"><span>自动贴边</span><input type=\"checkbox\" checked={autoDock} disabled={disabled} onChange={event=>onAutoDockChange(event.target.checked)}/></label>}";
     assert.ok(next.includes(autoDockRow),'Pinned autoDockRow changed');
     next=next.replace(
       autoDockRow,
-      `${autoDockRow}<label className="pd-window-setting"><span>图标动效</span><input type="checkbox" checked={livingMotion} disabled={disabled} onChange={event=>toggleLivingMotion(event.target.checked)}/></label>`
+      `${autoDockRow}<label className="pd-window-setting"><span>图标动效</span><input type="checkbox" checked={livingMotion} disabled={disabled} onChange={event=>toggleLivingMotion(event.target.checked)}/></label><div className="pd-window-setting"><span>每页数量</span><div className="pd-per-page-stepper" role="group" aria-label="每页显示应用数量"><button type="button" className="pd-stepper-btn" aria-label="减少每页数量" title="减少每页显示的应用数量" disabled={disabled||perPage<=MIN_APPS_PER_PAGE} onClick={()=>changeAppsPerPage(perPage-1)}>−</button><span className="pd-stepper-val">{perPage}</span><button type="button" className="pd-stepper-btn" aria-label="增加每页数量" title="增加每页显示的应用数量（设为 9 即全部同页显示）" disabled={disabled||perPage>=MAX_APPS_PER_PAGE} onClick={()=>changeAppsPerPage(perPage+1)}>+</button></div></div>`
     );
 
     // 4.5 Bubble header ↑ / ↓ fallback reorder buttons
@@ -346,7 +387,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     assert.ok(next.includes(actionsSlot),'Pinned actionsSlot changed');
     next=next.replace(
       actionsSlot,
-      '<div className="pd-actions">{entries.length>1&&<><button type="button" className="pd-order-btn" aria-label="上移一位" title="上移一位（也可长按外轨图标 0.35 秒上下拖动排序）" disabled={selectedIndex<=0} onClick={()=>moveEntry(selected.id,selectedIndex-1)}>↑</button><button type="button" className="pd-order-btn" aria-label="下移一位" title="下移一位（也可长按外轨图标 0.35 秒上下拖动排序）" disabled={selectedIndex>=entries.length-1} onClick={()=>moveEntry(selected.id,selectedIndex+1)}>↓</button></>}<button type="button" data-pd-primary'
+      '<div className="pd-actions">{entries.length>1&&<><button type="button" className="pd-order-btn" aria-label="上移一位" title="上移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex<=0} onClick={()=>moveEntry(selected.id,selectedIndex-1)}>↑</button><button type="button" className="pd-order-btn" aria-label="下移一位" title="下移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex>=entries.length-1} onClick={()=>moveEntry(selected.id,selectedIndex+1)}>↓</button></>}<button type="button" data-pd-primary'
     );
 
     // 5. Replace quota cards in bubble with grouped/multi-window PublicQuotaCards
@@ -363,7 +404,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     const start=next.indexOf('{(selected.canRead||selected.canAuthorize)&&onApplicationAccountAction&&<div className="pd-account"');
     const end=next.indexOf("{taskState !== 'ready' &&",start);
     assert.ok(start>=0&&end>start,'Pinned account slot changed');
-    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion} from './PublicTelemetry.jsx';\n"+
+    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion,loadAppsPerPage,saveAppsPerPage,clampAppsPerPage,MIN_APPS_PER_PAGE,MAX_APPS_PER_PAGE} from './PublicTelemetry.jsx';\n"+
       next.slice(0,start)+
       '<PublicTelemetrySection appId={selected.id} telemetry={selected.telemetry}/>'+
       '<PublicAccountControls entry={selected} disabled={disabled} action={onApplicationAccountAction}/>'+
@@ -476,5 +517,19 @@ try {
   ]}));
   assert.ok(thinkingMarkup.includes('data-living-mood="thinking"')&&thinkingMarkup.includes('pd-living-dots'),'加载态应渲染思考中与三白点');
 
-  console.log('已验证公开 renderer：蓝底 Antigravity SVG、活体品牌图腾 6 态与外环暖黄点、双同心环与多模型组切换、完整 tok/s 外轨与详情遥测通过。');
+  // 验证每页数量配置步进器与跨页拖拽数学（第 1 页拖入第 2 页末尾 + 单项第 2 页拖回第 1 页）
+  assert.ok(multiMarkup.includes('每页数量')&&multiMarkup.includes('aria-label="减少每页数量"')&&multiMarkup.includes('aria-label="增加每页数量"'),'展开气泡应包含每页数量配置步进器');
+  const telMod=await server.ssrLoadModule('/web/PublicTelemetry.jsx');
+  assert.equal(telMod.clampAppsPerPage(0),1);
+  assert.equal(telMod.clampAppsPerPage(4),4);
+  assert.equal(telMod.clampAppsPerPage(99),9);
+  assert.equal(telMod.computeReorderEdgeDirection({y:295,slotTops:[22,112,188],slotHeights:[72,58,84],railHeight:326,page:0,pageCount:2}),1,'第 1 页拖过末槽底边进入分页区应触发向后翻页');
+  assert.equal(telMod.computeReorderEdgeDirection({y:12,slotTops:[22],slotHeights:[58],railHeight:134,page:1,pageCount:2}),-1,'单项第 2 页拖过首槽顶边应触发向前翻页');
+  assert.equal(telMod.computeCrossPageTargetIndex({direction:1,page:0,perPage:3,totalCount:4}),3,'第 1 页向后跨页应落至第 2 页首位（索引 3）');
+  assert.equal(telMod.computeCrossPageTargetIndex({direction:-1,page:1,perPage:3,totalCount:4}),2,'第 2 页向前跨页应落至第 1 页末位（索引 2）');
+  const fourEntries=[{id:'codex'},{id:'cursor'},{id:'antigravity'},{id:'grok-bot'}];
+  const cursorToEnd=telMod.reorderAppOrder(['codex','cursor','antigravity','grok-bot'],fourEntries,'cursor',3);
+  assert.deepEqual(cursorToEnd,['codex','antigravity','grok-bot','cursor'],'Cursor 跨页移至最后位置顺序正确');
+
+  console.log('已验证公开 renderer：蓝底 Antigravity SVG、活体品牌图腾 6 态与外环暖黄点、每页数量步进器与跨页拖拽、双同心环与多模型组切换、完整 tok/s 外轨与详情遥测通过。');
 } finally {await server.close();}

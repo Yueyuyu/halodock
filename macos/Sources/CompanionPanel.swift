@@ -187,6 +187,20 @@ private struct CompanionPanelView: View {
                     Button(model.floatingVisible ? "隐藏桌面浮窗" : "显示桌面浮窗", action: model.toggleFloatingVisible)
                     Button(model.floatingAutoDock ? "关闭自动贴边" : "开启自动贴边", action: model.toggleFloatingAutoDock)
                     Button(model.floatingLivingMotion ? "关闭图标动效" : "开启图标动效", action: model.toggleFloatingLivingMotion)
+                    Menu("每页数量（\(model.floatingAppsPerPage) 个）") {
+                        ForEach(FloatingPlacement.minAppsPerPage...FloatingPlacement.maxAppsPerPage, id: \.self) { count in
+                            Button {
+                                model.setFloatingAppsPerPage(count)
+                            } label: {
+                                let label = count == FloatingPlacement.maxAppsPerPage ? "\(count) 个（全部同页）" : "\(count) 个"
+                                if count == model.floatingAppsPerPage {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
                     Button(model.floatingAlwaysOnTop ? "取消浮窗置顶" : "浮窗始终置顶", action: model.toggleFloatingAlwaysOnTop)
                     Button("重置浮窗位置", action: model.requestResetFloatingPosition)
                     Divider()

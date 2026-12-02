@@ -91,8 +91,8 @@ namespace CodexCompanion.PulseWebPreview {
           var width=Convert.ToDouble(message["width"]);var height=Convert.ToDouble(message["height"]);
           var mode=Convert.ToString(message["mode"]);var side=Convert.ToString(message["side"]);var scale=Convert.ToDouble(message["scale"]);
           var nextRail=Convert.ToDouble(message["railHeight"]);var nextOffset=Convert.ToDouble(message["panelOffset"]);
-          if(nextRail<102||nextRail>530||Double.IsNaN(nextRail)||nextOffset<0||nextOffset>380||Double.IsNaN(nextOffset))return;
-          if(!Double.IsNaN(width) && width>=20 && width<=750 && height>=20 && height<=2000 &&
+          if(nextRail<102||nextRail>1200||Double.IsNaN(nextRail)||nextOffset<0||nextOffset>960||Double.IsNaN(nextOffset))return;
+          if(!Double.IsNaN(width) && width>=20 && width<=750 && height>=20 && height<=3200 &&
             (mode=="compact"||mode=="expanded"||mode=="docked")&&(side=="left"||side=="right")&&(scale==1||scale==1.25||scale==1.5||scale==2)) {
             bool changed=Width!=width||Height!=height||Mode!=mode||Side!=side||RenderScale!=scale;
             bool regionChanged=!regionApplied||changed||railHeight!=nextRail||panelOffset!=nextOffset||panelPath!=Convert.ToString(message["panelPath"])||attached!=Convert.ToBoolean(message["attached"]);

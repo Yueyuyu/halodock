@@ -4,9 +4,17 @@ import { quotaTone, quotaValue } from './model.js';
 const PINNED_GROUPS_KEY = 'pulse.pinnedQuotaGroups.v1';
 const APP_ORDER_KEY = 'pulse.appOrder.v1';
 const LIVING_MOTION_KEY = 'pulse.livingMotion.v1';
+const APPS_PER_PAGE_KEY = 'pulse.appsPerPage.v1';
 const TELEMETRY_ACTIVE_FRESHNESS_MS = 30000;
 const REORDER_HOLD_MS = 350;
 const REORDER_MOVE_TOLERANCE = 6;
+const REORDER_EDGE_DWELL_MS = 220;
+const REORDER_CROSS_PAGE_COOLDOWN_MS = 550;
+const REORDER_POST_FLIP_SETTLE_MS = 180;
+
+export const MIN_APPS_PER_PAGE = 1;
+export const MAX_APPS_PER_PAGE = 9;
+export const DEFAULT_APPS_PER_PAGE = 3;
 
 const finite = (value, min = 0, max = 1e12) =>
   typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
@@ -147,6 +155,55 @@ export function saveLivingMotion(enabled) {
   }
 }
 
+export function clampAppsPerPage(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_APPS_PER_PAGE;
+  return Math.min(Math.max(Math.round(n), MIN_APPS_PER_PAGE), MAX_APPS_PER_PAGE);
+}
+
+export function loadAppsPerPage() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_APPS_PER_PAGE;
+    const raw = window.localStorage.getItem(APPS_PER_PAGE_KEY);
+    if (raw === null || raw === '') return DEFAULT_APPS_PER_PAGE;
+    return clampAppsPerPage(Number(raw));
+  } catch {
+    return DEFAULT_APPS_PER_PAGE;
+  }
+}
+
+export function saveAppsPerPage(value) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(APPS_PER_PAGE_KEY, String(clampAppsPerPage(value)));
+  } catch {
+    // 忽略只读或受限环境
+  }
+}
+
+export function computeReorderEdgeDirection({ y, slotTops, slotHeights, railHeight, page, pageCount }) {
+  if (!pageCount || pageCount <= 1) return 0;
+  const topThreshold = (slotTops.length > 0 ? slotTops[0] : 22) - 4;
+  if (page > 0 && y < topThreshold) return -1;
+  const lastIdx = slotTops.length - 1;
+  const lastBottom = lastIdx >= 0 ? (slotTops[lastIdx] + (slotHeights[lastIdx] ?? 58)) : (railHeight - 32);
+  if (page + 1 < pageCount && y > lastBottom + 4) return 1;
+  return 0;
+}
+
+export function computeCrossPageTargetIndex({ direction, page, perPage, totalCount }) {
+  if (!totalCount || totalCount <= 1) return null;
+  const size = clampAppsPerPage(perPage);
+  if (direction < 0 && page > 0) {
+    return Math.min(Math.max(page * size - 1, 0), totalCount - 1);
+  }
+  if (direction > 0) {
+    const nextStart = (page + 1) * size;
+    return nextStart < totalCount ? nextStart : null;
+  }
+  return null;
+}
+
 export function resolveLivingBrandMood({ entry, outerRemaining, baseMood = 'idle', celebrating = false, nowMs = Date.now() }) {
   if (!entry) return 'offline';
   const tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
@@ -200,17 +257,64 @@ export function reorderAppOrder(orderIds, visibleEntries, movingId, targetVisibl
   return baseOrder.map(id => (visSet.has(id) ? nextVisible[cursor++] : id));
 }
 
-export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTops, slotHeights, onReorder, onEnterReorder }) {
+export function useRailReorder({ rootRef, enabled, entries, visibleEntries, page, pageCount, perPage, slotTops, slotHeights, railHeight, onReorder, onEnterReorder }) {
   const [reorderingId, setReorderingId] = useState(null);
-  const stateRef = useRef({ timer: null, pointerId: null, startX: 0, startY: 0, appId: null, active: false, suppressClick: false });
-  const latestRef = useRef({ visibleEntries, page, slotTops, slotHeights, onReorder, onEnterReorder });
-  latestRef.current = { visibleEntries, page, slotTops, slotHeights, onReorder, onEnterReorder };
+  const [reorderEdgeDir, setReorderEdgeDir] = useState(0);
+  const stateRef = useRef({
+    timer: null,
+    edgeTimer: null,
+    edgeDir: 0,
+    lastFlipAt: 0,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    appId: null,
+    active: false,
+    suppressClick: false,
+  });
+  const latestRef = useRef({ entries, visibleEntries, page, pageCount, perPage, slotTops, slotHeights, railHeight, onReorder, onEnterReorder });
+  latestRef.current = { entries, visibleEntries, page, pageCount, perPage, slotTops, slotHeights, railHeight, onReorder, onEnterReorder };
 
-  const cancel = () => {
+  const clearEdgeTimer = () => {
     const s = stateRef.current;
+    if (s.edgeTimer) { clearTimeout(s.edgeTimer); s.edgeTimer = null; }
+    if (s.edgeDir !== 0) {
+      s.edgeDir = 0;
+      setReorderEdgeDir(0);
+    }
+  };
+
+  const performCrossPageFlip = (direction) => {
+    const s = stateRef.current;
+    if (!s.active || !s.appId) return false;
+    const { entries: allEntries, page: curPage, perPage: curPerPage, onReorder: reorderFn } = latestRef.current;
+    const targetIdx = computeCrossPageTargetIndex({
+      direction,
+      page: curPage,
+      perPage: curPerPage,
+      totalCount: allEntries.length,
+    });
+    clearEdgeTimer();
+    if (targetIdx === null) return false;
+    s.lastFlipAt = Date.now();
+    reorderFn?.(s.appId, targetIdx);
+    return true;
+  };
+
+  const cancel = (commitPendingEdge = false) => {
+    const s = stateRef.current;
+    if (commitPendingEdge && s.active && s.edgeTimer && s.edgeDir !== 0) {
+      performCrossPageFlip(s.edgeDir);
+    } else {
+      clearEdgeTimer();
+    }
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
+    if (s.active && s.pointerId !== null) {
+      try { rootRef.current?.releasePointerCapture?.(s.pointerId); } catch {}
+    }
     s.pointerId = null;
     s.appId = null;
+    s.lastFlipAt = 0;
     if (s.active) {
       s.active = false;
       setReorderingId(null);
@@ -219,16 +323,17 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onBlur = () => cancel();
+    const onBlur = () => cancel(false);
     window.addEventListener('blur', onBlur);
     return () => {
-      cancel();
+      cancel(false);
       window.removeEventListener('blur', onBlur);
     };
   }, []);
 
   return {
     reorderingId,
+    reorderEdgeDir,
     isActive: () => stateRef.current.active,
     handlers: {
       onPointerDownCapture(event) {
@@ -237,8 +342,8 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
         const btn = event.target?.closest?.('.pd-summary[data-application]');
         if (!btn) return;
         const appId = btn.dataset.application;
-        if (!appId || latestRef.current.visibleEntries.length <= 1) return;
-        cancel();
+        if (!appId || latestRef.current.entries.length <= 1) return;
+        cancel(false);
         const s = stateRef.current;
         s.pointerId = event.pointerId;
         s.startX = event.clientX;
@@ -249,6 +354,7 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
           if (s.pointerId === null || s.appId !== appId) return;
           s.active = true;
           s.suppressClick = true;
+          try { rootRef.current?.setPointerCapture?.(s.pointerId); } catch {}
           setReorderingId(appId);
           latestRef.current.onEnterReorder?.(appId);
         }, REORDER_HOLD_MS);
@@ -256,10 +362,10 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
       onPointerMoveCapture(event) {
         const s = stateRef.current;
         if (s.pointerId === null || event.pointerId !== s.pointerId) return;
-        if (!(event.buttons & 1)) { cancel(); return; }
+        if (!(event.buttons & 1)) { cancel(true); return; }
         if (!s.active) {
           if (Math.hypot(event.clientX - s.startX, event.clientY - s.startY) > REORDER_MOVE_TOLERANCE) {
-            cancel();
+            cancel(false);
           }
           return;
         }
@@ -268,7 +374,45 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
         if (!rail) return;
         const rect = rail.getBoundingClientRect();
         const y = event.clientY - rect.top;
-        const { slotTops: tops, slotHeights: heights, page: curPage, visibleEntries: vis, onReorder: reorderFn } = latestRef.current;
+        const {
+          slotTops: tops,
+          slotHeights: heights,
+          railHeight: curRailH,
+          page: curPage,
+          pageCount: curPageCount,
+          perPage: curPerPage,
+          visibleEntries: vis,
+          onReorder: reorderFn,
+        } = latestRef.current;
+
+        const edgeDir = computeReorderEdgeDirection({
+          y,
+          slotTops: tops,
+          slotHeights: heights,
+          railHeight: curRailH,
+          page: curPage,
+          pageCount: curPageCount,
+        });
+        const now = Date.now();
+        if (edgeDir !== 0) {
+          if (now - s.lastFlipAt >= REORDER_CROSS_PAGE_COOLDOWN_MS) {
+            if (s.edgeDir !== edgeDir || !s.edgeTimer) {
+              clearEdgeTimer();
+              s.edgeDir = edgeDir;
+              setReorderEdgeDir(edgeDir);
+              s.edgeTimer = setTimeout(() => {
+                performCrossPageFlip(edgeDir);
+              }, REORDER_EDGE_DWELL_MS);
+            }
+          } else {
+            clearEdgeTimer();
+          }
+          return;
+        }
+
+        clearEdgeTimer();
+        if (now - s.lastFlipAt < REORDER_POST_FLIP_SETTLE_MS) return;
+
         const curSlot = vis.findIndex(e => e.id === s.appId);
         if (curSlot < 0 || curSlot >= tops.length) return;
         let nextSlot = curSlot;
@@ -278,14 +422,14 @@ export function useRailReorder({ rootRef, enabled, visibleEntries, page, slotTop
           nextSlot = curSlot + 1;
         }
         if (nextSlot !== curSlot) {
-          reorderFn?.(s.appId, curPage * 3 + nextSlot);
+          reorderFn?.(s.appId, curPage * clampAppsPerPage(curPerPage) + nextSlot);
         }
       },
       onPointerUpCapture(event) {
-        if (event.pointerId === stateRef.current.pointerId) cancel();
+        if (event.pointerId === stateRef.current.pointerId) cancel(true);
       },
       onPointerCancelCapture(event) {
-        if (event.pointerId === stateRef.current.pointerId) cancel();
+        if (event.pointerId === stateRef.current.pointerId) cancel(false);
       },
       onClickCapture(event) {
         if (stateRef.current.suppressClick && event.detail !== 0) {

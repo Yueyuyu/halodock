@@ -277,6 +277,37 @@ enum CoreTests {
         )
         // After swap: slot1 is 84pt (112..196, center=154), slot2 is 58pt (214..272); cursor at y=235 stays stably at slot 2
         try check(FloatingPlacement.reorderTargetIndex(currentIndex: 2, yFromTop: 235, layout: unevenAfter) == 2, "no ping-pong after uneven slot swap")
+
+        // 可配置每页应用数量（1..9）、多槽位动态画布高度与气泡下移锚点
+        try check(FloatingPlacement.clampAppsPerPage(0) == 1 && FloatingPlacement.clampAppsPerPage(4) == 4 && FloatingPlacement.clampAppsPerPage(12) == 9, "appsPerPage clamped cleanly to 1...9")
+        try check(FloatingPlacement.pageCount(totalApps: 4, perPage: 3) == 2, "4 apps with perPage=3 uses 2 pages")
+        try check(FloatingPlacement.pageCount(totalApps: 4, perPage: 4) == 1, "4 apps with perPage=4 fits on 1 page without pager")
+        try check(FloatingPlacement.pageSliceRange(totalApps: 4, page: 1, perPage: 3) == 3..<4, "page 2 slice with 4 apps & perPage=3 is 3..<4")
+        let sixSlots = Array(repeating: RailSlotSpec(hasSpeed: true, hasDualQuota: true), count: 6)
+        let sixLayout = FloatingPlacement.multiAppLayout(slots: sixSlots, attached: false, hasPager: false)
+        try check(sixLayout.slots.count == 6 && sixLayout.railHeight > FloatingPlacement.canvasHeight, "6-slot layout preserves all 6 slots and exceeds 520pt base canvas")
+        let topSlotOffset = FloatingPlacement.panelTopOffset(forRingCenterY: sixLayout.slots[0].ringCenterY, attached: false)
+        let lowerSlotOffset = FloatingPlacement.panelTopOffset(forRingCenterY: sixLayout.slots[4].ringCenterY, attached: false)
+        try check(topSlotOffset == 0 && lowerSlotOffset > 0, "slots 0..2 stay top-aligned while lower slots shift bubble down cleanly")
+        let dynCanvasH = FloatingPlacement.requiredCanvasHeight(railHeight: sixLayout.railHeight, panelTopOffset: lowerSlotOffset, panelHeight: 360)
+        try check(dynCanvasH >= lowerSlotOffset + 360, "dynamic canvas height accommodates shifted lower bubble without clipping")
+
+        // 跨页拖拽边缘触发与目标索引校验（含第 1 页拖入第 2 页末尾、以及第 2 页单项拖回第 1 页）
+        let page1Layout = FloatingPlacement.multiAppLayout(
+            slots: [RailSlotSpec(hasSpeed: true, hasDualQuota: false), RailSlotSpec(hasSpeed: false, hasDualQuota: false), RailSlotSpec(hasSpeed: true, hasDualQuota: true)],
+            attached: false,
+            hasPager: true
+        )
+        try check(FloatingPlacement.reorderEdgeFlipDirection(yFromTop: 290, layout: page1Layout, currentPage: 0, pageCount: 2) == 1, "dragging past bottom slot into pager on page 1 flips forward")
+        try check(FloatingPlacement.reorderEdgeFlipDirection(yFromTop: 10, layout: page1Layout, currentPage: 0, pageCount: 2) == 0, "dragging above top on page 1 does not flip backward")
+        let page2SingleLayout = FloatingPlacement.multiAppLayout(hasSpeeds: [false], attached: false, hasPager: true)
+        try check(FloatingPlacement.reorderEdgeFlipDirection(yFromTop: 12, layout: page2SingleLayout, currentPage: 1, pageCount: 2) == -1, "single-item page 2 dragging above top flips back to page 1")
+        try check(FloatingPlacement.reorderEdgeFlipDirection(yFromTop: 110, layout: page2SingleLayout, currentPage: 1, pageCount: 2) == 0, "last page dragging past bottom does not flip further")
+        try check(FloatingPlacement.crossPageTargetIndex(direction: 1, currentPage: 0, perPage: 3, totalApps: 4) == 3, "page 1 -> page 2 lands at index 3 (very last slot for 4 apps)")
+        try check(FloatingPlacement.crossPageTargetIndex(direction: -1, currentPage: 1, perPage: 3, totalApps: 4) == 2, "page 2 -> page 1 lands at index 2 (last slot of page 1)")
+        let fourVisible: [PulseAppID] = [.codex, .cursor, .antigravity, .grokBot]
+        let movedCursorEnd = PulseAppOrdering.reorder(order: PulseAppID.allCases, visible: fourVisible, moving: .cursor, toVisibleIndex: 3)
+        try check(movedCursorEnd.filter { fourVisible.contains($0) } == [.codex, .antigravity, .grokBot, .cursor], "Cursor moves across pages to the very last position")
     }
 
     static func multiAppQuotaTests() throws {
