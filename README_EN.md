@@ -10,7 +10,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 
 [简体中文](README.md) | **English**
 
-[![Release](https://img.shields.io/badge/release-v1.3.0-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/release-v1.3.1-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.1)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#download--install)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#download--install)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#read-only--privacy-guarantees)
@@ -39,7 +39,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 | Feature | Summary |
 | :--- | :--- |
 | **Living Brand Marks** | Keeps all 9 authentic brand icons unmistakable, animating with `tok/s` and task state (gentle bounce + outer amber dot when attention is needed); one-click toggle. |
-| **Floating Rail & Reorder** | Sleek 64px vertical pill with hover bubbles, edge docking, pagination, and `0.35s` long-press vertical drag-to-reorder. |
+| **Floating Rail & Reorder** | Sleek 64px vertical pill with hover bubbles, edge docking, configurable 1–9 apps per page, and `0.35s` long-press cross-page drag-to-reorder. |
 | **Dual Quota Rings** | Concentric `5h + weekly` rings for multi-window plans and crisp single rings for Pro/Grok; Antigravity auto-tracks the lowest model group with optional pinning. |
 | **Live `tok/s` Telemetry** | Compact generation speed right on the rail, plus average/peak sparkline, context occupancy, and cache hit ratio inside the bubble. |
 | **9-App Parity** | Automatically shows open windows across Codex, Antigravity, Cursor, Claude, Grok Bot, ZCode, Kimi, Doubao Work, and WorkBuddy on Windows & macOS. |
@@ -49,20 +49,20 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 
 ## Download & Install
 
-Grab the installer for your platform from the **[v1.3.0 Release](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)** (earlier `v1.2.2` through `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
+Grab the installer for your platform from the **[v1.3.1 Release](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.1)** (earlier `v1.3.0` through `v1.1.0` releases remain archived). GitHub's auto-generated `Source code (zip)` is not an installer.
 
 | Platform | Package | Requirements | Where It Lives |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [HaloDock-1.3.0-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
-| **macOS** | [HaloDock-1.3.0-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
-| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
+| **Windows** | [HaloDock-1.3.1-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/HaloDock-1.3.1-Windows-x64-Setup.exe) | Windows 10 / 11 x64 (Evergreen WebView2) | Floating desktop rail & system tray |
+| **macOS** | [HaloDock-1.3.1-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/HaloDock-1.3.1-macOS-universal.dmg) | macOS 13+ (Apple Silicon & Intel Universal) | Native floating rail & menu bar |
+| **Checksums** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/SHA256SUMS.txt) | Windows & macOS | SHA-256 manifest from the same CI run |
 
 <details>
 <summary><strong>Installation notes, upgrade migration & code signing notice</strong></summary>
 
 - **Windows**: Run `Setup.exe` for a per-user installation (no admin rights, Git, or Node.js required). Upgrading from earlier `Pulse Companion` builds seamlessly preserves settings and saved credentials.
 - **macOS**: Open the DMG, drag **HaloDock.app** into **Applications**, eject the disk image, and launch from **Applications**. First launch automatically migrates preferences, app ordering, and sealed credentials from `Pulse Companion`.
-- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
+- **Signing status**: The Windows installer is currently unsigned (no Authenticode certificate), and the macOS app uses ad-hoc signing only (no Apple Developer ID or notarization). Verify the 64-character hash against [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/SHA256SUMS.txt) before running. See [docs/install.md](docs/install.md) for verification, upgrade, and uninstall instructions.
 
 </details>
 

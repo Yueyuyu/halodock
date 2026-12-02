@@ -10,7 +10,7 @@
 
 **简体中文** | [English](README_EN.md)
 
-[![Release](https://img.shields.io/badge/release-v1.3.0-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/release-v1.3.1-00E68C?style=flat-square)](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.1)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#下载与安装)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#只读边界与隐私安全)
@@ -39,7 +39,7 @@
 | 特性 | 说明 |
 | :--- | :--- |
 | **活体品牌图腾** | 保留 9 家真实品牌标志，随 `tok/s` 与任务状态动态响应，需处理时轻跃配外环黄点，可一键开关。 |
-| **纯黑浮条与拖拽调序** | 64px 极简悬浮轨，悬停展开详情；长按图标可上下拖拽排位，支持手动/自动贴边与多应用分页。 |
+| **纯黑浮条与拖拽调序** | 64px 极简悬浮轨，悬停展开详情；长按图标可跨页上下拖拽排位，支持手动/自动贴边与 1–9 自定义每页应用数量。 |
 | **双环多周期额度** | 自动区分 `5h + 周` 双同心环与单环账号；Antigravity 自动聚焦瓶颈模型组，也支持手动固定。 |
 | **外轨 `tok/s` 与遥测** | 外轨直出完整速率单位，展开气泡可查看均值、峰值、趋势折线、上下文占比与缓存命中率。 |
 | **9 应用双端对齐** | Windows 与 macOS 同步对齐 Codex、Antigravity、Cursor、Claude、Grok Bot 等 9 款应用，关闭即隐藏。 |
@@ -49,20 +49,20 @@
 
 ## 下载与安装
 
-前往 **[v1.3.0 正式版发布页](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)** 下载对应系统的安装包（历史版本 `v1.2.2` 至 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
+前往 **[v1.3.1 正式版发布页](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.1)** 下载对应系统的安装包（历史版本 `v1.3.0` 至 `v1.1.0` 仍保留在 Releases）。GitHub 自动生成的 `Source code (zip)` 是源码归档，不是安装程序。
 
 | 平台 | 推荐下载 | 架构与系统要求 | 安装后入口 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [HaloDock-1.3.0-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
-| **macOS** | [HaloDock-1.3.0-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/HaloDock-1.3.0-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
-| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
+| **Windows** | [HaloDock-1.3.1-Windows-x64-Setup.exe](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/HaloDock-1.3.1-Windows-x64-Setup.exe) | Windows 10 / 11 x64（需系统 WebView2） | 桌面浮条与系统托盘 |
+| **macOS** | [HaloDock-1.3.1-macOS-universal.dmg](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/HaloDock-1.3.1-macOS-universal.dmg) | macOS 13+（Apple Silicon 与 Intel 通用原生） | 桌面悬浮轨与顶部菜单栏 |
+| **校验清单** | [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/SHA256SUMS.txt) | Windows 与 macOS 通用 | 同一 CI 构建产出的 SHA-256 |
 
 <details>
 <summary><strong>安装说明、老版本迁移与首次打开签名提示（展开查看）</strong></summary>
 
 - **Windows**：双击 `Setup.exe` 按当前用户安装，无需管理员权限、Git 或 Node.js。从旧版 `Pulse Companion` 升级时会自动平滑接管并保留个人偏好与已授权凭据。
 - **macOS**：打开 DMG 将 **HaloDock.app** 拖入「应用程序」，弹出镜像后从「应用程序」启动。首次启动时自动从旧版 `Pulse Companion` 迁移浮窗偏好、排序与已保存凭据，无需重新授权（随后可删掉旧的 `Pulse Companion.app`）。
-- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.0/SHA256SUMS.txt) 核对 64 位哈希，详细步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
+- **关于签名**：当前公开构建的 Windows 安装程序暂无 Authenticode 发行签名，macOS 应用仅含 ad-hoc 临时签名（无 Apple Developer ID 签名与公证）。系统可能弹出 SmartScreen 或 Gatekeeper 提示；下载后请务必对照 [SHA256SUMS.txt](https://github.com/Yueyuyu/halodock/releases/download/v1.3.1/SHA256SUMS.txt) 核对 64 位哈希，详细步骤见 [安装、校验、升级与卸载指南](docs/install.md)。
 
 </details>
 

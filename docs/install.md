@@ -1,13 +1,13 @@
 # 安装 HaloDock
 
-Windows 安装程序与 Mac 磁盘镜像来自同一份 HaloDock 源码，各自使用原生桌面宿主。本文适用于 [v1.3.0 正式版](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.0)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
+Windows 安装程序与 Mac 磁盘镜像来自同一份 HaloDock 源码，各自使用原生桌面宿主。本文适用于 [v1.3.1 正式版](https://github.com/Yueyuyu/halodock/releases/tag/v1.3.1)。在该页 **Assets** 中获取安装包和同一版本的校验清单；旧版源码 ZIP 不能代替安装程序。
 
 ## 先选文件
 
 | 文件 | 适用设备 | 含义 |
 | --- | --- | --- |
-| `HaloDock-1.3.0-Windows-x64-Setup.exe` | 64 位 Intel / AMD Windows 10 或 11 | 双击安装，无需开发工具。不是 Windows ARM64 原生包。 |
-| `HaloDock-1.3.0-macOS-universal.dmg` | macOS 13 或更新；Apple Silicon 或 Intel | 含本项目的通用原生 `HaloDock.app` 和「应用程序」入口。 |
+| `HaloDock-1.3.1-Windows-x64-Setup.exe` | 64 位 Intel / AMD Windows 10 或 11 | 双击安装，无需开发工具。不是 Windows ARM64 原生包。 |
+| `HaloDock-1.3.1-macOS-universal.dmg` | macOS 13 或更新；Apple Silicon 或 Intel | 含本项目的通用原生 `HaloDock.app` 和「应用程序」入口。 |
 | `SHA256SUMS.txt` | 两个平台 | 本次构建的 SHA-256，对应同一版本的两个文件。 |
 
 `Source code (zip)` / `Source code (tar.gz)` 由 GitHub 为每个标签自动生成，**不是额外的安装方式**。
@@ -17,13 +17,13 @@ Windows 安装程序与 Mac 磁盘镜像来自同一份 HaloDock 源码，各自
 把安装包和同一 Release 下的 `SHA256SUMS.txt` 下载到一个目录。Windows 在该目录打开 PowerShell：
 
 ```powershell
-Get-FileHash .\HaloDock-1.3.0-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\HaloDock-1.3.1-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 Mac 在终端打开下载目录：
 
 ```sh
-shasum -a 256 HaloDock-1.3.0-macOS-universal.dmg
+shasum -a 256 HaloDock-1.3.1-macOS-universal.dmg
 ```
 
 将结果与清单中**同名文件**的 64 位哈希逐字比对，忽略字母大小写。哈希不匹配不要运行。哈希一致只能说明文件与发布附件一致，不能代替开发者签名、Apple 公证或安全软件检查。
@@ -45,8 +45,8 @@ shasum -a 256 HaloDock-1.3.0-macOS-universal.dmg
 
 ## macOS：安装和使用
 
-1. 打开 `HaloDock-1.3.0-macOS-universal.dmg`，将 **HaloDock.app** 拖入「应用程序」。复制完成后弹出磁盘镜像，再从「应用程序」启动，不在只读镜像中长期运行。首次启动会自动从旧版 `Pulse Companion` 迁移设置与已保存凭据。
-2. 打开已登录的桌面端 AI 应用（Codex、Antigravity、Cursor、Claude、Grok Bot 等），桌面边缘会自动出现纯黑悬浮轨，也可在顶部菜单栏切换查看。双周期应用（如 Antigravity、Codex Plus、Claude、Cursor）自动显示双同心环与 `5h / 周` 两行占比，支持长按图标 `0.35s` 上下拖拽排序；Codex 与 Antigravity 自动显示实时与最近一次的只读 `tok/s` 输出速率、上下文占比与缓存命中率；Cursor、Claude、Grok Bot 经你主动点击「使用官方网页登录」授权后只读查询，凭据采用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储（不再反复弹出钥匙串密码窗），随时可停止读取并清除。
+1. 打开 `HaloDock-1.3.1-macOS-universal.dmg`，将 **HaloDock.app** 拖入「应用程序」。复制完成后弹出磁盘镜像，再从「应用程序」启动，不在只读镜像中长期运行。首次启动会自动从旧版 `Pulse Companion` 迁移设置与已保存凭据。
+2. 打开已登录的桌面端 AI 应用（Codex、Antigravity、Cursor、Claude、Grok Bot 等），桌面边缘会自动出现纯黑悬浮轨，也可在顶部菜单栏切换查看。双周期应用（如 Antigravity、Codex Plus、Claude、Cursor）自动显示双同心环与 `5h / 周` 两行占比，支持长按图标 `0.35s` 跨页上下拖拽排序与自定义每页显示数量（1–9 个）；Codex 与 Antigravity 自动显示实时与最近一次的只读 `tok/s` 输出速率、上下文占比与缓存命中率；Cursor、Claude、Grok Bot 经你主动点击「使用官方网页登录」授权后只读查询，凭据采用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储（不再反复弹出钥匙串密码窗），随时可停止读取并清除。
 3. 需要提醒时在 HaloDock 中启用通知，并在「系统设置 → 通知」允许提示。任务行可打开原 Codex 对话。Mac 端不要求输入 Codex 密码，也不提取第三方桌面应用会话。
 4. 更新前先从菜单栏退出 HaloDock，再用新版 DMG 替换同名 .app。卸载时退出应用，将「应用程序」内的 HaloDock 移到废纸篓。两端设置独立，不建议跨系统直接复制个人配置。
 
