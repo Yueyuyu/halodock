@@ -1,4 +1,6 @@
 release/windows/PublicAccountSource.cs
+prototypes/pulse-desktop/webview/ControlCenterHtml.cs
+prototypes/pulse-desktop/webview/ControlCenterWindow.cs
 prototypes/pulse-desktop/webview/ControlsWindow.cs
 prototypes/pulse-desktop/webview/PointerBoundaryMonitor.cs
 prototypes/pulse-desktop/webview/Program.cs
@@ -14,6 +16,7 @@ prototypes/pulse-desktop/webview/PulseIconVerification.cs
 prototypes/pulse-desktop/webview/PulseLiveModel.cs
 prototypes/pulse-desktop/webview/PulseLiveRuntime.cs
 prototypes/pulse-desktop/webview/PulseLiveVerification.cs
+prototypes/pulse-desktop/webview/PulseNetworkMonitor.cs
 prototypes/pulse-desktop/webview/PulsePlacementVerification.cs
 prototypes/pulse-desktop/webview/PulseStartupOptions.cs
 prototypes/pulse-desktop/webview/PulseTrayIcon.cs
@@ -45,5 +48,6 @@ src/TaskParser.cs
 src/TaskSnapshot.cs
 src/TaskToastForm.cs
 src/TokenTelemetry.cs
+src/UsageBillingEngine.cs
 src/WatchedTaskCard.cs
 src/WatchedTaskCollection.cs

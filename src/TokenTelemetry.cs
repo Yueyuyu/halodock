@@ -614,6 +614,213 @@ namespace CodexQuotaOverlay
             return !double.IsNaN(ms) && !double.IsInfinity(ms) && ms >= 0 ? (double?)ms : null;
         }
 
+        internal sealed class DetailedAntigravityGeneration
+        {
+            public string ModelName;
+            public int InputTokens;
+            public int CacheReadTokens;
+            public int OutputTokens;
+            public int ThinkingTokens;
+            public double? TtftMs;
+            public double? StreamingMs;
+            public List<int> StepIndices;
+            public int Retries;
+            public string ErrorText;
+            public List<string> RetryErrors;
+        }
+
+        private static readonly Dictionary<int, string> KnownModelEnums = new Dictionary<int, string>
+        {
+            { 342, "GPT-OSS 120B" },
+            { 1016, "Gemini 3.1 Pro (High)" },
+            { 1026, "Claude Opus 4.6 (Thinking)" },
+            { 1035, "Claude Sonnet 4.6 (Thinking)" },
+            { 1071, "Gemini 3.6 Flash (High)" },
+            { 1132, "Gemini 3.5 Flash (High)" },
+            { 1298, "Gemini 3.7 Flash" },
+            { 1318, "Gemini 3.8 Flash (High)" },
+            { 1319, "Gemini 3.8 Flash (Medium)" },
+            { 1320, "Gemini 3.8 Flash" },
+            { 1401, "Claude Opus 5.5 (Medium)" },
+            { 1402, "Claude Opus 5.5 (High)" },
+            { 1417, "Gemini 4 Argon (High)" },
+            { 1418, "Gemini 4 Argon (Medium)" },
+            { 1419, "Gemini 4 Argon (Low)" },
+            { 1427, "Gemini 4 Carbon (High)" },
+            { 1437, "Gemini 4 Carbon (Medium)" },
+            { 1525, "Gemini 4 Hydrogen (High)" },
+            { 1526, "Gemini 4 Hydrogen (Medium)" },
+            { 1527, "Gemini 4 Hydrogen (Low)" },
+            { 1528, "Gemini 4 Hydrogen (XHigh)" },
+            { 1530, "Gemini 4 Hydrogen (High)" },
+            { 1531, "Gemini 4 Hydrogen (XHigh)" },
+            { 1532, "Gemini 4 Neon (High)" },
+            { 1533, "Gemini 4 Neon (Medium)" },
+            { 1535, "Gemini 4 Neon (XHigh)" },
+            { 1537, "Orchestrator (Neon)" },
+            { 1667, "Orchestrator (Carbon)" },
+            { 1668, "Orchestrator (Argon)" },
+            { 1669, "Gemini 4 Hydrogen (Orchestrator)" }
+        };
+
+        private static string FirstUtf8(Dictionary<int, List<WireItem>> fields, int number)
+        {
+            byte[] bytes = FirstBytes(fields, number);
+            if (bytes == null || bytes.Length == 0)
+            {
+                return null;
+            }
+            try
+            {
+                return Encoding.UTF8.GetString(bytes);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static double? DecodeStepTimestampMs(byte[] metadataBlob)
+        {
+            if (metadataBlob == null || metadataBlob.Length == 0 || metadataBlob.Length > 65536)
+            {
+                return null;
+            }
+            Dictionary<int, List<WireItem>> f = DecodeFields(metadataBlob, 0, metadataBlob.Length);
+            if (f == null)
+            {
+                return null;
+            }
+            int[] candidateFields = new int[] { 7, 8, 6, 32, 1 };
+            for (int i = 0; i < candidateFields.Length; i++)
+            {
+                double? ms = DecodeDurationMs(FirstBytes(f, candidateFields[i]));
+                if (ms.HasValue && ms.Value > 1577836800000.0)
+                {
+                    return ms;
+                }
+            }
+            return null;
+        }
+
+        internal static DetailedAntigravityGeneration DecodeDetailedGeneration(byte[] blob)
+        {
+            if (blob == null || blob.Length == 0 || blob.Length > 262144)
+            {
+                return null;
+            }
+            Dictionary<int, List<WireItem>> root = DecodeFields(blob, 0, blob.Length);
+            if (root == null)
+            {
+                return null;
+            }
+            byte[] chatBytes = FirstBytes(root, 1);
+            Dictionary<int, List<WireItem>> chat = chatBytes != null ? DecodeFields(chatBytes, 0, chatBytes.Length) : null;
+            byte[] usageBytes = chat != null ? FirstBytes(chat, 4) : null;
+            Dictionary<int, List<WireItem>> usage = usageBytes != null ? DecodeFields(usageBytes, 0, usageBytes.Length) : null;
+
+            int inputTokens = FirstInt(usage, 2) ?? 0;
+            int outputTokens = FirstInt(usage, 3) ?? 0;
+            int cacheReadTokens = FirstInt(usage, 5) ?? 0;
+            int thinkingTokens = FirstInt(usage, 9) ?? 0;
+            string errorText = FirstUtf8(root, 5);
+            int retries = chat != null ? (FirstInt(chat, 14) ?? 0) : 0;
+
+            List<string> retryErrors = new List<string>();
+            List<WireItem> retryItems;
+            if (chat != null && chat.TryGetValue(17, out retryItems))
+            {
+                for (int i = 0; i < retryItems.Count; i++)
+                {
+                    if (retryItems[i].IsBytes && retryItems[i].Bytes != null)
+                    {
+                        Dictionary<int, List<WireItem>> rf = DecodeFields(retryItems[i].Bytes, 0, retryItems[i].Bytes.Length);
+                        string msg = FirstUtf8(rf, 3);
+                        if (!string.IsNullOrWhiteSpace(msg))
+                        {
+                            retryErrors.Add(msg);
+                        }
+                    }
+                }
+            }
+
+            if (inputTokens <= 0 && outputTokens <= 0 && cacheReadTokens <= 0 && string.IsNullOrWhiteSpace(errorText) && retryErrors.Count == 0)
+            {
+                return null;
+            }
+
+            int modelEnum = chat != null ? (FirstInt(chat, 3) ?? 0) : 0;
+            string modelName = (chat != null ? FirstUtf8(chat, 21) : null) ?? (chat != null ? FirstUtf8(chat, 19) : null);
+            if (string.IsNullOrWhiteSpace(modelName) && modelEnum > 0)
+            {
+                string mapped;
+                if (KnownModelEnums.TryGetValue(modelEnum, out mapped))
+                {
+                    modelName = mapped;
+                }
+                else
+                {
+                    modelName = "Antigravity Model #" + modelEnum.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(modelName))
+            {
+                modelName = "Gemini / Antigravity";
+            }
+
+            List<int> stepIndices = new List<int>();
+            List<WireItem> stepItems;
+            if (root.TryGetValue(2, out stepItems))
+            {
+                for (int i = 0; i < stepItems.Count; i++)
+                {
+                    WireItem item = stepItems[i];
+                    if (!item.IsBytes)
+                    {
+                        if (item.Varint <= (ulong)int.MaxValue)
+                        {
+                            stepIndices.Add((int)item.Varint);
+                        }
+                    }
+                    else if (item.Bytes != null)
+                    {
+                        int off = 0;
+                        int end = item.Bytes.Length;
+                        while (off < end)
+                        {
+                            ulong val;
+                            if (!ReadVarint(item.Bytes, ref off, end, out val))
+                            {
+                                break;
+                            }
+                            if (val <= (ulong)int.MaxValue)
+                            {
+                                stepIndices.Add((int)val);
+                            }
+                        }
+                    }
+                }
+            }
+
+            double? ttftMs = chat != null ? DecodeDurationMs(FirstBytes(chat, 11)) : null;
+            double? streamingMs = chat != null ? DecodeDurationMs(FirstBytes(chat, 12)) : null;
+
+            return new DetailedAntigravityGeneration
+            {
+                ModelName = modelName,
+                InputTokens = inputTokens,
+                CacheReadTokens = cacheReadTokens,
+                OutputTokens = outputTokens,
+                ThinkingTokens = thinkingTokens,
+                TtftMs = ttftMs,
+                StreamingMs = streamingMs,
+                StepIndices = stepIndices,
+                Retries = retries,
+                ErrorText = errorText,
+                RetryErrors = retryErrors
+            };
+        }
+
         public static AntigravityGenerationSample DecodeGenerationBlob(byte[] blob)
         {
             if (blob == null || blob.Length == 0 || blob.Length > 262144)
@@ -996,6 +1203,224 @@ namespace CodexQuotaOverlay
                 }
                 return total == PageSize ? buf : null;
             }
+        }
+
+        internal sealed class SqliteRow
+        {
+            public long RowId;
+            public object[] Columns;
+        }
+
+        internal static List<SqliteRow> ReadLatestTableRows(string dbPath, string tableName, int maxCols, int limit, out string createSql)
+        {
+            createSql = null;
+            List<SqliteRow> empty = new List<SqliteRow>();
+            if (string.IsNullOrWhiteSpace(dbPath) || string.IsNullOrWhiteSpace(tableName) || !File.Exists(dbPath))
+            {
+                return empty;
+            }
+            try
+            {
+                using (FileStream fs = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    Dictionary<uint, byte[]> wal = TryReadWal(dbPath + "-wal");
+                    return ReadLatestTableRowsFromStream(fs, wal, tableName, maxCols, limit, out createSql);
+                }
+            }
+            catch (IOException)
+            {
+                return empty;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return empty;
+            }
+        }
+
+        internal static List<SqliteRow> ReadLatestTableRowsFromStream(Stream dbStream, Dictionary<uint, byte[]> walPages, string tableName, int maxCols, int limit, out string createSql)
+        {
+            createSql = null;
+            List<SqliteRow> empty = new List<SqliteRow>();
+            if (dbStream == null || dbStream.Length < 100)
+            {
+                return empty;
+            }
+            byte[] header = new byte[100];
+            dbStream.Seek(0, SeekOrigin.Begin);
+            if (dbStream.Read(header, 0, 100) != 100)
+            {
+                return empty;
+            }
+            if (Encoding.ASCII.GetString(header, 0, 16) != "SQLite format 3\0")
+            {
+                return empty;
+            }
+            int rawPageSize = (header[16] << 8) | header[17];
+            int pageSize = rawPageSize == 1 ? 65536 : rawPageSize;
+            int reserved = header[20];
+            int usableSize = pageSize - reserved;
+            if (pageSize < 512 || pageSize > 65536 || usableSize < 480)
+            {
+                return empty;
+            }
+            PageSource source = new PageSource(dbStream, walPages, pageSize, usableSize);
+            uint rootPage = 0;
+            FindNamedTableRoot(source, 1, tableName, ref rootPage, ref createSql, 0);
+            if (rootPage == 0)
+            {
+                return empty;
+            }
+            List<SqliteRow> rows = new List<SqliteRow>();
+            CollectTableRowsReverse(source, rootPage, Math.Max(1, Math.Min(maxCols, 12)), Math.Max(1, Math.Min(limit, 5000)), rows, 0);
+            rows.Reverse();
+            return rows;
+        }
+
+        public static int FindColumnIndex(string createSql, string columnName, int fallbackIndex)
+        {
+            if (string.IsNullOrEmpty(createSql) || string.IsNullOrEmpty(columnName))
+            {
+                return fallbackIndex;
+            }
+            int open = createSql.IndexOf('(');
+            int close = createSql.LastIndexOf(')');
+            if (open < 0 || close <= open)
+            {
+                return fallbackIndex;
+            }
+            string[] parts = createSql.Substring(open + 1, close - open - 1).Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string col = parts[i].Trim().Trim('"', '`', '[', ']');
+                int sp = col.IndexOf(' ');
+                string name = (sp > 0 ? col.Substring(0, sp) : col).Trim('"', '`', '[', ']');
+                if (string.Equals(name, columnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+            return fallbackIndex;
+        }
+
+        private static void FindNamedTableRoot(PageSource source, uint pageNum, string tableName, ref uint rootPage, ref string createSql, int depth)
+        {
+            if (rootPage != 0 || depth > 12)
+            {
+                return;
+            }
+            byte[] page = source.ReadPage(pageNum);
+            if (page == null)
+            {
+                return;
+            }
+            int hdrOffset = pageNum == 1 ? 100 : 0;
+            byte pageType = page[hdrOffset];
+            int cellCount = ReadU16BE(page, hdrOffset + 3);
+            int ptrArrayOffset = hdrOffset + (pageType == 0x05 ? 12 : 8);
+
+            if (pageType == 0x05)
+            {
+                for (int i = 0; i < cellCount && rootPage == 0; i++)
+                {
+                    int cellOff = ReadU16BE(page, ptrArrayOffset + i * 2);
+                    if (cellOff + 4 <= source.UsableSize)
+                    {
+                        uint child = ReadU32BE(page, cellOff);
+                        FindNamedTableRoot(source, child, tableName, ref rootPage, ref createSql, depth + 1);
+                    }
+                }
+                if (rootPage == 0)
+                {
+                    uint rightChild = ReadU32BE(page, hdrOffset + 8);
+                    FindNamedTableRoot(source, rightChild, tableName, ref rootPage, ref createSql, depth + 1);
+                }
+            }
+            else if (pageType == 0x0D)
+            {
+                for (int i = 0; i < cellCount && rootPage == 0; i++)
+                {
+                    int cellOff = ReadU16BE(page, ptrArrayOffset + i * 2);
+                    byte[] payload = ReadTableLeafPayload(source, page, cellOff);
+                    object[] cols = DecodeRecord(payload, 5);
+                    if (cols != null && cols.Length >= 5 &&
+                        string.Equals(cols[0] as string, "table", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(cols[1] as string, tableName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (cols[3] is long)
+                        {
+                            long rp = (long)cols[3];
+                            if (rp > 0 && rp <= uint.MaxValue)
+                            {
+                                rootPage = (uint)rp;
+                                createSql = cols[4] as string;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void CollectTableRowsReverse(PageSource source, uint pageNum, int maxCols, int limit, List<SqliteRow> output, int depth)
+        {
+            if (output.Count >= limit || depth > 16)
+            {
+                return;
+            }
+            byte[] page = source.ReadPage(pageNum);
+            if (page == null)
+            {
+                return;
+            }
+            int hdrOffset = pageNum == 1 ? 100 : 0;
+            byte pageType = page[hdrOffset];
+            int cellCount = ReadU16BE(page, hdrOffset + 3);
+            int ptrArrayOffset = hdrOffset + (pageType == 0x05 ? 12 : 8);
+
+            if (pageType == 0x05)
+            {
+                uint rightChild = ReadU32BE(page, hdrOffset + 8);
+                CollectTableRowsReverse(source, rightChild, maxCols, limit, output, depth + 1);
+                for (int i = cellCount - 1; i >= 0 && output.Count < limit; i--)
+                {
+                    int cellOff = ReadU16BE(page, ptrArrayOffset + i * 2);
+                    if (cellOff + 4 <= source.UsableSize)
+                    {
+                        uint child = ReadU32BE(page, cellOff);
+                        CollectTableRowsReverse(source, child, maxCols, limit, output, depth + 1);
+                    }
+                }
+            }
+            else if (pageType == 0x0D)
+            {
+                for (int i = cellCount - 1; i >= 0 && output.Count < limit; i--)
+                {
+                    int cellOff = ReadU16BE(page, ptrArrayOffset + i * 2);
+                    long rowId;
+                    byte[] payload = ReadTableLeafPayloadWithRowId(source, page, cellOff, out rowId);
+                    object[] cols = DecodeRecord(payload, maxCols);
+                    if (cols != null && cols.Length > 0)
+                    {
+                        output.Add(new SqliteRow { RowId = rowId, Columns = cols });
+                    }
+                }
+            }
+        }
+
+        private static byte[] ReadTableLeafPayloadWithRowId(PageSource source, byte[] page, int cellOffset, out long rowId)
+        {
+            rowId = 0;
+            if (cellOffset < 0 || cellOffset >= source.UsableSize)
+            {
+                return null;
+            }
+            int pos = cellOffset;
+            long payloadLenLong;
+            if (!ReadSqliteVarint(page, ref pos, source.UsableSize, out payloadLenLong) ||
+                !ReadSqliteVarint(page, ref pos, source.UsableSize, out rowId))
+            {
+                return null;
+            }
+            return ReadTableLeafPayload(source, page, cellOffset);
         }
 
         public static List<byte[]> ReadLatestBlobs(string dbPath, int limit)

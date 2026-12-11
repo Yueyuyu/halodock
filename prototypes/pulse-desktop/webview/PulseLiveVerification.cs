@@ -149,6 +149,14 @@ namespace CodexCompanion.PulseWebPreview {
         Uri uri;Require(model.FindTask("file:///bad")==null&&!CodexThreadNavigator.TryBuildUri("file:///bad",out uri),"拒绝非 UUID");
         Require(model.FindTask(fixtures[0].Id)!=null&&CodexThreadNavigator.TryBuildUri(fixtures[0].Id,out uri)&&uri.Scheme=="codex","已知任务跳转");checks.Add("navigation-uuid-whitelist");
         TokenTelemetrySelfTest.VerifyAll();checks.Add("token-telemetry-codex-and-antigravity-readonly");
+        UsageBillingEngine.RunSelfTest();checks.Add("multi-ai-usage-billing-readonly-dedup-pricing");
+        string winPrefPath=Path.Combine(root,"window-parity.json");
+        File.WriteAllText(winPrefPath,"{\"Version\":1,\"Side\":\"left\",\"AutoDock\":true}");
+        var compatPref=PulseWindowSettings.Load(winPrefPath);
+        Require(compatPref.Side=="left"&&compatPref.AutoDock&&compatPref.ControlCenterTheme=="dark"&&compatPref.FloatingSurfaceHex=="#000000"&&compatPref.AppsPerPage==3&&compatPref.AppOrder.Length==9,"旧版 pulse-window.json 平滑兼容新增对齐字段");
+        Require(PulseWindowSettings.IsLightSurface("#F8FAFC")&&!PulseWindowSettings.IsLightSurface("#0F172A"),"Windows 浮窗底色亮度判定与 macOS 一致");
+        Require(compatPref.MoveAppOrder("antigravity",-1,winPrefPath)&&PulseWindowSettings.Load(winPrefPath).AppOrder[7]=="antigravity","Windows 多应用排序持久化");
+        checks.Add("windows-macos-settings-parity");
         Write(output,new{passed=true,verifiedAtUtc=DateTime.UtcNow.ToString("o"),kind="isolated fixtures; no real settings/notifications/navigation",checks=checks});return 0;
       } catch(Exception e) {Write(output,new{passed=false,error=e.Message,checks=checks});return 1;}
       finally {Directory.Delete(root,true);}

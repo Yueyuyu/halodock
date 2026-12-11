@@ -117,7 +117,7 @@ namespace CodexCompanion.PulseWebPreview {
         } else if(!Live && type=="auto-dock" && message.ContainsKey("value") && message["value"] is bool) {
           AutoDock=(bool)message["value"];Send("auto-dock",AutoDock);
         } else if(!Live && type=="demo-open" && Selected!=null) Selected("已选择示例任务；未跳转真实 Codex 对话。");
-        else if(Live && (type=="refresh"||type=="watch"||type=="open-task"||type=="pin"||type=="auto-dock"||type=="icon-mode"||type=="authorize"||type=="cancel-authorization"||type=="disconnect-account"||type=="resume-auto") && Command!=null)Command(message);
+        else if(Live && (type=="refresh"||type=="watch"||type=="open-task"||type=="pin"||type=="auto-dock"||type=="icon-mode"||type=="authorize"||type=="cancel-authorization"||type=="disconnect-account"||type=="resume-auto"||type=="open-control-center"||type=="open-usage") && Command!=null)Command(message);
       } catch(Exception error) {if(Failed!=null) Failed("预览桥接失败："+error.Message);}
     }
     Rect CurrentArea() {

@@ -14,7 +14,14 @@ namespace CodexCompanion.PulseWebPreview {
       if(background&&PulseBackgroundPause.IsPaused(PulseBackgroundPause.FilePath))return 0;
       bool created;
       using(var mutex=new Mutex(true,live&&!verifyLive?"Local\\CodexQuotaOverlay.SingleInstance":"Local\\CodexCompanion.PulseWebPreview",out created)) {
-        if(!created) return 2;
+        if(!created) {
+          if(live&&!verifyLive&&!background) {
+            try {
+              using(var openEvent=EventWaitHandle.OpenExisting("Local\\CodexQuotaOverlay.OpenControlCenter")) openEvent.Set();
+            } catch { }
+          }
+          return 2;
+        }
         var app=new Application { ShutdownMode=ShutdownMode.OnMainWindowClose };
         var directory=AppDomain.CurrentDomain.BaseDirectory;
         string verification=options.VisualReportPath;
@@ -27,6 +34,7 @@ namespace CodexCompanion.PulseWebPreview {
             app.MainWindow=widget;
             widget.Failed+=delegate(string error) {if(verifyLive) {PulseLiveVerification.Write(options.ReportPath,new{passed=false,error=error});app.Shutdown(1);}};
             if(verifyLive)widget.Ready+=async delegate {await PulseLiveVerification.VerifyReadOnly(widget,runtime,options.ReportPath);};
+            if(!verifyLive&&!background&&runtime.ShouldOpenControlCenterOnLaunch)runtime.OpenControlCenter();
             widget.Show();return app.Run();
           }
         }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { quotaTone, quotaValue } from './model.js';
 
 const PINNED_GROUPS_KEY = 'pulse.pinnedQuotaGroups.v1';
@@ -698,4 +698,247 @@ export function PublicTelemetrySection({ appId, telemetry }) {
       )}
     </div>
   );
+}
+
+// MARK: - 方案 A 四层自适应色彩引擎（与 macOS FloatingTheme.swift 同公式）
+
+function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+
+function parseHexRgb(raw) {
+  let s = String(raw || '#000000').trim();
+  if (s.startsWith('#')) s = s.slice(1);
+  if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+  if (!/^[0-9a-fA-F]{6}$/.test(s)) return { r: 0, g: 0, b: 0 };
+  const n = parseInt(s, 16);
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+}
+
+function rgbToHex(c) {
+  const f = v => Math.round(clamp01(v) * 255).toString(16).padStart(2, '0');
+  return `#${f(c.r)}${f(c.g)}${f(c.b)}`.toUpperCase();
+}
+
+function relLuminance(c) {
+  const lin = v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+function contrastRatio(a, b) {
+  const la = relLuminance(a), lb = relLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function mixRgb(a, b, t) {
+  const w = clamp01(t);
+  return { r: a.r + (b.r - a.r) * w, g: a.g + (b.g - a.g) * w, b: a.b + (b.b - a.b) * w };
+}
+
+function rgbToHsl(c) {
+  const max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b);
+  const d = max - min, l = (max + min) * 0.5;
+  if (d <= 0.0001) return { h: 0, s: 0, l };
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h = max === c.r ? 60 * (((c.g - c.b) / d) % 6) : (max === c.g ? 60 * ((c.b - c.r) / d + 2) : 60 * ((c.r - c.g) / d + 4));
+  if (h < 0) h += 360;
+  return { h, s: clamp01(s), l: clamp01(l) };
+}
+
+function hslToRgb(h, s, l) {
+  const hue = ((h % 360) + 360) % 360, sat = clamp01(s), lig = clamp01(l);
+  if (sat <= 0.0001) return { r: lig, g: lig, b: lig };
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x = c * (1 - Math.abs((hue / 60) % 2 - 1));
+  const m = lig - c / 2;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hue < 60) { r1 = c; g1 = x; }
+  else if (hue < 120) { r1 = x; g1 = c; }
+  else if (hue < 180) { g1 = c; b1 = x; }
+  else if (hue < 240) { g1 = x; b1 = c; }
+  else if (hue < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return { r: clamp01(r1 + m), g: clamp01(g1 + m), b: clamp01(b1 + m) };
+}
+
+function hueDistance(h1, h2) {
+  const d = Math.abs(h1 - h2) % 360;
+  return Math.min(d, 360 - d);
+}
+
+function rgbDist(a, b) {
+  return Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+}
+
+function solveReadableLightness(bg, base, minContrast, preferDark) {
+  if (contrastRatio(bg, base) >= minContrast) return base;
+  const hsl = rgbToHsl(base);
+  const search = (pushDark) => {
+    let lo = pushDark ? 0.06 : hsl.l, hi = pushDark ? hsl.l : 0.96;
+    let best = hslToRgb(hsl.h, hsl.s, pushDark ? 0.06 : 0.96);
+    for (let i = 0; i < 14; i++) {
+      const mid = (lo + hi) * 0.5;
+      const cand = hslToRgb(hsl.h, hsl.s, mid);
+      if (contrastRatio(bg, cand) >= minContrast) {
+        best = cand;
+        if (pushDark) lo = mid; else hi = mid;
+      } else {
+        if (pushDark) hi = mid; else lo = mid;
+      }
+    }
+    return best;
+  };
+  const primary = search(preferDark);
+  if (contrastRatio(bg, primary) >= minContrast) return primary;
+  const alt = search(!preferDark);
+  const bestHsl = contrastRatio(bg, primary) >= contrastRatio(bg, alt) ? primary : alt;
+  if (contrastRatio(bg, bestHsl) >= minContrast) return bestHsl;
+  const extreme = preferDark ? { r: 0, g: 0, b: 0 } : { r: 1, g: 1, b: 1 };
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (contrastRatio(bg, mixRgb(bestHsl, extreme, mid)) >= minContrast) hi = mid; else lo = mid;
+  }
+  const blended = mixRgb(bestHsl, extreme, hi);
+  return contrastRatio(bg, blended) >= contrastRatio(bg, bestHsl) ? blended : bestHsl;
+}
+
+function resolveSemantic(bg, base, fallback, hueMargin, minContrast, preferDark) {
+  const bgH = rgbToHsl(bg), bH = rgbToHsl(base);
+  const collides = bgH.s >= 0.26 && bgH.l > 0.06 && bgH.l < 0.94
+    && hueDistance(bgH.h, bH.h) < hueMargin
+    && (contrastRatio(bg, base) < 4.5 || rgbDist(bg, base) < 0.36);
+  if (collides) {
+    return { color: solveReadableLightness(bg, fallback, Math.max(minContrast, 4.2), preferDark), shifted: true };
+  }
+  return { color: solveReadableLightness(bg, base, minContrast, preferDark), shifted: false };
+}
+
+export function computeAdaptiveFloatingTheme(hex) {
+  const bg = parseHexRgb(hex);
+  const normHex = rgbToHex(bg);
+  const light = relLuminance(bg) >= 0.22;
+  const bgHsl = rgbToHsl(bg);
+  const black = { r: 0, g: 0, b: 0 }, white = { r: 1, g: 1, b: 1 };
+  const darkInk = { r: 17 / 255, g: 24 / 255, b: 39 / 255 };
+  let ink = white;
+  if (light) {
+    const tinted = mixRgb(darkInk, hslToRgb(bgHsl.h, Math.min(bgHsl.s, 0.35), 0.08), bgHsl.s > 0.12 ? 0.25 : 0);
+    ink = contrastRatio(bg, tinted) >= 7.0 ? tinted : black;
+  }
+  let muted;
+  if (normHex === '#000000') muted = { r: 160 / 255, g: 160 / 255, b: 160 / 255 };
+  else if (normHex === '#F8FAFC' || normHex === '#FFFFFF') muted = { r: 90 / 255, g: 100 / 255, b: 114 / 255 };
+  else {
+    let lo = 0.64, hi = 1.0;
+    if (contrastRatio(bg, mixRgb(bg, ink, lo)) >= 4.5) muted = mixRgb(bg, ink, lo);
+    else {
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (contrastRatio(bg, mixRgb(bg, ink, mid)) >= 4.5) hi = mid; else lo = mid;
+      }
+      muted = mixRgb(bg, ink, hi);
+    }
+  }
+  const toward = light ? { r: 15 / 255, g: 23 / 255, b: 42 / 255 } : white;
+  const green = resolveSemantic(bg, light ? parseHexRgb('#059669') : parseHexRgb('#00E68C'), light ? parseHexRgb('#0369A1') : parseHexRgb('#7DD3FC'), 38, 4.0, light);
+  const amber = resolveSemantic(bg, light ? parseHexRgb('#C26704') : parseHexRgb('#FFC226'), light ? parseHexRgb('#4F46E5') : parseHexRgb('#A5B4FC'), 40, 3.6, light);
+  const red = resolveSemantic(bg, light ? parseHexRgb('#DC2626') : parseHexRgb('#FF4F42'), light ? parseHexRgb('#581C87') : parseHexRgb('#FEF08A'), 36, 4.0, light);
+  const spent = resolveSemantic(bg, light ? parseHexRgb('#B91C1C') : parseHexRgb('#EB2E38'), light ? parseHexRgb('#581C87') : parseHexRgb('#FEF08A'), 36, 4.0, light);
+  const claude = solveReadableLightness(bg, light ? parseHexRgb('#C85A3F') : parseHexRgb('#E07A5F'), 3.4, light);
+
+  return {
+    hex: normHex,
+    bg,
+    isLight: light,
+    needsOutline: light || normHex !== '#000000',
+    surface: normHex,
+    ink: rgbToHex(ink),
+    muted: rgbToHex(muted),
+    track: rgbToHex(mixRgb(bg, toward, light ? 0.15 : (bgHsl.l < 0.05 ? 0.17 : 0.22))),
+    innerTrack: rgbToHex(mixRgb(bg, toward, light ? 0.11 : (bgHsl.l < 0.05 ? 0.14 : 0.17))),
+    line: rgbToHex(mixRgb(bg, toward, light ? 0.13 : 0.18)),
+    subtleFill: rgbToHex(mixRgb(bg, toward, light ? 0.075 : 0.10)),
+    subtleStroke: rgbToHex(mixRgb(bg, toward, light ? 0.15 : 0.16)),
+    outline: rgbToHex(mixRgb(bg, toward, light ? 0.16 : 0.14)),
+    green: rgbToHex(green.color),
+    amber: rgbToHex(amber.color),
+    red: rgbToHex(red.color),
+    spent: rgbToHex(spent.color),
+    claudeRgb: claude,
+    backingFill: rgbToHex(light ? mixRgb(darkInk, bg, 0.12) : mixRgb(white, bg, 0.08)),
+    backingStroke: rgbToHex(mixRgb(bg, toward, light ? 0.22 : 0.26)),
+    avoidedCollision: green.shifted || amber.shifted || red.shifted,
+  };
+}
+
+export function needsBrandBacking(theme, appId) {
+  if (!theme || !theme.bg) return false;
+  const bg = theme.bg;
+  const anchors = {
+    antigravity: parseHexRgb('#2F80FF'),
+    claude: parseHexRgb('#E07A5F'),
+    workbuddy: parseHexRgb('#08C897'),
+    'doubao-work': parseHexRgb('#3B6CF6'),
+  };
+  if (appId === 'zcode') {
+    return theme.hex !== '#000000' && contrastRatio(bg, parseHexRgb('#262626')) < 1.35;
+  }
+  const anchor = anchors[appId];
+  if (!anchor) return false;
+  const c = contrastRatio(bg, anchor);
+  if (c < 2.2) return true;
+  const bgH = rgbToHsl(bg), anH = rgbToHsl(anchor);
+  return bgH.s >= 0.26 && hueDistance(bgH.h, anH.h) < 38 && c < 3.4;
+}
+
+const SURFACE_HEX_KEY = 'halodock.surfaceHex.v1';
+
+export function useAdaptiveFloatingSurface(rootRef) {
+  const [surfaceHex, setSurfaceHex] = useState(() => {
+    try { return window.localStorage.getItem(SURFACE_HEX_KEY) || '#000000'; } catch { return '#000000'; }
+  });
+  const theme = useMemo(() => computeAdaptiveFloatingTheme(surfaceHex), [surfaceHex]);
+
+  useEffect(() => {
+    const onMessage = (event) => {
+      const msg = event?.data;
+      if (msg && msg.type === 'surface-hex' && typeof msg.value === 'string') {
+        const nextHex = computeAdaptiveFloatingTheme(msg.value).hex;
+        setSurfaceHex(nextHex);
+        try { window.localStorage.setItem(SURFACE_HEX_KEY, nextHex); } catch {}
+      }
+    };
+    const wv = typeof window !== 'undefined' ? window.chrome?.webview : null;
+    if (wv?.addEventListener) wv.addEventListener('message', onMessage);
+    return () => { if (wv?.removeEventListener) wv.removeEventListener('message', onMessage); };
+  }, []);
+
+  useEffect(() => {
+    const target = rootRef?.current || (typeof document !== 'undefined' ? document.documentElement : null);
+    if (!target || !target.style) return;
+    target.dataset.surfaceLight = theme.isLight ? 'true' : 'false';
+    target.dataset.surfaceCustom = theme.needsOutline ? 'true' : 'false';
+    const vars = {
+      '--pd-surface': theme.surface,
+      '--pd-ink': theme.ink,
+      '--pd-muted': theme.muted,
+      '--pd-line': theme.line,
+      '--pd-track': theme.track,
+      '--pd-inner-track': theme.innerTrack,
+      '--pd-green': theme.green,
+      '--pd-amber': theme.amber,
+      '--pd-red': theme.red,
+      '--pd-spent': theme.spent,
+      '--pd-outline': theme.outline,
+      '--pd-subtle-fill': theme.subtleFill,
+      '--pd-subtle-stroke': theme.subtleStroke,
+      '--pd-backing-fill': theme.backingFill,
+      '--pd-backing-stroke': theme.backingStroke,
+      '--pd-brand-filter': theme.isLight
+        ? 'brightness(0) saturate(100%) invert(8%) sepia(20%) saturate(900%) hue-rotate(186deg) brightness(95%) contrast(94%)'
+        : 'none',
+    };
+    Object.keys(vars).forEach(k => target.style.setProperty(k, vars[k]));
+  }, [rootRef, theme]);
+
+  return theme;
 }

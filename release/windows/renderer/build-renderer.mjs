@@ -20,7 +20,7 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-summary[data-dual="true"][data-has-speed="true"] { height:84px; }
 [data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-ring-track { stroke-width:2.8px; }
 [data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-ring-value { stroke-width:2.8px; }
-[data-ui-system="pulse-desktop"] .pd-ring-inner-track { fill:none; stroke:rgba(255,255,255,0.14); stroke-width:2.2px; }
+[data-ui-system="pulse-desktop"] .pd-ring-inner-track { fill:none; stroke:var(--pd-inner-track, rgba(255,255,255,0.14)); stroke-width:2.2px; }
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value { fill:none; stroke:var(--pd-green); stroke-width:2.2px; stroke-linecap:round; }
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="caution"] { stroke:var(--pd-amber); }
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="critical"] { stroke:var(--pd-red); }
@@ -28,8 +28,14 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-ring-inner-value[data-tone="unknown"] { stroke:var(--pd-muted); }
 [data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot { width:22px !important; height:22px !important; }
 [data-ui-system="pulse-desktop"] .pd-ring[data-dual="true"] .pd-bot img { width:14px !important; height:14px !important; }
-/* Claude 采用暖陶土标志色 #E07A5F，一眼区分于纯白单色品牌图标 */
+/* 方案 A 亮/暗/自定义底色：单色标自适应反转、彩色标撞色自动圆托、边框与轨道全量跟随变量 */
+[data-ui-system="pulse-desktop"] .pd-dock[data-surface-custom="true"] .pd-rail,
+[data-ui-system="pulse-desktop"] .pd-dock[data-surface-custom="true"] .pd-panel { box-shadow:inset 0 0 0 1px var(--pd-outline, rgba(255,255,255,0.12)); }
+[data-ui-system="pulse-desktop"] .pd-summary[data-brand-backed="true"] .pd-bot { border-radius:999px; background:var(--pd-backing-fill, rgba(255,255,255,0.92)); box-shadow:inset 0 0 0 1px var(--pd-backing-stroke, rgba(255,255,255,0.2)); padding:2px; box-sizing:border-box; }
+/* Claude 暖陶土标志色随底色自动加深/保持可读 */
 [data-ui-system="pulse-desktop"] [data-application="claude"] { --pd-brand-filter:brightness(0) saturate(100%) invert(58%) sepia(39%) saturate(724%) hue-rotate(326deg) brightness(95%) contrast(88%); }
+[data-ui-system="pulse-desktop"] .pd-dock[data-surface-light="true"] [data-application="claude"] { --pd-brand-filter:brightness(0) saturate(100%) invert(42%) sepia(56%) saturate(1120%) hue-rotate(338deg) brightness(90%) contrast(94%); }
+[data-ui-system="pulse-desktop"] [data-application="antigravity"] { --pd-brand-filter:none; }
 /* 活体品牌图腾（方案 1）：覆盖全部 9 应用 6 态 + A 原生轻跃与外环 2 点钟暖黄呼吸点 #FFC226 */
 [data-ui-system="pulse-desktop"] .pd-living-mark { position:relative; overflow:visible; }
 [data-ui-system="pulse-desktop"] .pd-living-glyph { display:inline-grid; place-items:center; width:100%; height:100%; transform-origin:center; will-change:transform,opacity; }
@@ -130,20 +136,20 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-dual-values { display:flex; flex-direction:column; align-items:center; gap:1px; width:58px; }
 [data-ui-system="pulse-desktop"] .pd-dual-row { display:inline-flex; align-items:baseline; justify-content:center; gap:2.5px; line-height:12.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 [data-ui-system="pulse-desktop"] .pd-dual-tag { font-size:8.5px; font-weight:500; color:var(--pd-muted); }
-[data-ui-system="pulse-desktop"] .pd-dual-pct { font-size:10px; font-weight:500; color:rgba(255,255,255,0.76); }
-[data-ui-system="pulse-desktop"] .pd-dual-row[data-emphasis="true"] .pd-dual-pct { font-size:10.5px; font-weight:600; color:#fff; }
-[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="caution"] .pd-dual-pct { color:var(--pd-amber); }
-[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="critical"] .pd-dual-pct { color:var(--pd-red); }
-[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="spent"] .pd-dual-pct { color:var(--pd-spent); }
+[data-ui-system="pulse-desktop"] .pd-dual-pct { font-size:10px; font-weight:500; color:var(--pd-ink, #fff); opacity:0.78; }
+[data-ui-system="pulse-desktop"] .pd-dual-row[data-emphasis="true"] .pd-dual-pct { font-size:10.5px; font-weight:600; color:var(--pd-ink, #fff); opacity:1; }
+[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="caution"] .pd-dual-pct { color:var(--pd-amber); opacity:1; }
+[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="critical"] .pd-dual-pct { color:var(--pd-red); opacity:1; }
+[data-ui-system="pulse-desktop"] .pd-dual-row[data-tone="spent"] .pd-dual-pct { color:var(--pd-spent); opacity:1; }
 [data-ui-system="pulse-desktop"] .pd-quota-groups { display:flex; flex-direction:column; gap:14px; }
 [data-ui-system="pulse-desktop"] .pd-quota-group { display:flex; flex-direction:column; gap:8px; }
 [data-ui-system="pulse-desktop"] .pd-quota-group-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
 [data-ui-system="pulse-desktop"] .pd-quota-group-name { font-size:11.5px; font-weight:600; color:var(--pd-muted); }
-[data-ui-system="pulse-desktop"] .pd-quota-group-active { color:#fff; }
-[data-ui-system="pulse-desktop"] .pd-group-pin { border:0; border-radius:999px; padding:2px 7px; font-size:10.5px; font-weight:500; background:rgba(255,255,255,0.06); color:var(--pd-muted); cursor:pointer; }
-[data-ui-system="pulse-desktop"] .pd-group-pin-auto { background:rgba(255,255,255,0.11); color:#fff; }
-[data-ui-system="pulse-desktop"] .pd-group-pin-active { background:rgba(0,230,140,0.16); color:var(--pd-green); }
-[data-ui-system="pulse-desktop"] .pd-summary[data-reordering="true"] { background:rgba(255,255,255,0.12); box-shadow:inset 0 0 0 1px rgba(0,230,140,0.65); border-radius:14px; transform:scale(1.04); transition:transform 140ms ease; }
+[data-ui-system="pulse-desktop"] .pd-quota-group-active { color:var(--pd-ink, #fff); }
+[data-ui-system="pulse-desktop"] .pd-group-pin { border:0; border-radius:999px; padding:2px 7px; font-size:10.5px; font-weight:500; background:var(--pd-subtle-fill, rgba(255,255,255,0.06)); color:var(--pd-muted); cursor:pointer; }
+[data-ui-system="pulse-desktop"] .pd-group-pin-auto { background:var(--pd-subtle-stroke, rgba(255,255,255,0.11)); color:var(--pd-ink, #fff); }
+[data-ui-system="pulse-desktop"] .pd-group-pin-active { background:color-mix(in srgb, var(--pd-green) 16%, transparent); color:var(--pd-green); }
+[data-ui-system="pulse-desktop"] .pd-summary[data-reordering="true"] { background:var(--pd-subtle-fill, rgba(255,255,255,0.12)); box-shadow:inset 0 0 0 1px var(--pd-green); border-radius:14px; transform:scale(1.04); transition:transform 140ms ease; }
 [data-ui-system="pulse-desktop"] .pd-reorder-top-cue { position:absolute; left:50%; top:4px; transform:translateX(-50%); font-size:10px; font-weight:700; line-height:12px; color:var(--pd-muted); pointer-events:none; transition:color 120ms ease,transform 120ms ease; z-index:3; }
 [data-ui-system="pulse-desktop"] .pd-dock[data-attached="true"] .pd-reorder-top-cue { top:26px; }
 [data-ui-system="pulse-desktop"] .pd-reorder-top-cue[data-active="true"] { color:var(--pd-green); transform:translateX(-50%) scale(1.18); }
@@ -152,19 +158,24 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] { background:rgba(0,230,140,0.18); box-shadow:inset 0 0 0 1px rgba(0,230,140,0.65); border-radius:999px; }
 [data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] > button:last-child,
 [data-ui-system="pulse-desktop"] .pd-pages[data-reorder-edge="1"] > span { color:var(--pd-green); font-weight:700; }
-[data-ui-system="pulse-desktop"] .pd-per-page-stepper { display:inline-flex; align-items:center; border-radius:6px; background:rgba(255,255,255,0.08); box-shadow:inset 0 0 0 1px rgba(255,255,255,0.12); overflow:hidden; }
-[data-ui-system="pulse-desktop"] .pd-stepper-btn { width:22px; height:20px; border:0; background:none; color:#fff; font:600 12px/20px var(--pd-font); cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; }
-[data-ui-system="pulse-desktop"] .pd-stepper-btn:hover:not(:disabled) { background:rgba(255,255,255,0.10); }
-[data-ui-system="pulse-desktop"] .pd-stepper-btn:disabled { color:rgba(255,255,255,0.32); cursor:default; }
-[data-ui-system="pulse-desktop"] .pd-stepper-val { min-width:20px; text-align:center; font:600 11.5px/20px var(--pd-font); font-variant-numeric:tabular-nums; color:#fff; }
+[data-ui-system="pulse-desktop"] .pd-per-page-stepper { display:inline-flex; align-items:center; border-radius:6px; background:var(--pd-subtle-fill, rgba(255,255,255,0.08)); box-shadow:inset 0 0 0 1px var(--pd-subtle-stroke, rgba(255,255,255,0.12)); overflow:hidden; }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn { width:22px; height:20px; border:0; background:none; color:var(--pd-ink, #fff); font:600 12px/20px var(--pd-font); cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn:hover:not(:disabled) { background:var(--pd-subtle-stroke, rgba(255,255,255,0.10)); }
+[data-ui-system="pulse-desktop"] .pd-stepper-btn:disabled { opacity:0.32; cursor:default; }
+[data-ui-system="pulse-desktop"] .pd-stepper-val { min-width:20px; text-align:center; font:600 11.5px/20px var(--pd-font); font-variant-numeric:tabular-nums; color:var(--pd-ink, #fff); }
 [data-ui-system="pulse-desktop"] .pd-order-btn { width:20px; height:28px; display:inline-flex; align-items:center; justify-content:center; border:0; background:none; color:var(--pd-muted); font-size:12px; font-weight:600; cursor:pointer; padding:0; }
-[data-ui-system="pulse-desktop"] .pd-order-btn:hover:not(:disabled) { color:#fff; }
+[data-ui-system="pulse-desktop"] .pd-order-btn:hover:not(:disabled) { color:var(--pd-ink, #fff); }
 [data-ui-system="pulse-desktop"] .pd-order-btn:disabled { opacity:0.32; cursor:default; }
+[data-ui-system="pulse-desktop"] .pd-panel-btn { width:24px; height:28px; display:inline-flex; align-items:center; justify-content:center; border:0; background:none; color:var(--pd-muted); cursor:pointer; padding:0; border-radius:6px; transition:color 120ms ease,background-color 120ms ease; }
+[data-ui-system="pulse-desktop"] .pd-panel-btn:hover { color:var(--pd-ink, #fff); background:var(--pd-subtle-fill, rgba(255,255,255,0.08)); }
+[data-ui-system="pulse-desktop"] .pd-rail-panel-divider { position:absolute; left:50%; transform:translateX(-50%); width:24px; height:1px; background:var(--pd-line, rgba(255,255,255,0.14)); pointer-events:none; }
+[data-ui-system="pulse-desktop"] .pd-rail-panel-btn { position:absolute; left:50%; transform:translateX(-50%); width:36px; height:22px; display:inline-flex; align-items:center; justify-content:center; border:1px solid transparent; border-radius:999px; background:transparent; color:var(--pd-muted, rgba(255,255,255,0.58)); cursor:pointer; padding:0; transition:color 120ms ease,background-color 120ms ease,border-color 120ms ease; }
+[data-ui-system="pulse-desktop"] .pd-rail-panel-btn:hover { color:var(--pd-ink, #fff); background:var(--pd-subtle-fill, rgba(255,255,255,0.10)); border-color:var(--pd-subtle-stroke, rgba(255,255,255,0.16)); }
 [data-ui-system="pulse-desktop"] .pd-speed { display:inline-flex; align-items:baseline; justify-content:center; gap:1px; max-width:56px; font:600 9.5px/13px var(--pd-font); font-variant-numeric:tabular-nums; color:var(--pd-green); white-space:nowrap; }
 [data-ui-system="pulse-desktop"] .pd-speed-unit { font-size:7.5px; font-weight:500; opacity:0.84; letter-spacing:-0.01em; }
 [data-ui-system="pulse-desktop"] .pd-task-speed { margin-left:6px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--pd-green); }
 [data-ui-system="pulse-desktop"] .pd-telemetry { border-top:1px solid var(--pd-line); margin-top:12px; padding-top:10px; }
-[data-ui-system="pulse-desktop"] .pd-telemetry-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:6px; background:none; border:0; padding:2px 0; color:#fff; font-size:12px; }
+[data-ui-system="pulse-desktop"] .pd-telemetry-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:6px; background:none; border:0; padding:2px 0; color:var(--pd-ink, #fff); font-size:12px; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-speed { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--pd-green); }
 [data-ui-system="pulse-desktop"] .pd-telemetry-muted { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--pd-muted); }
 [data-ui-system="pulse-desktop"] .pd-telemetry-right { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums; }
@@ -175,14 +186,14 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-telemetry-grid { display:flex; justify-content:space-between; gap:8px; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-grid > div { display:flex; flex-direction:column; gap:2px; min-width:0; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-grid span { font-size:11px; color:var(--pd-muted); }
-[data-ui-system="pulse-desktop"] .pd-telemetry-grid strong { font:500 12px var(--pd-font); font-variant-numeric:tabular-nums; color:#fff; white-space:nowrap; }
+[data-ui-system="pulse-desktop"] .pd-telemetry-grid strong { font:500 12px var(--pd-font); font-variant-numeric:tabular-nums; color:var(--pd-ink, #fff); white-space:nowrap; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-spark { width:100%; height:24px; display:block; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-bar > div:first-child,
 [data-ui-system="pulse-desktop"] .pd-telemetry-row { display:flex; justify-content:space-between; gap:6px; font-size:12px; }
 [data-ui-system="pulse-desktop"] .pd-telemetry-bar span,
 [data-ui-system="pulse-desktop"] .pd-telemetry-row span { color:var(--pd-muted); }
 [data-ui-system="pulse-desktop"] .pd-telemetry-bar strong,
-[data-ui-system="pulse-desktop"] .pd-telemetry-row strong { font:500 12px var(--pd-font); font-variant-numeric:tabular-nums; color:#fff; }
+[data-ui-system="pulse-desktop"] .pd-telemetry-row strong { font:500 12px var(--pd-font); font-variant-numeric:tabular-nums; color:var(--pd-ink, #fff); }
 `;
 
 const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,id){
@@ -307,9 +318,15 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     slotHeights.push(slotH);
     slotCursor+=slotH+(i+1<visibleEntries.length?18:0);
   }
-  const lastHasSpeed=visibleEntries.length>0&&Boolean(visibleEntries[visibleEntries.length-1].telemetry&&Number.isFinite(visibleEntries[visibleEntries.length-1].telemetry.tokensPerSecond));
-  const bottomExtra=!attached&&pageCount===1&&lastHasSpeed?4:0;
-  const railHeight=Math.max(102,slotCursor+endPad+bottomExtra+(pageCount>1?32:0));
+  const pagerTopY=pageCount>1?(slotCursor+8):null;
+  const bottomCursor=slotCursor+(pageCount>1?32:0);
+  const bottomDividerY=bottomCursor+(pageCount>1?4:10);
+  const bottomPanelBtnTop=bottomCursor+(pageCount>1?9:15);
+  const bottomPad=attached?46:14;
+  const railHeight=Math.max(102,bottomPanelBtnTop+22+bottomPad);
+  const openControlCenterPanel=(e)=>{e?.stopPropagation?.();try{window.chrome?.webview?.postMessage({type:'open-control-center'});}catch{}if(mode==='expanded'&&!pinned)onModeChange?.('compact');};
+  const openUsagePanel=(appId,e)=>{e?.stopPropagation?.();try{window.chrome?.webview?.postMessage({type:'open-usage',applicationId:appId});}catch{}if(mode==='expanded'&&!pinned)onModeChange?.('compact');};
+  const panelGridSvg=<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="4.2" height="4.2" rx="1.1"/><rect x="6.8" y="1" width="4.2" height="4.2" rx="1.1"/><rect x="1" y="6.8" width="4.2" height="4.2" rx="1.1"/><rect x="6.8" y="6.8" width="4.2" height="4.2" rx="1.1"/></svg>;
   const panelOffset=Math.max(0,(slotTops[selectedIndex%perPage]??endPad)-endPad);`
     );
 
@@ -325,7 +342,8 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     assert.ok(next.includes(dragInit),'Pinned dragInit changed');
     next=next.replace(
       dragInit,
-      `const reorder=useRailReorder({
+      `const surfaceTheme=useAdaptiveFloatingSurface(rootRef);
+  const reorder=useRailReorder({
     rootRef,
     enabled:mode!=='docked'&&entries.length>1,
     entries,
@@ -368,11 +386,11 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
           const outerVal=disp.outer?quotaValue(disp.outer.remaining):entryValue;
           const innerVal=disp.inner?quotaValue(disp.inner.remaining):null;
           const slotLivingMood=resolveLivingBrandMood({entry,outerRemaining:outerVal,baseMood:entryMood,celebrating:active&&celebrating&&entryMood!=='attention'});
-          return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(outerVal)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
+          return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(outerVal)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} data-brand-backed={needsBrandBacking(surfaceTheme,entry.id)?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
       .replace(ringUsage,"<PulseQuotaRing appId={entry.id} remaining={outerVal} secondaryRemaining={innerVal} speedTps={entry.telemetry?.tokensPerSecond??null} livingMood={slotLivingMood} state={entry.quotaState} botState={entry.taskState} mood={slotLivingMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={livingMotion&&motionEnabled&&!disabled&&mode!=='docked'}")
       .replace(colorIndexAttr,"colorIndex={page*perPage+index}")
       .replace(valueSpan,"{disp.isDual?<DualQuotaValue outer={disp.outer} inner={disp.inner}/>:<span className=\"pd-value\">{outerVal===null?'—':`${outerVal}%`}</span>}{hasSpd&&<span className=\"pd-speed\"><span>{entry.telemetry.tokensPerSecond>=100?entry.telemetry.tokensPerSecond.toFixed(0):entry.telemetry.tokensPerSecond.toFixed(1)}</span><span className=\"pd-speed-unit\">tok/s</span></span>}")
-      .replace(pagerMarkup,"{pageCount>1&&<div className=\"pd-pages\" data-reorder-edge={reorder.reorderEdgeDir||undefined} aria-label=\"应用分页\"><button type=\"button\" aria-label=\"上一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page-1+pageCount)%pageCount)*perPage,entries.length-1)].id)}>‹</button><span>{page+1}/{pageCount}</span><button type=\"button\" aria-label=\"下一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page+1)%pageCount)*perPage,entries.length-1)].id)}>›</button></div>}");
+      .replace(pagerMarkup,"{pageCount>1&&<div className=\"pd-pages\" data-reorder-edge={reorder.reorderEdgeDir||undefined} style={{top:pagerTopY,bottom:'auto'}} aria-label=\"应用分页\"><button type=\"button\" aria-label=\"上一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page-1+pageCount)%pageCount)*perPage,entries.length-1)].id)}>‹</button><span>{page+1}/{pageCount}</span><button type=\"button\" aria-label=\"下一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page+1)%pageCount)*perPage,entries.length-1)].id)}>›</button></div>}<span className=\"pd-rail-panel-divider\" style={{top:bottomDividerY}} aria-hidden=\"true\"/><button type=\"button\" className=\"pd-rail-panel-btn\" style={{top:bottomPanelBtnTop}} aria-label=\"打开控制中心面板\" title=\"打开控制中心面板\" onClick={openControlCenterPanel}>{panelGridSvg}</button>");
 
     // 4.2 Bubble setting toggles for Living Brand Motion & Per-Page Count right below 自动贴边
     const autoDockRow="{onAutoDockChange&&<label className=\"pd-window-setting\"><span>自动贴边</span><input type=\"checkbox\" checked={autoDock} disabled={disabled} onChange={event=>onAutoDockChange(event.target.checked)}/></label>}";
@@ -382,12 +400,12 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
       `${autoDockRow}<label className="pd-window-setting"><span>图标动效</span><input type="checkbox" checked={livingMotion} disabled={disabled} onChange={event=>toggleLivingMotion(event.target.checked)}/></label><div className="pd-window-setting"><span>每页数量</span><div className="pd-per-page-stepper" role="group" aria-label="每页显示应用数量"><button type="button" className="pd-stepper-btn" aria-label="减少每页数量" title="减少每页显示的应用数量" disabled={disabled||perPage<=MIN_APPS_PER_PAGE} onClick={()=>changeAppsPerPage(perPage-1)}>−</button><span className="pd-stepper-val">{perPage}</span><button type="button" className="pd-stepper-btn" aria-label="增加每页数量" title="增加每页显示的应用数量（设为 9 即全部同页显示）" disabled={disabled||perPage>=MAX_APPS_PER_PAGE} onClick={()=>changeAppsPerPage(perPage+1)}>+</button></div></div>`
     );
 
-    // 4.5 Bubble header ↑ / ↓ fallback reorder buttons
+    // 4.5 Bubble header ↑ / ↓ fallback reorder buttons + quick Control Center & Usage trigger
     const actionsSlot='<div className="pd-actions"><button type="button" data-pd-primary';
     assert.ok(next.includes(actionsSlot),'Pinned actionsSlot changed');
     next=next.replace(
       actionsSlot,
-      '<div className="pd-actions">{entries.length>1&&<><button type="button" className="pd-order-btn" aria-label="上移一位" title="上移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex<=0} onClick={()=>moveEntry(selected.id,selectedIndex-1)}>↑</button><button type="button" className="pd-order-btn" aria-label="下移一位" title="下移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex>=entries.length-1} onClick={()=>moveEntry(selected.id,selectedIndex+1)}>↓</button></>}<button type="button" data-pd-primary'
+      '<div className="pd-actions">{entries.length>1&&<><button type="button" className="pd-order-btn" aria-label="上移一位" title="上移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex<=0} onClick={()=>moveEntry(selected.id,selectedIndex-1)}>↑</button><button type="button" className="pd-order-btn" aria-label="下移一位" title="下移一位（也可长按外轨图标 0.35 秒跨页拖动排序）" disabled={selectedIndex>=entries.length-1} onClick={()=>moveEntry(selected.id,selectedIndex+1)}>↓</button></>}<button type="button" className="pd-panel-btn" aria-label="查看额度与账单" title="在控制中心查看该应用额度与账单" onClick={e=>openUsagePanel(selected.id,e)}>$</button><button type="button" className="pd-panel-btn" aria-label="打开控制中心面板" title="打开控制中心面板" onClick={openControlCenterPanel}>{panelGridSvg}</button><button type="button" data-pd-primary'
     );
 
     // 5. Replace quota cards in bubble with grouped/multi-window PublicQuotaCards
@@ -404,7 +422,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     const start=next.indexOf('{(selected.canRead||selected.canAuthorize)&&onApplicationAccountAction&&<div className="pd-account"');
     const end=next.indexOf("{taskState !== 'ready' &&",start);
     assert.ok(start>=0&&end>start,'Pinned account slot changed');
-    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion,loadAppsPerPage,saveAppsPerPage,clampAppsPerPage,MIN_APPS_PER_PAGE,MAX_APPS_PER_PAGE} from './PublicTelemetry.jsx';\n"+
+    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion,loadAppsPerPage,saveAppsPerPage,clampAppsPerPage,MIN_APPS_PER_PAGE,MAX_APPS_PER_PAGE,useAdaptiveFloatingSurface,needsBrandBacking} from './PublicTelemetry.jsx';\n"+
       next.slice(0,start)+
       '<PublicTelemetrySection appId={selected.id} telemetry={selected.telemetry}/>'+
       '<PublicAccountControls entry={selected} disabled={disabled} action={onApplicationAccountAction}/>'+
@@ -481,6 +499,7 @@ try {
   ]}));
   assert.ok(multiMarkup.includes('<span>166</span><span class="pd-speed-unit">tok/s</span>')&&multiMarkup.includes('<span>66.2</span><span class="pd-speed-unit">tok/s</span>'),'外轨应 >=100 自动取整为 166 tok/s，并保留 <100 一位小数 66.2 tok/s');
   assert.ok(multiMarkup.includes('aria-label="上移一位"')&&multiMarkup.includes('aria-label="下移一位"'),'多应用展开气泡应包含上下移排序按钮');
+  assert.ok(multiMarkup.includes('class="pd-rail-panel-btn"')&&multiMarkup.includes('aria-label="打开控制中心面板"'),'浮窗底端与气泡顶栏应包含快捷打开控制中心面板入口');
   assert.ok(multiMarkup.includes('data-dual="true"')&&multiMarkup.includes('pd-ring-inner-value'),'双周期应用应渲染双同心环');
   assert.ok(multiMarkup.includes('<span class="pd-dual-tag">5h</span><span class="pd-dual-pct">78%</span>')&&multiMarkup.includes('<span class="pd-dual-tag">周</span><span class="pd-dual-pct">89%</span>'),'Antigravity 外轨应同时显示 5h 78% 与 周 89%');
   assert.ok(multiMarkup.includes('外轨自动')&&multiMarkup.includes('固定到外轨'),'多模型组气泡应展示自动/固定切换入口');
