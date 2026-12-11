@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Darwin
 import UserNotifications
 
@@ -8,6 +9,17 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
     private var item: NSStatusItem?
     private var panel: NSPopover?
     private var floatingWindow: FloatingWindowController?
+    private var controlCenter: ControlCenterWindowController?
+    private var onboarding: HaloOnboardingWindowController?
+    private var hotKeyManager: HaloGlobalHotKeyManager?
+    private var reopenObserver: NSObjectProtocol?
+    private var sigtermSource: DispatchSourceSignal?
+    private let isSilentCLIArg: Bool
+
+    init(isSilentCLIArg: Bool = false) {
+        self.isSilentCLIArg = isSilentCLIArg
+        super.init()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -25,11 +37,86 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         panel = CompanionPanel.make(dashboard)
         let floating = FloatingWindowController(dashboard: dashboard)
         self.floatingWindow = floating
+        let center = ControlCenterWindowController(dashboard: dashboard)
+        self.controlCenter = center
+        let onboardingController = HaloOnboardingWindowController(dashboard: dashboard)
+        self.onboarding = onboardingController
+        let hotKeys = HaloGlobalHotKeyManager()
+        hotKeys.onToggleControlCenter = { [weak self] in
+            self?.panel?.performClose(nil)
+            self?.controlCenter?.toggleVisibility()
+        }
+        hotKeys.onToggleFloating = { [weak self] in
+            self?.dashboard.toggleFloatingVisible()
+        }
+        hotKeys.onJumpToAttention = { [weak self] in
+            self?.dashboard.jumpToPriorityTaskOrOpenTasks()
+        }
+        hotKeys.apply(dashboard.hotKeyConfig)
+        self.hotKeyManager = hotKeys
+        installCleanShutdownSignalHandler()
         dashboard.onBadgeChange = { [weak self] percent in self?.item?.button?.title = percent.map { " " + String($0) + "%" } ?? "" }
         dashboard.onFloatingSettingsChange = { [weak floating] in floating?.applyVisibilityAndLevel() }
         dashboard.onResetFloatingPosition = { [weak floating] in floating?.resetPosition() }
+        dashboard.onHotKeysChange = { [weak self] in
+            guard let self else { return }
+            self.hotKeyManager?.apply(self.dashboard.hotKeyConfig)
+        }
+        dashboard.onOpenControlCenter = { [weak self] section in
+            self?.panel?.performClose(nil)
+            self?.controlCenter?.show(section: section)
+        }
+        dashboard.onOpenUsageForApp = { [weak self] appID in
+            self?.panel?.performClose(nil)
+            self?.controlCenter?.showUsage(for: appID)
+        }
+        dashboard.onOpenOnboarding = { [weak self] in
+            self?.panel?.performClose(nil)
+            self?.onboarding?.show(onComplete: nil)
+        }
+        reopenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: ControlCenterWindowController.reopenNotificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.controlCenter?.show()
+            }
+        }
         floating.start()
         dashboard.start()
+        let launchedAsLoginItem = Self.wasLaunchedAsLoginItem()
+        if dashboard.shouldPresentOnboardingOnLaunch(isSelfTest: false) && !isSilentCLIArg && !launchedAsLoginItem {
+            onboardingController.show { [weak center] in
+                center?.show()
+            }
+        } else if HaloLaunchPolicy.shouldOpenControlCenterAtLaunch(
+            openOnManualLaunch: dashboard.openControlCenterOnLaunch,
+            silentLoginLaunch: dashboard.silentLoginLaunch,
+            isLoginItemLaunch: launchedAsLoginItem,
+            isSilentCLIArg: isSilentCLIArg
+        ) {
+            center.show()
+        }
+    }
+
+    private static func wasLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication),
+              let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else {
+            return false
+        }
+        return prop.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
+    }
+
+    private func installCleanShutdownSignalHandler() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            NSApp.terminate(nil)
+        }
+        source.resume()
+        sigtermSource = source
     }
 
     @objc private func togglePanel() {
@@ -42,7 +129,21 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        controlCenter?.show()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        sigtermSource?.cancel()
+        sigtermSource = nil
+        hotKeyManager?.stop()
+        hotKeyManager = nil
+        if let reopenObserver {
+            DistributedNotificationCenter.default().removeObserver(reopenObserver)
+            self.reopenObserver = nil
+        }
+        controlCenter?.closeForShutdown()
         floatingWindow?.stop()
         dashboard.stop()
     }
@@ -65,14 +166,26 @@ enum PulseCompanion {
     @MainActor static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--self-test"] { exit(OfflineBundleSmoke.run() ? 0 : 1) }
-        guard arguments.isEmpty || (arguments.count == 1 && arguments[0].hasPrefix("-psn_")) else { exit(64) }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.yueyuyu.halodock")
-            .contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) else { return }
+        let isSilentArg = arguments.contains("--silent")
+        let filteredArgs = arguments.filter { $0 != "--silent" }
+        guard filteredArgs.isEmpty || (filteredArgs.count == 1 && filteredArgs[0].hasPrefix("-psn_")) else { exit(64) }
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.yueyuyu.halodock")
+            .contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            if !isSilentArg {
+                DistributedNotificationCenter.default().postNotificationName(
+                    ControlCenterWindowController.reopenNotificationName,
+                    object: nil,
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+            }
+            return
+        }
         // 只影响本进程；Codex 在写入期间退出时由连接层处理 EPIPE，不使菜单栏一起退出。
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let delegate = CompanionDelegate()
+        let delegate = CompanionDelegate(isSilentCLIArg: isSilentArg)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
@@ -122,10 +235,48 @@ enum OfflineBundleSmoke {
         guard let floatingCompact = FloatingWindowController.offscreenBitmap(model, mode: .compact),
               hasInk(floatingCompact, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
               let floatingExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded),
-              hasInk(floatingExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)) else {
+              hasInk(floatingExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
+              let networkExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded, selectedNetwork: true),
+              hasInk(networkExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)) else {
             print("FAIL blank floating dock"); return false
         }
-        print("PASS mounted native bundle: version=" + version + " icon=ok popover=ok floating=ok offscreen-render=ok account=not-tested")
+        model.setFloatingSurfaceHex("#F8FAFC")
+        guard let floatingLightExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded),
+              hasInk(floatingLightExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
+              let networkLightExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded, selectedNetwork: true),
+              hasInk(networkLightExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)) else {
+            print("FAIL blank light floating dock"); return false
+        }
+        model.resetFloatingSurfaceColor()
+        let qaDir = ProcessInfo.processInfo.environment["HALODOCK_DUMP_QA_DIR"]
+        for theme in ControlCenterTheme.allCases {
+            for section in ControlCenterSection.allCases {
+                let tabs: [ControlCenterPreferencesTab] = (section == .preferences) ? ControlCenterPreferencesTab.allCases : [.appearance]
+                for prefTab in tabs {
+                    guard let controlCenterBitmap = ControlCenterWindowController.offscreenBitmap(model, section: section, theme: theme, preferencesTab: prefTab),
+                          hasInk(controlCenterBitmap, minWidth: 960, minHeight: 640) else {
+                        print("FAIL blank control center theme=\(theme.rawValue) section=\(section.rawValue) tab=\(prefTab.rawValue)")
+                        return false
+                    }
+                    if let qaDir, !qaDir.isEmpty, theme == .light,
+                       (section == .overview || section == .preferences) {
+                        let outDir = URL(fileURLWithPath: qaDir, isDirectory: true)
+                        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+                        if let fullBmp = ControlCenterWindowController.windowPreviewBitmap(model, section: section, theme: theme, preferencesTab: prefTab, size: NSSize(width: 1000, height: 680)),
+                           let png = fullBmp.representation(using: .png, properties: [:]) {
+                            let fileName = section == .preferences ? "cc-1000x680-prefs-\(prefTab.rawValue).png" : "cc-1000x680-\(section.rawValue).png"
+                            try? png.write(to: outDir.appendingPathComponent(fileName))
+                        }
+                        if section == .preferences,
+                           let narrowBmp = ControlCenterWindowController.windowPreviewBitmap(model, section: section, theme: theme, preferencesTab: prefTab, size: NSSize(width: 760, height: 540)),
+                           let narrowPng = narrowBmp.representation(using: .png, properties: [:]) {
+                            try? narrowPng.write(to: outDir.appendingPathComponent("cc-760x540-prefs-\(prefTab.rawValue).png"))
+                        }
+                    }
+                }
+            }
+        }
+        print("PASS mounted native bundle: version=" + version + " icon=ok popover=ok floating=ok control-center=ok offscreen-render=ok account=not-tested")
         return true
     }
 

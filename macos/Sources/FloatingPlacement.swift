@@ -73,7 +73,30 @@ struct RailSlotLayout: Equatable {
 
 struct MultiAppRailLayout: Equatable {
     let railHeight: Double
+    let topPinSlot: RailSlotLayout?
+    let topDividerY: Double?
     let slots: [RailSlotLayout]
+    let pagerTopY: Double?
+    let bottomDividerY: Double?
+    let bottomPanelButtonTop: Double?
+
+    init(
+        railHeight: Double,
+        slots: [RailSlotLayout],
+        topPinSlot: RailSlotLayout? = nil,
+        topDividerY: Double? = nil,
+        pagerTopY: Double? = nil,
+        bottomDividerY: Double? = nil,
+        bottomPanelButtonTop: Double? = nil
+    ) {
+        self.railHeight = railHeight
+        self.topPinSlot = topPinSlot
+        self.topDividerY = topDividerY
+        self.slots = slots
+        self.pagerTopY = pagerTopY
+        self.bottomDividerY = bottomDividerY
+        self.bottomPanelButtonTop = bottomPanelButtonTop
+    }
 }
 
 /// 严格对齐 Pulse Desktop 布局参数与屏幕保护边界（AGENTS.md / ui-design-lab/systems/pulse-desktop）。
@@ -85,8 +108,12 @@ enum FloatingPlacement {
     static let speedSlotHeight: Double = 72.0     // 单环 + 百分比下 14px 绿色速率行
     static let dualSlotHeight: Double = 70.0      // 方案 A 双同心环 + 两行周期百分比（5h / 周）
     static let dualSpeedSlotHeight: Double = 84.0 // 方案 A 双同心环 + 两行周期百分比 + 绿色速率行
+    static let networkSlotHeight: Double = 70.0   // 顶部固定网络双环槽位（物理外环 + 代理内环 + 直/代两行读数）
+    static let topPinDividerGap: Double = 18.0    // 顶部网络槽位与下方 AI 应用区之间的极细分隔线留白
     static let slotGap: Double = 18.0             // 多应用项垂直间隔（单环时与 76px 步进一致）
     static let pagerHeight: Double = 32.0         // 多页时底部分页栏高度（对齐 PulseDock.jsx）
+    static let panelButtonHeight: Double = 22.0   // 底部快捷打开控制中心面板按钮高度
+    static let panelButtonBottomPad: Double = 14.0 // 按钮底部与胶囊圆弧留白（胶囊 64px 宽，14pt 处内宽 ~53pt，足够容纳 36pt 按钮）
     static let minAppsPerPage: Int = 1
     static let maxAppsPerPage: Int = 9
     static let defaultAppsPerPage: Int = 3
@@ -153,11 +180,24 @@ enum FloatingPlacement {
         max(canvasHeight, ceil(max(railHeight, panelTopOffset + panelHeight) + 16.0))
     }
 
-    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（支持双同心环、速率行与自定义每页数量）。
-    static func multiAppLayout(slots specs: [RailSlotSpec], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
+    /// 计算单应用或多应用 64px 竖向侧轨精确高度与每个应用的环心 Y 坐标（支持顶部固定网络槽位、双同心环、速率行、底部面板入口与自定义每页数量）。
+    static func multiAppLayout(
+        slots specs: [RailSlotSpec],
+        attached: Bool,
+        hasPager: Bool = false,
+        hasTopPin: Bool = false,
+        hasPanelButton: Bool = false
+    ) -> MultiAppRailLayout {
         let items = specs.isEmpty ? [RailSlotSpec(hasSpeed: false, hasDualQuota: false)] : Array(specs.prefix(maxAppsPerPage))
         let endPad = attached ? attachedEndPad : floatingEndPad
         var cursor = endPad
+        var topPin: RailSlotLayout? = nil
+        var dividerY: Double? = nil
+        if hasTopPin {
+            topPin = RailSlotLayout(top: cursor, height: networkSlotHeight, ringCenterY: cursor + 18.0)
+            dividerY = cursor + networkSlotHeight + topPinDividerGap / 2.0
+            cursor += networkSlotHeight + topPinDividerGap
+        }
         var slots: [RailSlotLayout] = []
         for (index, spec) in items.enumerated() {
             let h = slotHeight(for: spec)
@@ -165,37 +205,120 @@ enum FloatingPlacement {
             cursor += h
             if index + 1 < items.count { cursor += slotGap }
         }
-        let bottomExtra = (!attached && !hasPager && items.last?.hasSpeed == true) ? bottomSpeedExtraPad : 0.0
-        let total = cursor + endPad + bottomExtra + (hasPager ? pagerHeight : 0.0)
-        return MultiAppRailLayout(railHeight: total, slots: slots)
+
+        var pagerTopY: Double? = nil
+        var bottomDividerY: Double? = nil
+        var bottomPanelButtonTop: Double? = nil
+        let total: Double
+
+        if hasPanelButton {
+            if hasPager {
+                pagerTopY = cursor + 8.0
+                cursor += pagerHeight
+                bottomDividerY = cursor + 4.0
+                bottomPanelButtonTop = cursor + 9.0
+                cursor += 9.0 + panelButtonHeight
+            } else {
+                bottomDividerY = cursor + 10.0
+                bottomPanelButtonTop = cursor + 15.0
+                cursor += 15.0 + panelButtonHeight
+            }
+            let bottomPad = attached ? attachedEndPad : panelButtonBottomPad
+            total = cursor + bottomPad
+        } else {
+            let bottomExtra = (!attached && !hasPager && items.last?.hasSpeed == true) ? bottomSpeedExtraPad : 0.0
+            total = cursor + endPad + bottomExtra + (hasPager ? pagerHeight : 0.0)
+            if hasPager {
+                pagerTopY = total - 36.0
+            }
+        }
+        return MultiAppRailLayout(
+            railHeight: total,
+            slots: slots,
+            topPinSlot: topPin,
+            topDividerY: dividerY,
+            pagerTopY: pagerTopY,
+            bottomDividerY: bottomDividerY,
+            bottomPanelButtonTop: bottomPanelButtonTop
+        )
     }
 
-    static func multiAppLayout(hasSpeeds: [Bool], attached: Bool, hasPager: Bool = false) -> MultiAppRailLayout {
-        multiAppLayout(slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) }, attached: attached, hasPager: hasPager)
+    static func multiAppLayout(
+        hasSpeeds: [Bool],
+        attached: Bool,
+        hasPager: Bool = false,
+        hasTopPin: Bool = false,
+        hasPanelButton: Bool = false
+    ) -> MultiAppRailLayout {
+        multiAppLayout(
+            slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) },
+            attached: attached,
+            hasPager: hasPager,
+            hasTopPin: hasTopPin,
+            hasPanelButton: hasPanelButton
+        )
     }
 
-    static func railSize(mode: DockMode, attached: Bool, slots: [RailSlotSpec], hasPager: Bool = false) -> FloatingSize {
+    static func railSize(
+        mode: DockMode,
+        attached: Bool,
+        slots: [RailSlotSpec],
+        hasPager: Bool = false,
+        hasTopPin: Bool = false,
+        hasPanelButton: Bool = false
+    ) -> FloatingSize {
         if mode == .docked {
             return FloatingSize(width: sliverHitWidth, height: sliverHeight)
         }
-        let layout = multiAppLayout(slots: slots, attached: attached, hasPager: hasPager)
+        let layout = multiAppLayout(slots: slots, attached: attached, hasPager: hasPager, hasTopPin: hasTopPin, hasPanelButton: hasPanelButton)
         return FloatingSize(width: railWidth, height: layout.railHeight)
     }
 
-    static func railSize(mode: DockMode, attached: Bool, hasSpeeds: [Bool] = [false], hasPager: Bool = false) -> FloatingSize {
-        railSize(mode: mode, attached: attached, slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) }, hasPager: hasPager)
+    static func railSize(
+        mode: DockMode,
+        attached: Bool,
+        hasSpeeds: [Bool] = [false],
+        hasPager: Bool = false,
+        hasTopPin: Bool = false,
+        hasPanelButton: Bool = false
+    ) -> FloatingSize {
+        railSize(
+            mode: mode,
+            attached: attached,
+            slots: hasSpeeds.map { RailSlotSpec(hasSpeed: $0, hasDualQuota: false) },
+            hasPager: hasPager,
+            hasTopPin: hasTopPin,
+            hasPanelButton: hasPanelButton
+        )
+    }
+
+    static func isTopPinHit(atYFromTop y: Double, layout: MultiAppRailLayout) -> Bool {
+        guard let dividerY = layout.topDividerY else { return false }
+        return y < dividerY
+    }
+
+    static func isBottomPanelButtonHit(atYFromTop y: Double, layout: MultiAppRailLayout) -> Bool {
+        guard let divY = layout.bottomDividerY else { return false }
+        return y >= divY
+    }
+
+    static func isPagerHit(atYFromTop y: Double, layout: MultiAppRailLayout) -> Bool {
+        guard let pagerTop = layout.pagerTopY else { return false }
+        let pagerBottom = layout.bottomDividerY ?? layout.railHeight
+        return y >= (pagerTop - 4.0) && y < pagerBottom
     }
 
     static func slotIndex(atYFromTop y: Double, layout: MultiAppRailLayout) -> Int {
         guard !layout.slots.isEmpty else { return 0 }
+        let slotsBottom = layout.pagerTopY ?? layout.bottomDividerY ?? layout.railHeight
         for (idx, slot) in layout.slots.enumerated() {
             let bottom = (idx + 1 < layout.slots.count)
                 ? (slot.top + slot.height + slotGap / 2.0)
-                : layout.railHeight
-            let top = idx == 0 ? 0.0 : (slot.top - slotGap / 2.0)
+                : slotsBottom
+            let top = idx == 0 ? (layout.topDividerY ?? 0.0) : (slot.top - slotGap / 2.0)
             if y >= top && y <= bottom { return idx }
         }
-        return y < 0 ? 0 : (layout.slots.count - 1)
+        return y < (layout.topDividerY ?? 0.0) ? 0 : (layout.slots.count - 1)
     }
 
     /// 拖拽重排目标索引：要求指针越过相邻槽位的垂直中线才触发换位，避免不同高度槽位（如 58pt 与 84pt）互换后在边界来回抖动。

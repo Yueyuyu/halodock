@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(SQLite3)
+import SQLite3
+#endif
 #if canImport(Darwin)
 import Darwin
 #else
@@ -19,9 +22,9 @@ enum CoreTests {
         do {
             guard CommandLine.arguments.count == 2 else { throw CheckFailure(description: "missing fixture executable") }
             try quotaTests(); try threadTests(); try favoritesTests(); try lifecycleTests(); try telemetryTests()
-            try floatingPlacementTests(); try multiAppQuotaTests()
+            try floatingPlacementTests(); try floatingThemeTests(); try multiAppQuotaTests(); try networkHealthTests(); try usageBillingTests(); try platformFeaturesTests()
             try transportTest(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
-            print("PASS weekly fields, missing/stale limits, task states, transitions, five favorites, scoped rollout, token telemetry, floating placement, multi-app quotas, real stdio transport")
+            print("PASS weekly fields, missing/stale limits, task states, transitions, five favorites, scoped rollout, token telemetry, floating placement, floating theme, multi-app quotas, 5-layer network health, multi-AI usage billing, platform features, real stdio transport")
         } catch { print("FAIL: " + String(describing: error)); exit(1) }
     }
 
@@ -543,6 +546,626 @@ enum CoreTests {
         try check(codexFast.rotationDegrees > codexSlow.rotationDegrees && codexFast.showWorkingSparks && !codexSlow.showWorkingSparks, "Codex rotation & sparks scale with real tok/s")
         let grokWork = PulseBrandMotionKinematics.sample(appID: .grokBot, mood: .working, speedTps: 90, time: 1.0, motionEnabled: true)
         try check(grokWork.grokCometAngle != nil, "Grok Bot renders orbital comet")
+    }
+
+    static func networkHealthTests() throws {
+        // 1. 顶部固定网络槽位几何、命中区域与 AI 分页拖拽边界
+        let appSpecs = [
+            RailSlotSpec(hasSpeed: true, hasDualQuota: false),
+            RailSlotSpec(hasSpeed: true, hasDualQuota: true),
+            RailSlotSpec(hasSpeed: false, hasDualQuota: false)
+        ]
+        let noTop = FloatingPlacement.multiAppLayout(slots: appSpecs, attached: false, hasPager: false, hasTopPin: false)
+        let withTop = FloatingPlacement.multiAppLayout(slots: appSpecs, attached: false, hasPager: false, hasTopPin: true)
+        try check(noTop.topPinSlot == nil && noTop.topDividerY == nil, "no top pin keeps nil header")
+        try check(withTop.topPinSlot != nil && withTop.topDividerY != nil, "top pin produces slot and hairline divider")
+        let delta = FloatingPlacement.networkSlotHeight + FloatingPlacement.topPinDividerGap
+        try check(abs(withTop.railHeight - (noTop.railHeight + delta)) < 0.01, "top pin adds exact height + divider gap")
+        try check(withTop.topPinSlot?.top == FloatingPlacement.floatingEndPad, "top pin sits at very top pad")
+        try check(withTop.topDividerY == FloatingPlacement.floatingEndPad + FloatingPlacement.networkSlotHeight + FloatingPlacement.topPinDividerGap / 2.0, "divider centered between top pin and AI apps")
+        try check(withTop.slots.count == 3 && abs(withTop.slots[0].top - (noTop.slots[0].top + delta)) < 0.01, "AI app slots shift below divider")
+        try check(FloatingPlacement.isTopPinHit(atYFromTop: 40, layout: withTop), "pointer inside top network slot hits top pin")
+        try check(!FloatingPlacement.isTopPinHit(atYFromTop: withTop.slots[0].ringCenterY, layout: withTop), "pointer on first AI app does not hit top pin")
+        try check(FloatingPlacement.slotIndex(atYFromTop: withTop.slots[0].ringCenterY, layout: withTop) == 0, "first AI app maps to slot 0 below divider")
+        try check(FloatingPlacement.slotIndex(atYFromTop: withTop.slots[2].ringCenterY, layout: withTop) == 2, "third AI app maps to slot 2")
+        // 拖拽 AI 应用向上超过第一项（接近分隔线）仍触发上一页翻页，不侵入顶部网络槽位
+        let flipUp = FloatingPlacement.reorderEdgeFlipDirection(yFromTop: withTop.slots[0].top - 6.0, layout: withTop, currentPage: 1, pageCount: 2)
+        try check(flipUp == -1, "cross-page AI drag upward triggers cleanly below top network pin")
+
+        // 2. 5 层归因引擎与黑匣子事件记录
+        let wifiIface = PhysicalInterfaceInfo(
+            name: "en0", kind: .wifi, localIP: "192.168.1.10", gatewayIP: "192.168.1.1",
+            dnsServers: ["223.5.5.5"], activePhysicalNames: ["en0"],
+            wifi: WiFiRadioInfo(rssi: -45, noise: -88, transmitRateMbps: 433, channelNumber: 149, bandLabel: "5GHz", ssid: nil)
+        )
+        let ethIface = PhysicalInterfaceInfo(
+            name: "en3", kind: .ethernet, localIP: "192.168.1.11", gatewayIP: "192.168.1.1",
+            dnsServers: ["223.5.5.5"], activePhysicalNames: ["en3"], wifi: nil
+        )
+        let sysProxy = ProxyConfigurationInfo(
+            mode: .systemProxy, httpHost: "127.0.0.1", httpPort: 7890, socksHost: "127.0.0.1", socksPort: 7890, tunInterface: nil
+        )
+
+        var eval = NetworkHealthEvaluator()
+        let t0 = now
+        // 全链路正常
+        let healthySnap = eval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.2, gatewayReachable: true,
+            directLatencyMs: 22.4, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.1, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 245.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(healthySnap.verdictCode == .allHealthy && healthySnap.physicalStatus == .healthy && healthySnap.proxyStatus == .healthy, "both layers healthy")
+        try check(healthySnap.railPhysicalReadout == "22ms" && healthySnap.railProxyReadout == "245ms", "compact rail readouts formatted cleanly")
+
+        // 物理网稳定但代理通道超时 -> 实锤 VPN 问题，并写入 1 条黑匣子事件
+        let vpnDownSnap = eval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(5), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.0, gatewayReachable: true,
+            directLatencyMs: 23.0, directReachable: true, directTarget: "119.29.29.29",
+            dnsLatencyMs: 8.5, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "cp.cloudflare.com"
+        ))
+        try check(vpnDownSnap.verdictCode == .vpnIssue && vpnDownSnap.physicalStatus == .healthy && vpnDownSnap.proxyStatus == .failed, "healthy physical + dead proxy attributes to VPN")
+        try check(vpnDownSnap.railProxyReadout == "超时" && vpnDownSnap.needsAttention, "proxy outage triggers attention")
+        try check(vpnDownSnap.incidents.count == 1 && vpnDownSnap.incidents[0].severity == .critical, "records single proxy outage event")
+
+        // 连续第二次代理失败不重复刷屏黑匣子
+        let vpnStillDown = eval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(10), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.1, gatewayReachable: true,
+            directLatencyMs: 24.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.8, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+        ))
+        try check(vpnStillDown.incidents.count == 1, "deduplicates continuous proxy outage")
+
+        // 代理恢复 -> 记录恢复与持续时长
+        let vpnRecovered = eval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(20), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.0, gatewayReachable: true,
+            directLatencyMs: 22.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 210.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        // 注意窗口中最近4次有2次丢包(50%)会先处于 failed/degraded；清空窗口验证恢复及企业禁 Ping 场景
+        try check(vpnRecovered.directHistoryMs.count == 4, "tracks direct latency sparkline history")
+
+        // 系统代理端口未响应
+        var portEval = NetworkHealthEvaluator()
+        let portDead = portEval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 4.0, gatewayReachable: true,
+            directLatencyMs: 25.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 10.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: false, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+        ))
+        try check(portDead.verdictCode == .proxyPortUnreachable && portDead.railProxyReadout == "未启", "dead local proxy port distinguished from remote VPN timeout")
+
+        // 企业网关禁 Ping 但物理直连公网正常 -> 标记 filtered，不误报局域网故障
+        var corpEval = NetworkHealthEvaluator()
+        let corpSnap = corpEval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: wifiIface, proxyConfig: .direct,
+            gatewayLatencyMs: nil, gatewayReachable: false,
+            directLatencyMs: 28.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 11.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: nil, proxyLatencyMs: nil, proxyReachable: nil, proxyHTTPStatus: nil, proxyTarget: ""
+        ))
+        try check(corpSnap.gateway.status == .filtered && corpSnap.physicalStatus == .healthy && corpSnap.verdictCode == .allHealthy, "ICMP-filtered corporate gateway with working direct internet does not false-alarm")
+        try check(corpSnap.proxyStatus == .inactive && corpSnap.proxyScore == nil && corpSnap.railProxyReadout == "未开", "direct mode leaves proxy inactive")
+
+        // 物理直连中断（网关正常）-> 宽带/出口故障
+        var wanEval = NetworkHealthEvaluator()
+        let wanDown = wanEval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 1.5, gatewayReachable: true,
+            directLatencyMs: nil, directReachable: false, directTarget: "223.5.5.5",
+            dnsLatencyMs: nil, dnsReachable: false, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+        ))
+        try check(wanDown.verdictCode == .ispOrWanIssue && wanDown.physicalStatus == .failed && wanDown.railPhysicalReadout == "断网", "gateway ok + direct down -> ISP/WAN fault")
+
+        // 本地 DNS 异常（物理直连正常）
+        var dnsEval = NetworkHealthEvaluator()
+        let dnsDown = dnsEval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: ethIface, proxyConfig: .direct,
+            gatewayLatencyMs: 1.2, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: nil, dnsReachable: false, dnsTarget: "202.103.44.150",
+            proxyPortReachable: nil, proxyLatencyMs: nil, proxyReachable: nil, proxyHTTPStatus: nil, proxyTarget: ""
+        ))
+        try check(dnsDown.verdictCode == .localDNSIssue && dnsDown.localDNS.status == .failed, "direct ok + DNS failed -> local DNS issue")
+
+        // 物理轻度丢包被海外代理放大
+        var ampEval = NetworkHealthEvaluator()
+        for i in 0..<9 {
+            _ = ampEval.ingest(NetworkProbeSample(
+                timestamp: t0.addingTimeInterval(Double(i * 5)), interface: wifiIface, proxyConfig: sysProxy,
+                gatewayLatencyMs: 5.0, gatewayReachable: true,
+                directLatencyMs: 25.0, directReachable: true, directTarget: "223.5.5.5",
+                dnsLatencyMs: 9.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+                proxyPortReachable: true, proxyLatencyMs: 250.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+            ))
+        }
+        _ = ampEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(45), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 5.0, gatewayReachable: true,
+            directLatencyMs: nil, directReachable: false, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 950.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        let amplified = ampEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(50), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 5.0, gatewayReachable: true,
+            directLatencyMs: 26.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+        ))
+        try check(amplified.verdictCode == .physicalLossAmplifiedOnVPN, "mild physical packet loss + proxy failure attributes to loss amplification")
+
+        // 物理网卡切换写入黑匣子
+        let switched = ampEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(55), interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 1.5, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 220.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(switched.incidents.contains(where: { $0.title == "物理网卡变化" }), "interface switch captured in incident log")
+
+        // 代理延迟分级阈值：<=600ms 绿，601~999ms 黄，>=1000ms 红且展示真实延迟而非“超时”
+        var threshEval = NetworkHealthEvaluator()
+        let p600 = threshEval.ingest(NetworkProbeSample(
+            timestamp: t0, interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 2.0, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 600.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(p600.proxyStatus == .healthy && p600.verdictCode == .allHealthy && p600.railProxyReadout == "600ms", "proxy 600ms stays green healthy")
+        let p750 = threshEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(5), interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 2.0, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 750.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(p750.proxyStatus == .degraded && p750.verdictCode == .vpnSlow && p750.railProxyReadout == "750ms", "proxy 750ms is amber degraded")
+        let p1000 = threshEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(10), interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 2.0, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 1200.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(p1000.proxyStatus == .failed && p1000.verdictCode == .vpnSlow && p1000.railProxyReadout == "1.2s", "proxy >=1000ms turns red failed while showing real latency")
+
+        // 自适应采样频率：正常 12s，异常立即提频 3s，恢复连续 2 轮全绿后回落 12s
+        try check(p600.pollingIntervalSeconds == 12.0 && !p600.isFastCadence, "healthy stays on 12s normal cadence")
+        try check(p750.pollingIntervalSeconds == 3.0 && p750.isFastCadence, "degraded escalates immediately to 3s fast capture")
+        try check(p1000.pollingIntervalSeconds == 3.0 && p1000.isFastCadence, "red proxy stays on 3s fast capture")
+        let recover1 = threshEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(13), interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 2.0, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 260.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(recover1.proxyStatus == .healthy && recover1.pollingIntervalSeconds == 3.0, "first healthy sample holds 3s confirmation before stepping down")
+        let recover2 = threshEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(16), interface: ethIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 2.0, gatewayReachable: true,
+            directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 250.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(recover2.proxyStatus == .healthy && recover2.pollingIntervalSeconds == 12.0 && !recover2.isFastCadence, "second consecutive healthy sample relaxes back to 12s")
+
+        // 长期按天 JSONL 落盘、重启回载与 30 天自动清理
+        let fm = FileManager.default
+        let histRoot = fm.temporaryDirectory.appendingPathComponent("halodock-net-hist-" + UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: histRoot) }
+        let store = NetworkHistoryStore(directory: histRoot, retentionDays: 30)
+        var persistEval = NetworkHealthEvaluator()
+        let s1 = NetworkProbeSample(
+            timestamp: t0, interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 4.0, gatewayReachable: true,
+            directLatencyMs: 30.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 10.0, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 220.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        )
+        let snap1 = persistEval.ingest(s1)
+        store.appendSample(s1, snapshot: snap1)
+        store.appendIncidents(persistEval.lastNewIncidents, sample: s1, snapshot: snap1)
+
+        let s2 = NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(12), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 4.2, gatewayReachable: true,
+            directLatencyMs: 32.0, directReachable: true, directTarget: "119.29.29.29",
+            dnsLatencyMs: 9.5, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "cp.cloudflare.com"
+        )
+        let snap2 = persistEval.ingest(s2)
+        store.appendSample(s2, snapshot: snap2)
+        store.appendIncidents(persistEval.lastNewIncidents, sample: s2, snapshot: snap2)
+
+        // 放置一个 45 天前的旧文件，验证自动清理不会误删当天文件
+        let oldDay = NetworkHistoryStore.dayKey(for: t0.addingTimeInterval(-45 * 86400))
+        let oldURL = store.samplesFileURL(forDayKey: oldDay)
+        try Data("{\"stale\":true}\n".utf8).write(to: oldURL)
+        store.pruneOldFiles(referenceDate: t0.addingTimeInterval(20))
+        try check(!fm.fileExists(atPath: oldURL.path), "files older than retentionDays are pruned")
+
+        let restored = store.loadStartupState(now: t0.addingTimeInterval(20))
+        try check(restored.todaySummary.totalSamples == 2 && restored.todaySummary.physicalOkSamples == 2, "reloaded daily summary preserves physical availability")
+        try check(restored.todaySummary.proxyActiveSamples == 2 && restored.todaySummary.proxyOkSamples == 1, "reloaded daily summary preserves proxy availability (50%)")
+        try check(restored.incidents.count == 1 && restored.incidents[0].severity == .critical, "reloaded startup state restores persisted incidents")
+
+        // 离线网络复位计划构造与安全校验
+        let rawServices = """
+        An asterisk (*) denotes that a network service is disabled.
+        Thunderbolt Bridge
+        *Disabled LAN
+        Wi-Fi
+        USB 10/100/1000 LAN
+        Bluetooth PAN
+        """
+        let parsedServices = NetworkRecoveryPlanner.parseNetworkServices(from: rawServices)
+        try check(parsedServices == ["Wi-Fi", "USB 10/100/1000 LAN"], "filters disabled/bridge/bluetooth services and keeps active physical services")
+        let rawPorts = """
+        Hardware Port: Ethernet Adapter (en3)
+        Device: en3
+
+        Hardware Port: Wi-Fi
+        Device: en0
+        Ethernet Address: aa:bb:cc:dd:ee:ff
+        """
+        try check(NetworkRecoveryPlanner.parseWiFiDevice(from: rawPorts) == "en0", "parses Wi-Fi BSD device")
+        try check(!NetworkRecoveryPlanner.isSafeBSDInterfaceName("en0; rm -rf /"), "rejects unsafe BSD device string")
+        let recoveryPlan = NetworkRecoveryPlanner.buildPlan(
+            services: parsedServices,
+            locations: ["Automatic", "网络调优"],
+            currentLocation: "网络调优",
+            wifiDevice: "en0"
+        )
+        try check(recoveryPlan.switchToAutomaticLocation, "switches back to Automatic when currently in custom location")
+        try check(recoveryPlan.shellScript.contains("-switchtolocation 'Automatic'"), "includes Automatic location switch")
+        try check(recoveryPlan.shellScript.contains("-setdnsservers 'Wi-Fi' Empty"), "clears manual Wi-Fi DNS")
+        try check(recoveryPlan.shellScript.contains("-setwebproxystate 'USB 10/100/1000 LAN' off"), "clears proxy on USB LAN safely quoted")
+        try check(recoveryPlan.shellScript.contains("-setairportpower 'en0' off"), "soft-bounces Wi-Fi radio")
+        let alreadyAutoPlan = NetworkRecoveryPlanner.buildPlan(
+            services: ["Wi-Fi"], locations: ["Automatic"], currentLocation: "Automatic", wifiDevice: "en0"
+        )
+        try check(!alreadyAutoPlan.switchToAutomaticLocation && !alreadyAutoPlan.shellScript.contains("-switchtolocation"), "skips location switch when already Automatic")
+    }
+
+    static func floatingThemeTests() throws {
+        try check(FloatingRGBColor.normalizedHex(nil) == "#000000", "nil hex defaults to pure black")
+        try check(FloatingRGBColor.normalizedHex("invalid") == "#000000", "invalid hex falls back to pure black")
+        try check(FloatingRGBColor.normalizedHex(" #0f172a ") == "#0F172A", "normalizes lowercase hex with spaces")
+        try check(FloatingRGBColor.normalizedHex("#fff") == "#FFFFFF", "expands 3-digit shorthand hex")
+        try check(FloatingRGBColor.normalizedHex("0a5") == "#00AA55", "expands 3-digit shorthand without leading hash")
+
+        for darkHex in ["#000000", "#0F172A", "#1A132B", "#0B1F1A", "#334155"] {
+            let rgb = FloatingRGBColor(hex: darkHex)
+            try check(rgb != nil && rgb!.isLightSurface == false, "\(darkHex) must classify as dark surface")
+        }
+        for lightHex in ["#FFFFFF", "#F8FAFC", "#FAF6F0", "#FFE4E6", "#E2E8F0", "#FB923C", "#FACC15"] {
+            let rgb = FloatingRGBColor(hex: lightHex)
+            try check(rgb != nil && rgb!.isLightSurface == true, "\(lightHex) must classify as light surface")
+        }
+        try check(FloatingColorPreset.all.count >= 6 && FloatingColorPreset.all[0].hex == "#000000", "presets start with obsidian black")
+
+        // 方案 A 四层自适应色彩引擎：对比度底线 + 撞色避让 + 彩色标智能托底
+        let probeHexes = ["#000000", "#F8FAFC", "#0F172A", "#1A132B", "#0B1F1A", "#FAF6F0", "#22C55E", "#DC2626", "#FACC15", "#1D4ED8", "#FB923C", "#6B7280"]
+        for hex in probeHexes {
+            let bg = FloatingRGBColor(hex: hex)!
+            let pal = AdaptiveFloatingPalette(surface: bg)
+            try check(bg.contrastRatio(with: pal.ink) >= 4.5, "\(hex) ink contrast >= 4.5 (got \(bg.contrastRatio(with: pal.ink)))")
+            try check(bg.contrastRatio(with: pal.muted) >= 4.0, "\(hex) muted contrast >= 4.0 (got \(bg.contrastRatio(with: pal.muted)))")
+            try check(bg.contrastRatio(with: pal.green) >= 3.5, "\(hex) green contrast >= 3.5 (got \(bg.contrastRatio(with: pal.green)))")
+            try check(bg.contrastRatio(with: pal.amber) >= 3.2, "\(hex) amber contrast >= 3.2 (got \(bg.contrastRatio(with: pal.amber)))")
+            try check(bg.contrastRatio(with: pal.red) >= 3.5, "\(hex) red contrast >= 3.5 (got \(bg.contrastRatio(with: pal.red)))")
+        }
+
+        let blackPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#000000")!)
+        try check(!blackPal.hasAnyCollisionAdaptation, "pure black keeps canonical semantic colors untouched")
+        try check(!blackPal.needsBrandBacking(for: .antigravity) && !blackPal.needsBrandBacking(for: .codex) && !blackPal.needsBrandBacking(for: .claude), "pure black needs zero brand backing")
+
+        let greenPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#22C55E")!)
+        try check(greenPal.avoidedGreenCollision, "vivid green surface triggers green hue-collision guard")
+        try check(greenPal.needsBrandBacking(for: .workbuddy) && !greenPal.needsBrandBacking(for: .codex), "vivid green backs WorkBuddy while monochrome Codex stays clean")
+
+        let yellowPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#FACC15")!)
+        try check(yellowPal.avoidedAmberCollision, "bright yellow surface triggers amber hue-collision guard")
+
+        let redPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#DC2626")!)
+        try check(redPal.avoidedRedCollision, "vivid red surface triggers red hue-collision guard")
+
+        let bluePal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#1D4ED8")!)
+        try check(bluePal.needsBrandBacking(for: .antigravity) && !bluePal.needsBrandBacking(for: .codex), "royal blue surface triggers Antigravity smart backing")
+
+        let coralPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#E07A5F")!)
+        try check(coralPal.needsBrandBacking(for: .claude), "terracotta surface triggers Claude smart backing")
+
+        // 控制中心面板级 4 层自适应配色（跟随浮窗任意色均满足可读性与分层）
+        for hex in probeHexes {
+            let bg = FloatingRGBColor(hex: hex)!
+            let cc = AdaptiveControlCenterColors(baseSurface: bg)
+            try check(cc.cardBg.contrastRatio(with: cc.inkPrimary) >= 4.5, "panel \(hex) card inkPrimary contrast >= 4.5")
+            try check(cc.cardBg.contrastRatio(with: cc.inkMuted) >= 4.0, "panel \(hex) card inkMuted contrast >= 4.0")
+            try check(cc.cardBg.contrastRatio(with: cc.green) >= 3.5, "panel \(hex) card green contrast >= 3.5")
+            try check(cc.cardBg.contrastRatio(with: cc.red) >= 3.5, "panel \(hex) card red contrast >= 3.5")
+            try check(cc.accentButtonBg.contrastRatio(with: cc.accentButtonFg) >= 4.5, "panel \(hex) accent button contrast >= 4.5")
+        }
+    }
+
+    static func usageBillingTests() throws {
+        // 1. Codex paired token_usage_record + event_msg:token_count must NOT double count
+        let codexJsonl = """
+        {"timestamp":"2026-12-10T08:49:00.000Z","type":"session_meta","payload":{"cwd":"/Users/demo/workspace/halodock"}}
+        {"timestamp":"2026-12-10T08:49:01.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra"}}
+        {"timestamp":"2026-12-10T08:49:06.000Z","type":"token_usage_record","payload":{"usage":{"input_tokens":30000,"cached_input_tokens":10000,"cache_write_input_tokens":0,"output_tokens":500,"reasoning_output_tokens":120}}}
+        {"timestamp":"2026-12-10T08:49:06.100Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":30000,"cached_input_tokens":10000,"output_tokens":500},"total_token_usage":{"total_tokens":30500}},"rate_limits":{"plan_type":"pro"}}}
+        {"timestamp":"2026-12-10T08:49:10.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"user_cancel"}}
+        """
+        let codexParsed = UsageLogParsers.parseCodexJSONL(data: Data(codexJsonl.utf8), fileKey: "sample.jsonl")
+        try check(codexParsed.requests.count == 1, "paired Codex token_usage_record + token_count deduplicates to 1 step")
+        try check(codexParsed.requests[0].uncachedInputTokens == 20_000 && codexParsed.requests[0].cachedInputTokens == 10_000, "Codex uncached input subtracts cached tokens")
+        try check(codexParsed.requests[0].projectLabel == "halodock", "project attribution keeps basename only")
+        try check(codexParsed.detectedPlan == "ChatGPT Pro", "Codex plan_type mapped cleanly")
+        try check(codexParsed.errors.count == 1 && codexParsed.errors[0].category == "任务中止", "turn_aborted maps to error/warning event")
+
+        // 2. Pricing engine normalization, family matching, cost & cache savings
+        let rules = ModelPriceRule.defaultRules
+        try check(ModelPricingEngine.normalizeKey("Gemini 4 Neon (XHigh)") == "gemini-4-neon", "strips effort suffix")
+        try check(ModelPricingEngine.normalizeKey("Claude Opus 5.5 (High)") == "claude-opus-5-5", "normalizes Claude dot version")
+        let cost = codexParsed.requests[0].estimatedCostUSD(rules: rules)
+        let expected = (20_000 * 2.50 + 10_000 * 0.25 + 500 * 15.0) / 1_000_000.0
+        try check(abs(cost - expected) < 0.000001, "exact USD estimation for gpt-6.2-astra")
+        let savings = codexParsed.requests[0].cacheSavingsUSD(rules: rules)
+        try check(abs(savings - (10_000 * 2.25 / 1_000_000.0)) < 0.000001, "cache savings calculation")
+
+        // 3. Claude Code JSONL streaming deduplication by requestId
+        let claudeJsonl = """
+        {"timestamp":"2026-12-10T09:00:00Z","requestId":"req-abc","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_read_input_tokens":4000,"cache_creation_input_tokens":500,"output_tokens":50}}}
+        {"timestamp":"2026-12-10T09:00:02Z","requestId":"req-abc","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_read_input_tokens":4000,"cache_creation_input_tokens":500,"output_tokens":420}}}
+        """
+        let claudeParsed = UsageLogParsers.parseClaudeJSONL(data: Data(claudeJsonl.utf8), fileKey: "c.jsonl", projectLabel: "demo")
+        try check(claudeParsed.requests.count == 1 && claudeParsed.requests[0].outputTokens == 420, "Claude requestId deduplication keeps final usage")
+
+        // 4. Sensitive string redaction
+        let redacted = UsageSanitizer.shortText("Authorization: Bearer eyJhbGciOi...")
+        try check(redacted == "已脱敏错误详情（含敏感字段标记）", "sanitizer strips bearer/JWT tokens")
+
+        // 5. Window attribution aligns Antigravity Gemini vs Claude/GPT groups cleanly
+        let refNow = UsageLogParsers.parseISO("2026-12-10T10:00:00Z")!
+        let gemReq = UsageRequestEvent(
+            id: "a1", appID: .antigravity, timestamp: refNow.addingTimeInterval(-600),
+            modelName: "Gemini 4 Neon (XHigh)", projectLabel: nil,
+            uncachedInputTokens: 100_000, cachedInputTokens: 200_000, cacheWriteTokens: 0, outputTokens: 10_000, reasoningTokens: 2_000,
+            durationSeconds: 50, tokensPerSecond: 200, status: .success, retries: 0, errorSummary: nil
+        )
+        let claudeReq = UsageRequestEvent(
+            id: "a2", appID: .antigravity, timestamp: refNow.addingTimeInterval(-300),
+            modelName: "Claude Opus 5.5 (High)", projectLabel: nil,
+            uncachedInputTokens: 10_000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 2_000, reasoningTokens: 0,
+            durationSeconds: 20, tokensPerSecond: 100, status: .success, retries: 0, errorSummary: nil
+        )
+        let snap = UsageBillingSnapshot(
+            updatedAt: refNow, isScanning: false, requests: [gemReq, claudeReq], errors: [],
+            quotaHistory: [], detectedPlans: [.codex: "ChatGPT Pro"], pricingRules: rules
+        )
+        let agyQuota = AppQuotaSnapshot(
+            id: .antigravity, isOpen: true, quotaState: .ready, readMode: .auto,
+            windows: [
+                QuotaWindow(id: "g5", label: "Gemini 5 小时剩余", remaining: 80, reset: refNow.addingTimeInterval(3600), group: "Gemini 模型", shortTag: "5h"),
+                QuotaWindow(id: "c5", label: "Claude / GPT 5 小时剩余", remaining: 90, reset: refNow.addingTimeInterval(3600), group: "Claude / GPT 模型", shortTag: "5h")
+            ],
+            sourceLabel: "官方 agy CLI", notice: nil, hasStoredCredential: false, updatedAt: refNow
+        )
+        let summaries = UsageBillingAggregator.buildAppSummaries(
+            snapshot: snap, quotaSnapshots: [.antigravity: agyQuota], appOrder: [.antigravity], timeRange: .sevenDays, now: refNow
+        )
+        try check(summaries.count == 1 && summaries[0].windowAttributions.count == 2, "builds both model-group window attributions")
+        try check(summaries[0].windowAttributions[0].totalTokens == 310_000 && summaries[0].windowAttributions[1].totalTokens == 12_000, "model group window attribution isolates Gemini vs Claude")
+
+        // 6. Pricing & Quota history stores round-trip in isolated temp dir
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("halodock-usage-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let pStore = UsagePricingStore(fileURL: tmpDir.appendingPathComponent("pricing.json"))
+        var edited = ModelPriceRule.defaultRules
+        edited.append(ModelPriceRule(id: "custom-model", displayName: "Custom", provider: "自定义", inputPerMillion: 1, cachedInputPerMillion: 0.1, cacheWritePerMillion: 0, outputPerMillion: 5, isCustom: true))
+        try check(pStore.save(edited) && pStore.load().contains(where: { $0.id == "custom-model" }), "pricing store persists custom rules")
+
+        let hStore = QuotaHistoryStore(fileURL: tmpDir.appendingPathComponent("history.jsonl"))
+        let pts1 = hStore.record(snapshots: [.antigravity: agyQuota], now: refNow)
+        let pts2 = hStore.record(snapshots: [.antigravity: agyQuota], now: refNow.addingTimeInterval(60))
+        try check(pts1.count == 2 && pts2.count == 2, "quota history deduplicates unchanged points within 10m")
+
+        // 7. 100% full-cycle quota projection (matches Powertools: consumed / usedFraction when used >= 1% && reqs >= 3)
+        let projWin = WindowUsageAttribution(
+            id: "codex:weekly", appID: .codex, windowLabel: "周限额", shortTag: "周",
+            remaining: 96, remainingPercent: 96.0, resetsAt: refNow.addingTimeInterval(86_400),
+            durationSeconds: 7 * 86_400, modelGroupLabel: nil,
+            totalTokens: 20_000_000, estimatedCostUSD: 8.00, cacheSavingsUSD: 1.0,
+            requestCount: 10, hasLocalTokenData: true, isUnthrottledCompanion: false
+        )
+        try check(projWin.estimatedFullTokens == 500_000_000, "4% used of 20M projects to 500M full-cycle quota")
+        try check(projWin.estimatedFullCostUSD != nil && abs(projWin.estimatedFullCostUSD! - 200.0) < 0.01, "4% used of $8 projects to $200 full-cycle quota")
+        try check(projWin.estimatedRemainingCostUSD != nil && abs(projWin.estimatedRemainingCostUSD! - 192.0) < 0.01, "96% remaining of $200 projects to $192 remaining")
+
+        let lowUseWin = WindowUsageAttribution(
+            id: "codex:low", appID: .codex, windowLabel: "周限额", shortTag: "周",
+            remaining: 100, remainingPercent: 99.5, resetsAt: refNow.addingTimeInterval(86_400),
+            durationSeconds: 7 * 86_400, modelGroupLabel: nil,
+            totalTokens: 500_000, estimatedCostUSD: 0.5, cacheSavingsUSD: 0,
+            requestCount: 5, hasLocalTokenData: true, isUnthrottledCompanion: false
+        )
+        try check(lowUseWin.estimatedFullTokens == nil && lowUseWin.estimatedFullCostUSD == nil, "below 1% used suppresses noisy full-cycle extrapolation")
+
+        let lowReqWin = WindowUsageAttribution(
+            id: "codex:lowreq", appID: .codex, windowLabel: "周限额", shortTag: "周",
+            remaining: 95, remainingPercent: 95.0, resetsAt: refNow.addingTimeInterval(86_400),
+            durationSeconds: 7 * 86_400, modelGroupLabel: nil,
+            totalTokens: 500_000, estimatedCostUSD: 0.5, cacheSavingsUSD: 0,
+            requestCount: 2, hasLocalTokenData: true, isUnthrottledCompanion: false
+        )
+        try check(lowReqWin.estimatedFullTokens == nil, "fewer than 3 requests suppresses noisy extrapolation")
+
+        let compWin = WindowUsageAttribution(
+            id: "codex:companion-5h", appID: .codex, windowLabel: "5 小时限额", shortTag: "5h",
+            remaining: 100, remainingPercent: 100.0, resetsAt: nil,
+            durationSeconds: 5 * 3_600, modelGroupLabel: nil,
+            totalTokens: 3_500_000, estimatedCostUSD: 1.56, cacheSavingsUSD: 0,
+            requestCount: 8, hasLocalTokenData: true, isUnthrottledCompanion: true
+        )
+        try check(compWin.estimatedFullTokens == nil && compWin.estimatedFullCostUSD == nil, "unthrottled Pro companion never extrapolates 100% cap")
+
+        // 8. Floating rail bottom panel button geometry & hit testing
+        let panelLayout = FloatingPlacement.multiAppLayout(
+            slots: [RailSlotSpec(hasSpeed: true, hasDualQuota: false), RailSlotSpec(hasSpeed: true, hasDualQuota: true)],
+            attached: false, hasPager: true, hasTopPin: true, hasPanelButton: true
+        )
+        try check(panelLayout.bottomDividerY != nil && panelLayout.bottomPanelButtonTop != nil && panelLayout.pagerTopY != nil, "layout computes bottom panel button & pager coordinates")
+        try check(FloatingPlacement.isBottomPanelButtonHit(atYFromTop: panelLayout.bottomPanelButtonTop! + 8.0, layout: panelLayout), "hit-tests bottom panel button")
+        try check(!FloatingPlacement.isBottomPanelButtonHit(atYFromTop: panelLayout.slots[0].ringCenterY, layout: panelLayout), "app slot does not trigger panel button")
+        try check(FloatingPlacement.isPagerHit(atYFromTop: panelLayout.pagerTopY! + 8.0, layout: panelLayout), "pager region stays cleanly above panel button")
+        try check(!FloatingPlacement.isPagerHit(atYFromTop: panelLayout.bottomPanelButtonTop! + 8.0, layout: panelLayout), "panel button does not trigger pager")
+
+        // 9. WAL-mode SQLite DB without -shm opens cleanly in read-only mode
+        #if canImport(SQLite3)
+        let walDBURL = tmpDir.appendingPathComponent("wal-only.db")
+        var setupDB: OpaquePointer?
+        if sqlite3_open_v2(walDBURL.path, &setupDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK, let setupDB {
+            sqlite3_exec(setupDB, "PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1); PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
+            sqlite3_close(setupDB)
+            try? FileManager.default.removeItem(atPath: walDBURL.path + "-shm")
+            try? FileManager.default.removeItem(atPath: walDBURL.path + "-wal")
+            let opened = UsageBillingCollector.openSQLiteReadOnly(at: walDBURL)
+            try check(opened != nil, "WAL-mode SQLite DB without -shm opens via immutable read-only URI")
+            if let opened {
+                sqlite3_close(opened.db)
+                if let dir = opened.cleanupDir { try? FileManager.default.removeItem(at: dir) }
+            }
+            try check(!FileManager.default.fileExists(atPath: walDBURL.path + "-shm"), "read-only open creates zero sidecar -shm files")
+        }
+        #endif
+    }
+
+    static func platformFeaturesTests() throws {
+        // 1. Notched MacBook fullscreen & borderless fullscreen detection
+        let notchedScreen = FloatingRect(x: 0, y: 0, width: 1512, height: 982)
+        let nativeNotchFS = FloatingRect(x: 0, y: 33, width: 1512, height: 949)
+        try check(
+            HaloDisplayPolicy.isFullscreenWindowMatch(axFullScreen: true, windowRect: nativeNotchFS, targetScreenCGFrame: notchedScreen),
+            "AXFullScreen=true matches notched MacBook native fullscreen below Y=33"
+        )
+        try check(
+            !HaloDisplayPolicy.isFullscreenWindowMatch(axFullScreen: false, windowRect: nativeNotchFS, targetScreenCGFrame: notchedScreen),
+            "normal maximized window under menu bar does not false-positive as fullscreen"
+        )
+        let borderlessFS = FloatingRect(x: 0, y: 0, width: 1512, height: 982)
+        try check(
+            HaloDisplayPolicy.isFullscreenWindowMatch(axFullScreen: nil, windowRect: borderlessFS, targetScreenCGFrame: notchedScreen),
+            "borderless full-frame video/game window matches fullscreen fallback"
+        )
+
+        // 2. Multi-display resolution & disconnect fallback
+        let primary = HaloDisplayDescriptor(id: 1, name: "Built-in", frame: FloatingRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: FloatingRect(x: 0, y: 60, width: 1512, height: 890), isPrimary: true)
+        let external = HaloDisplayDescriptor(id: 2, name: "Studio Display", frame: FloatingRect(x: 1512, y: 0, width: 2560, height: 1440), visibleFrame: FloatingRect(x: 1512, y: 60, width: 2560, height: 1350), isPrimary: false)
+        try check(
+            HaloDisplayPolicy.resolveTargetDisplay(mode: .followMouse, preferredDisplayID: nil, mouseLocation: FloatingPoint(x: 2000, y: 500), displays: [primary, external])?.id == 2,
+            "followMouse selects display containing pointer"
+        )
+        try check(
+            HaloDisplayPolicy.resolveTargetDisplay(mode: .specificScreen, preferredDisplayID: 999, mouseLocation: FloatingPoint(x: 2000, y: 500), displays: [primary, external])?.id == 1,
+            "disconnected specific display gracefully falls back to primary"
+        )
+
+        // 3. Auto-hide visibility rules
+        try check(
+            HaloDisplayPolicy.shouldAutoHide(mode: .autoHideOnFullscreen, isFrontmostFullscreenOnTargetScreen: true, isPointerAtRevealEdge: false, isPointerInsideRail: false, isExpandedOrPinned: false, isDragging: false),
+            "hides when fullscreen active and pointer away"
+        )
+        try check(
+            !HaloDisplayPolicy.shouldAutoHide(mode: .autoHideOnFullscreen, isFrontmostFullscreenOnTargetScreen: true, isPointerAtRevealEdge: true, isPointerInsideRail: false, isExpandedOrPinned: false, isDragging: false),
+            "reveals when pointer reaches reveal edge"
+        )
+        try check(
+            !HaloDisplayPolicy.shouldAutoHide(mode: .autoHideAlways, isFrontmostFullscreenOnTargetScreen: false, isPointerAtRevealEdge: false, isPointerInsideRail: false, isExpandedOrPinned: true, isDragging: false),
+            "stays visible while expanded or pinned"
+        )
+
+        // 4. Silent login launch & onboarding rules
+        try check(
+            !HaloLaunchPolicy.shouldOpenControlCenterAtLaunch(openOnManualLaunch: true, silentLoginLaunch: true, isLoginItemLaunch: true, isSilentCLIArg: false),
+            "login-item launch stays silent when silentLoginLaunch=true"
+        )
+        try check(
+            HaloLaunchPolicy.shouldOpenControlCenterAtLaunch(openOnManualLaunch: true, silentLoginLaunch: true, isLoginItemLaunch: false, isSilentCLIArg: false),
+            "manual launch still opens Control Center"
+        )
+        try check(
+            !HaloLaunchPolicy.shouldPresentOnboarding(completedVersion: 0, hasExistingUserPreferences: true, isSelfTest: false),
+            "existing upgrading user auto-skips onboarding"
+        )
+        try check(
+            HaloLaunchPolicy.shouldPresentOnboarding(completedVersion: 0, hasExistingUserPreferences: false, isSelfTest: false),
+            "fresh install presents onboarding once"
+        )
+
+        // 5. Focus profiles & localization
+        try check(FocusProfile.presentationPrivacy.maskedCurrency("$537.58") == "$••••", "privacy mode masks USD currency")
+        try check(FocusProfile.standard.maskedCurrency("$537.58") == "$537.58", "standard mode keeps USD verbatim")
+        try check(FocusProfile.presentationPrivacy.maskedTaskTitle("Secret Thread", language: .en).contains("Hidden"), "privacy mode masks thread titles in EN")
+        try check(HaloI18n.text("总览", en: "Overview", language: .en) == "Overview", "i18n explicit EN")
+        try check(HaloI18n.text("总览", en: "Overview", language: .zhHans) == "总览", "i18n explicit ZH")
+
+        // 6. Versioned config backup round-trip, resilient decoding & secret guard
+        let backup = HaloConfigBackup(
+            controlCenterTheme: "follow",
+            floatingSurfaceHex: "#F8FAFC",
+            appLanguage: "en",
+            floatingAppsPerPage: 6,
+            floatingVisibilityMode: FloatingVisibilityMode.autoHideOnFullscreen.rawValue,
+            floatingDisplayMode: FloatingDisplayMode.followMouse.rawValue,
+            silentLoginLaunch: true,
+            focusProfile: FocusProfile.presentationPrivacy.rawValue
+        )
+        let jsonData = try backup.encodedJSON()
+        try check(!HaloConfigBackup.containsForbiddenSecretKeys(in: jsonData), "config export contains zero forbidden secret keys")
+        let decoded = try HaloConfigBackup.decode(from: jsonData)
+        try check(decoded.floatingSurfaceHex == "#F8FAFC" && decoded.floatingAppsPerPage == 6 && decoded.focusProfile == "presentationPrivacy", "config round-trip preserves fields")
+        let partialOldJSON = Data("{\"schemaVersion\":1,\"floatingSurfaceHex\":\"#1E3A8A\"}".utf8)
+        let resilient = try HaloConfigBackup.decode(from: partialOldJSON)
+        try check(resilient.floatingSurfaceHex == "#1E3A8A" && resilient.silentLoginLaunch == true && resilient.hotKeys.enabled == true, "partial legacy config decodes with safe defaults")
+        let leakyJSON = Data("{\"oauthToken\":\"abc\"}".utf8)
+        try check(HaloConfigBackup.containsForbiddenSecretKeys(in: leakyJSON), "secret key guard flags token fields")
+
+        // 7. Native GitHub Releases SemVer & SHA-256 parsing
+        try check(HaloUpdateLogic.isNewer("1.4.0", than: "1.3.1"), "1.4.0 > 1.3.1")
+        try check(HaloUpdateLogic.isNewer("1.10.0", than: "1.9.9"), "1.10.0 > 1.9.9")
+        try check(!HaloUpdateLogic.isNewer("1.3.1", than: "1.3.1"), "same version is not newer")
+        let sampleRelease = """
+        {
+          "tag_name": "v1.4.0",
+          "html_url": "https://github.com/Yueyuyu/halodock/releases/tag/v1.4.0",
+          "body": "Highlights---Details",
+          "assets": [
+            {"name": "HaloDock-1.4.0-macOS-universal.dmg", "browser_download_url": "https://example.com/HaloDock-1.4.0-macOS-universal.dmg"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"}
+          ]
+        }
+        """
+        let parsedRel = try HaloUpdateLogic.parseReleaseJSON(Data(sampleRelease.utf8))
+        try check(parsedRel.version == "1.4.0" && parsedRel.dmgAssetName == "HaloDock-1.4.0-macOS-universal.dmg" && parsedRel.checksumsDownloadURL != nil, "parses GitHub release assets cleanly")
+        let sums = """
+        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  HaloDock-1.4.0-Windows-x64-Setup.exe
+        bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  HaloDock-1.4.0-macOS-universal.dmg
+        """
+        try check(HaloUpdateLogic.extractExpectedSHA256(from: sums, assetName: "HaloDock-1.4.0-macOS-universal.dmg") == String(repeating: "b", count: 64), "extracts matching asset SHA-256 from SHA256SUMS.txt")
     }
 
     static func transportTest(executable: URL) throws {

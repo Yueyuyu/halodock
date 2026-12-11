@@ -29,7 +29,18 @@ struct CodexRateWindow: Equatable {
     let shortTag: String
     let durationMins: Int
     let remaining: Int
+    let remainingPercent: Double
     let reset: Date?
+
+    init(id: String, label: String, shortTag: String, durationMins: Int, remaining: Int, remainingPercent: Double? = nil, reset: Date?) {
+        self.id = id
+        self.label = label
+        self.shortTag = shortTag
+        self.durationMins = durationMins
+        self.remaining = remaining
+        self.remainingPercent = remainingPercent ?? Double(remaining)
+        self.reset = reset
+    }
 }
 
 struct WeeklyQuota: Equatable {
@@ -92,12 +103,14 @@ struct WeeklyQuota: Equatable {
             if seenDurations.contains(mins) { continue }
             seenDurations.insert(mins)
             let (label, shortTag) = Self.formatDuration(mins)
+            let exactPct = max(0.0, min(100.0, 100.0 - used))
             parsedWindows.append(CodexRateWindow(
                 id: "codex-\(name)-\(mins)",
                 label: label,
                 shortTag: shortTag,
                 durationMins: mins,
-                remaining: Int((100 - used).rounded()),
+                remaining: Int(exactPct.rounded()),
+                remainingPercent: exactPct,
                 reset: reset
             ))
         }

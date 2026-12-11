@@ -434,6 +434,7 @@ struct QuotaWindow: Equatable, Identifiable {
     let id: String
     let label: String
     let remaining: Int
+    let remainingPercent: Double
     let reset: Date?
     let group: String?
     let shortTag: String
@@ -442,6 +443,7 @@ struct QuotaWindow: Equatable, Identifiable {
         id: String,
         label: String,
         remaining: Int,
+        remainingPercent: Double? = nil,
         reset: Date?,
         group: String? = nil,
         shortTag: String? = nil
@@ -449,6 +451,7 @@ struct QuotaWindow: Equatable, Identifiable {
         self.id = id
         self.label = label
         self.remaining = remaining
+        self.remainingPercent = remainingPercent ?? Double(remaining)
         self.reset = reset
         self.group = group
         self.shortTag = shortTag ?? Self.inferShortTag(from: label)
@@ -736,10 +739,12 @@ enum PulseAntigravityParser {
 
                 let periodLabel = formatWindowLabel(seconds: seconds)
                 let label = "\(displayName) \(periodLabel)剩余"
+                let exactPct = max(0.0, min(100.0, fraction * 100.0))
                 result.append(QuotaWindow(
                     id: "\(displayName)-\(bucketID)-\(seconds)",
                     label: label,
-                    remaining: Int((fraction * 100.0).rounded()),
+                    remaining: Int(exactPct.rounded()),
+                    remainingPercent: exactPct,
                     reset: resetDate,
                     group: displayName,
                     shortTag: formatShortTag(seconds: seconds)

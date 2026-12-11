@@ -86,7 +86,8 @@ struct UsageBubbleShape: Shape {
         let height = Double(rect.height)
         let r = 20.0
         let pw = 20.0
-        let half = 20.0
+        let maxHalf = max(0.0, (height - 2.0 * r) / 2.0)
+        let half = min(20.0, maxHalf)
         let isLeft = (side == .left)
         let x = isLeft ? pw : 0.0
         let w = max(r * 2.0, width - pw)
@@ -100,39 +101,38 @@ struct UsageBubbleShape: Shape {
             CGPoint(x: rect.minX + px, y: rect.minY + py)
         }
 
-        var body = Path()
-        body.move(to: pt(x + r, 0))
-        body.addLine(to: pt(x + w - r, 0))
-        let corners: [(Double, Double, Double)] = [
-            (x + w - r, r, -Double.pi / 2.0),
-            (x + w - r, height - r, 0.0),
-            (x + r, height - r, Double.pi / 2.0),
-            (x + r, r, Double.pi)
-        ]
-        for (cx, cy, start) in corners {
+        func appendCorner(_ path: inout Path, cx: Double, cy: Double, start: Double) {
             for i in 0...48 {
                 let a = start + (Double(i) / 48.0) * (Double.pi / 2.0)
                 let cv = cos(a), sv = sin(a)
                 let px = cx + r * (cv >= 0 ? 1.0 : -1.0) * sqrt(abs(cv))
                 let py = cy + r * (sv >= 0 ? 1.0 : -1.0) * sqrt(abs(sv))
-                body.addLine(to: pt(px, py))
+                path.addLine(to: pt(px, py))
             }
         }
+
+        func appendPointer(_ path: inout Path) {
+            guard half > 0.5 else { return }
+            path.addLine(to: pt(base, c - sweep))
+            path.addCurve(to: pt(tip, c),
+                          control1: pt(base + reach * 0.24, c - sweep * 0.44),
+                          control2: pt(base + reach * 0.55, c - sweep * 0.24))
+            path.addCurve(to: pt(base, c + sweep),
+                          control1: pt(base + reach * 0.55, c + sweep * 0.24),
+                          control2: pt(base + reach * 0.24, c + sweep * 0.44))
+        }
+
+        // 单一连续闭合轮廓，避免浅色描边时指针根部出现内部接缝。
+        var body = Path()
+        body.move(to: pt(x + r, 0))
+        body.addLine(to: pt(x + w - r, 0))
+        appendCorner(&body, cx: x + w - r, cy: r, start: -Double.pi / 2.0)
+        if !isLeft { appendPointer(&body) }
+        appendCorner(&body, cx: x + w - r, cy: height - r, start: 0.0)
+        appendCorner(&body, cx: x + r, cy: height - r, start: Double.pi / 2.0)
+        if isLeft { appendPointer(&body) }
+        appendCorner(&body, cx: x + r, cy: r, start: Double.pi)
         body.closeSubpath()
-
-        var pointer = Path()
-        pointer.move(to: pt(base, c - sweep))
-        pointer.addCurve(to: pt(tip, c),
-                         control1: pt(base + reach * 0.24, c - sweep * 0.44),
-                         control2: pt(base + reach * 0.55, c - sweep * 0.24))
-        pointer.addCurve(to: pt(base, c + sweep),
-                         control1: pt(base + reach * 0.55, c + sweep * 0.24),
-                         control2: pt(base + reach * 0.24, c + sweep * 0.44))
-        pointer.addLine(to: pt(base - reach * 0.08, c + sweep))
-        pointer.addLine(to: pt(base - reach * 0.08, c - sweep))
-        pointer.closeSubpath()
-
-        body.addPath(pointer)
         return body
     }
 }
@@ -307,22 +307,27 @@ struct KimiBrandGlyph: View {
 
     private static let svgImage: NSImage? = {
         let svg = """
-        <svg fill="#FFFFFF" fill-rule="evenodd" height="64" viewBox="0 0 24 24" width="64" xmlns="http://www.w3.org/2000/svg"><path d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z"/><path d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z"/></svg>
+        <svg fill="#FFFFFF" fill-rule="evenodd" height="64" viewBox="0 0 24 24" width="64" xmlns="http://www.w3.org/2000/svg"><path d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z"/></svg>
         """
         guard let data = svg.data(using: .utf8), let image = NSImage(data: data) else { return nil }
         image.isTemplate = true
         return image
     }()
 
+    var muted: Bool = false
+
     var body: some View {
         if let image = Self.svgImage {
-            Image(nsImage: image)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(tint)
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
+            ZStack {
+                Image(nsImage: image)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(tint)
+                KimiBrandDot(size: size, muted: muted)
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
         } else {
             Text("K")
                 .font(.system(size: size * 0.82, weight: .semibold, design: .rounded))
@@ -337,29 +342,56 @@ struct PulseAppBrandGlyph: View {
     let appID: PulseAppID
     var size: CGFloat = 16
     var muted: Bool = false
+    var inkColor: Color = PulseTokens.ink
+    var mutedColor: Color = PulseTokens.muted
+    var claudeTint: Color = PulseTokens.claude
+    var showBacking: Bool = false
+    var backingFill: Color = .clear
+    var backingStroke: Color = .clear
 
-    private var tint: Color { muted ? PulseTokens.muted : PulseTokens.ink }
+    private var tint: Color { muted ? mutedColor : inkColor }
 
-    var body: some View {
+    @ViewBuilder
+    private var glyphContent: some View {
         switch appID {
         case .codex:
             OpenAIBrandGlyph(size: size, tint: tint)
         case .cursor:
             CursorBrandGlyph(size: size, tint: tint)
         case .claude:
-            ClaudeBrandGlyph(size: size, tint: muted ? PulseTokens.muted : PulseTokens.claude)
+            ClaudeBrandGlyph(size: size, tint: muted ? mutedColor : claudeTint)
         case .grokBot:
             GrokBrandGlyph(size: size, tint: tint)
         case .kimi:
-            KimiBrandGlyph(size: size, tint: tint)
+            KimiBrandGlyph(size: size, tint: tint, muted: muted)
         case .antigravity:
             AntigravityBrandGlyph(size: size, muted: muted)
-        case .zcode, .doubaoWork, .workbuddy:
-            Text(verbatim: appID.brandMonogram)
-                .font(.system(size: max(12, size * 0.84), weight: .semibold, design: .rounded))
-                .foregroundStyle(tint)
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
+        case .zcode:
+            ZCodeBrandGlyph(size: size, muted: muted)
+        case .doubaoWork:
+            DoubaoBrandGlyph(size: size, muted: muted)
+        case .workbuddy:
+            WorkBuddyBrandGlyph(size: size, muted: muted)
+        }
+    }
+
+    var body: some View {
+        if showBacking && !muted {
+            let badgeSize = size + 5.0
+            ZStack {
+                Circle()
+                    .fill(backingFill)
+                    .overlay(
+                        Circle()
+                            .stroke(backingStroke, lineWidth: 0.75)
+                    )
+                    .frame(width: badgeSize, height: badgeSize)
+                glyphContent
+                    .scaleEffect(0.84)
+            }
+            .frame(width: badgeSize, height: badgeSize)
+        } else {
+            glyphContent
         }
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import ServiceManagement
+import UniformTypeIdentifiers
 import UserNotifications
 
 @MainActor
@@ -21,27 +22,71 @@ final class Dashboard: ObservableObject {
     @Published private(set) var floatingAlwaysOnTop: Bool
     @Published private(set) var floatingAutoDock: Bool
     @Published private(set) var floatingLivingMotion: Bool
+    @Published private(set) var floatingNetworkMonitor: Bool
     @Published private(set) var floatingAppsPerPage: Int
+    @Published private(set) var floatingSurfaceHex: String
+    @Published private(set) var openControlCenterOnLaunch: Bool
+    @Published private(set) var silentLoginLaunch: Bool
+    @Published private(set) var controlCenterTheme: ControlCenterTheme
+    @Published private(set) var floatingVisibilityMode: FloatingVisibilityMode
+    @Published private(set) var floatingDisplayMode: FloatingDisplayMode
+    @Published private(set) var preferredDisplayID: UInt32?
+    @Published private(set) var hotKeyConfig: HaloHotKeyConfig
+    @Published private(set) var focusProfile: FocusProfile
+    @Published private(set) var appLanguage: AppLanguage
+    @Published private(set) var onboardingCompletedVersion: Int
+    @Published private(set) var updateOutcome: HaloUpdateCheckOutcome = .idle
+    @Published private(set) var configTransferNotice: String?
+    @Published private(set) var networkHealth: NetworkHealthSnapshot = .initial
+    @Published private(set) var networkResetInProgress = false
+    @Published private(set) var networkResetNotice: String?
+    @Published private(set) var usageBilling: UsageBillingSnapshot = .empty
     @Published private(set) var celebratingApps: Set<PulseAppID> = []
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
     private let defaults: UserDefaults
     private lazy var center = UNUserNotificationCenter.current()
     private var timer: Timer?
+    private var lastUsageRefreshAt = Date.distantPast
     private var celebrationWorkItems: [PulseAppID: DispatchWorkItem] = [:]
+    private var networkResetNoticeClearWorkItem: DispatchWorkItem?
     private lazy var monitor = ReadOnlyMonitor { [weak self] event in self?.apply(event) }
     private lazy var multiApp = MultiAppQuotaCoordinator(
         defaults: defaults,
         onUpdate: { [weak self] updated in
-            self?.extraApps = updated
+            guard let self, self.extraApps != updated else { return }
+            let windowsChanged = self.extraApps.mapValues(\.windows) != updated.mapValues(\.windows)
+            self.extraApps = updated
+            self.recordQuotaHistoryNow()
+            if windowsChanged {
+                self.refreshUsageBilling(force: false)
+            }
         },
         onTelemetryUpdate: { [weak self] updated in
-            self?.extraTelemetry = updated
+            guard let self, self.extraTelemetry != updated else { return }
+            self.extraTelemetry = updated
         }
     )
+    private lazy var networkMonitor = NetworkHealthMonitor { [weak self] snapshot in
+        guard let self, self.networkHealth != snapshot else { return }
+        self.networkHealth = snapshot
+    }
+    private lazy var usageCollector = UsageBillingCollector { [weak self] snapshot in
+        DispatchQueue.main.async {
+            guard let self else { return }
+            if self.usageBilling != snapshot {
+                self.usageBilling = snapshot
+            }
+        }
+    }
     var onBadgeChange: ((Int?) -> Void)?
     var onFloatingSettingsChange: (() -> Void)?
     var onResetFloatingPosition: (() -> Void)?
+    var onOpenControlCenter: ((ControlCenterSection?) -> Void)?
+    var onOpenUsageForApp: ((PulseAppID?) -> Void)?
+    var onHotKeysChange: (() -> Void)?
+    var onOpenOnboarding: (() -> Void)?
+    private var configTransferNoticeClearWorkItem: DispatchWorkItem?
 
     /// 侧轨按用户自定义顺序（默认 9 应用顺序）展示当前已打开的受支持应用；若都未打开，保留 Codex 作为离线入口。
     var visibleApps: [PulseAppID] {
@@ -80,6 +125,136 @@ final class Dashboard: ObservableObject {
         return moveVisibleApp(id, toVisibleIndex: idx + offset)
     }
 
+    @discardableResult
+    func moveAppOrder(_ id: PulseAppID, by offset: Int) -> Bool {
+        guard let idx = appOrder.firstIndex(of: id) else { return false }
+        let target = idx + offset
+        guard target >= 0 && target < appOrder.count && target != idx else { return false }
+        var updated = appOrder
+        let moved = updated.remove(at: idx)
+        updated.insert(moved, at: target)
+        appOrder = updated
+        defaults.set(updated.map(\.rawValue), forKey: "pulseAppOrder")
+        return true
+    }
+
+    func openControlCenter(section: ControlCenterSection? = nil) {
+        onOpenControlCenter?(section)
+    }
+
+    func openUsageBilling(for appID: PulseAppID? = nil) {
+        if let onOpenUsageForApp {
+            onOpenUsageForApp(appID)
+        } else {
+            onOpenControlCenter?(.usage)
+        }
+    }
+
+    func allQuotaSnapshots() -> [PulseAppID: AppQuotaSnapshot] {
+        var map: [PulseAppID: AppQuotaSnapshot] = [:]
+        for id in PulseAppID.allCases {
+            map[id] = snapshot(for: id)
+        }
+        return map
+    }
+
+    func refreshUsageBilling(force: Bool = true) {
+        lastUsageRefreshAt = Date()
+        usageCollector.refreshAsync(quotaSnapshots: allQuotaSnapshots(), force: force)
+    }
+
+    func recordQuotaHistoryNow() {
+        usageCollector.recordQuotaSnapshots(allQuotaSnapshots())
+    }
+
+    func updatePricingRule(_ rule: ModelPriceRule) {
+        var next = usageCollector.currentRules()
+        if let idx = next.firstIndex(where: { $0.id == rule.id }) {
+            next[idx] = rule
+        } else {
+            next.append(rule)
+        }
+        usageCollector.updatePricingRules(next, quotaSnapshots: allQuotaSnapshots())
+    }
+
+    func addCustomPricingRule(
+        id rawID: String,
+        displayName: String,
+        provider: String,
+        input: Double,
+        cached: Double,
+        cacheWrite: Double,
+        output: Double
+    ) {
+        let normalized = ModelPricingEngine.normalizeKey(rawID)
+        guard !normalized.isEmpty else { return }
+        let rule = ModelPriceRule(
+            id: normalized,
+            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? normalized : displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            provider: provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "自定义" : provider.trimmingCharacters(in: .whitespacesAndNewlines),
+            inputPerMillion: max(0, input),
+            cachedInputPerMillion: max(0, cached),
+            cacheWritePerMillion: max(0, cacheWrite),
+            outputPerMillion: max(0, output),
+            isCustom: true
+        )
+        updatePricingRule(rule)
+    }
+
+    func deleteCustomPricingRule(id: String) {
+        guard id != "default" else { return }
+        let next = usageCollector.currentRules().filter { !($0.id == id && $0.isCustom) }
+        usageCollector.updatePricingRules(next, quotaSnapshots: allQuotaSnapshots())
+    }
+
+    func resetPricingRules() {
+        usageCollector.resetPricingRules(quotaSnapshots: allQuotaSnapshots())
+    }
+
+    func allAppUsageSummaries(range: UsageTimeRange = .sevenDays) -> [AppUsageSummary] {
+        if let cached = usageBilling.precomputedAppSummaries[range], !cached.isEmpty {
+            return appOrder.compactMap { cached[$0] }
+        }
+        return UsageBillingAggregator.buildAppSummaries(
+            snapshot: usageBilling,
+            quotaSnapshots: allQuotaSnapshots(),
+            appOrder: appOrder,
+            timeRange: range
+        )
+    }
+
+    func appUsageSummary(for id: PulseAppID, range: UsageTimeRange = .sevenDays) -> AppUsageSummary {
+        if let cached = usageBilling.precomputedAppSummaries[range]?[id] {
+            return cached
+        }
+        return AppUsageSummary(
+            id: id,
+            capability: id.usageCapability,
+            planLabel: usageBilling.detectedPlans[id],
+            hasLocalEvents: false,
+            requestCount: 0,
+            errorCount: 0,
+            uncachedInputTokens: 0,
+            cachedInputTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            estimatedCostUSD: 0,
+            cacheSavingsUSD: 0,
+            averageSpeedTps: nil,
+            windowAttributions: [],
+            quotaTrend: []
+        )
+    }
+
+    func usageOverviewMetrics(appFilter: PulseAppID?, range: UsageTimeRange) -> UsageOverviewMetrics {
+        let key = UsageBillingSnapshot.overviewCacheKey(appFilter: appFilter, range: range)
+        if let cached = usageBilling.precomputedOverview[key] {
+            return cached
+        }
+        return .empty
+    }
+
     func snapshot(for id: PulseAppID) -> AppQuotaSnapshot {
         if id == .codex {
             let state: AppQuotaState
@@ -90,7 +265,7 @@ final class Dashboard: ObservableObject {
             let now = Date()
             let windows: [QuotaWindow] = quota?.windows.compactMap { w in
                 if let reset = w.reset, reset <= now { return nil }
-                return QuotaWindow(id: w.id, label: w.label, remaining: w.remaining, reset: w.reset, shortTag: w.shortTag)
+                return QuotaWindow(id: w.id, label: w.label, remaining: w.remaining, remainingPercent: w.remainingPercent, reset: w.reset, shortTag: w.shortTag)
             } ?? []
             return AppQuotaSnapshot(
                 id: .codex,
@@ -178,6 +353,10 @@ final class Dashboard: ObservableObject {
         if let telemetry { extraTelemetry = telemetry }
     }
 
+    func applyNetworkHealth(_ snapshot: NetworkHealthSnapshot) {
+        networkHealth = snapshot
+    }
+
     private static func migrateLegacyPulseDefaultsIfNeeded(_ defaults: UserDefaults) {
         guard defaults === UserDefaults.standard,
               !defaults.bool(forKey: "halodockMigratedFromPulseV1"),
@@ -211,8 +390,29 @@ final class Dashboard: ObservableObject {
         // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
         floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
         floatingLivingMotion = defaults.object(forKey: "floatingLivingMotion") as? Bool ?? true
+        floatingNetworkMonitor = defaults.object(forKey: "floatingNetworkMonitor") as? Bool ?? true
         let savedPerPage = defaults.object(forKey: "floatingAppsPerPage") as? Int ?? FloatingPlacement.defaultAppsPerPage
         floatingAppsPerPage = FloatingPlacement.clampAppsPerPage(savedPerPage)
+        floatingSurfaceHex = FloatingRGBColor.normalizedHex(defaults.string(forKey: "floatingSurfaceHex"))
+        openControlCenterOnLaunch = defaults.object(forKey: "openControlCenterOnLaunch") as? Bool ?? true
+        silentLoginLaunch = defaults.object(forKey: "silentLoginLaunch") as? Bool ?? true
+        controlCenterTheme = defaults.string(forKey: "controlCenterTheme").flatMap(ControlCenterTheme.init(rawValue:)) ?? .dark
+        floatingVisibilityMode = defaults.string(forKey: "floatingVisibilityMode").flatMap(FloatingVisibilityMode.init(rawValue:)) ?? .alwaysShow
+        floatingDisplayMode = defaults.string(forKey: "floatingDisplayMode").flatMap(FloatingDisplayMode.init(rawValue:)) ?? .primaryScreen
+        if let rawDisplay = defaults.object(forKey: "floatingPreferredDisplayID") as? NSNumber {
+            preferredDisplayID = rawDisplay.uint32Value
+        } else {
+            preferredDisplayID = nil
+        }
+        if let rawHotKeys = defaults.data(forKey: "haloHotKeyConfig"),
+           let decoded = try? JSONDecoder().decode(HaloHotKeyConfig.self, from: rawHotKeys) {
+            hotKeyConfig = decoded
+        } else {
+            hotKeyConfig = .default
+        }
+        focusProfile = defaults.string(forKey: "haloFocusProfile").flatMap(FocusProfile.init(rawValue:)) ?? .standard
+        appLanguage = defaults.string(forKey: "haloAppLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .system
+        onboardingCompletedVersion = defaults.integer(forKey: "haloOnboardingCompletedVersion")
         var restoredGroups: [PulseAppID: String] = [:]
         for id in PulseAppID.allCases {
             if let saved = defaults.string(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)"), !saved.isEmpty {
@@ -227,6 +427,10 @@ final class Dashboard: ObservableObject {
         extraApps = multiApp.currentSnapshots()
         checkSettings()
         tick()
+        if floatingNetworkMonitor {
+            networkMonitor.start()
+        }
+        refreshUsageBilling(force: true)
         let clock = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             DispatchQueue.main.async { self?.tick() }
         }
@@ -237,15 +441,25 @@ final class Dashboard: ObservableObject {
         timer?.invalidate()
         for item in celebrationWorkItems.values { item.cancel() }
         celebrationWorkItems.removeAll()
+        networkResetNoticeClearWorkItem?.cancel()
+        networkResetNoticeClearWorkItem = nil
+        configTransferNoticeClearWorkItem?.cancel()
+        configTransferNoticeClearWorkItem = nil
         monitor.stop()
         multiApp.stop()
+        networkMonitor.stop()
     }
     func tick(force: Bool = false) {
         if let reset = quota?.reset, reset <= Date() { quota = nil; onBadgeChange?(nil) }
         let codexTarget = paused ? CodexTarget.paused : CodexInstallation.detect()
-        if case .running = codexTarget { codexRunning = true } else { codexRunning = false }
+        let nextCodexRunning: Bool
+        if case .running = codexTarget { nextCodexRunning = true } else { nextCodexRunning = false }
+        if codexRunning != nextCodexRunning { codexRunning = nextCodexRunning }
         monitor.tick(codexTarget, force: force)
         multiApp.tick(paused: paused, force: force)
+        if force || Date().timeIntervalSince(lastUsageRefreshAt) >= 60 {
+            refreshUsageBilling(force: force)
+        }
     }
 
     func refreshApp(_ id: PulseAppID) {
@@ -267,13 +481,20 @@ final class Dashboard: ObservableObject {
         switch event {
         case .unavailable(let message): clear(message)
         case .connected: connected = true; status = "Codex 已连接 · 只读"
-        case .quota(let value): quota = value; onBadgeChange?(value?.remaining)
+        case .quota(let value):
+            let changed = quota != value
+            quota = value
+            onBadgeChange?(value?.remaining)
+            recordQuotaHistoryNow()
+            if changed {
+                refreshUsageBilling(force: false)
+            }
         case .threads(let value):
             guard let value else { feed.reset(); cancelCelebration(for: .codex); return }
             let changed = feed.update(value)
             if value.contains(where: { $0.state == .attention }) {
                 cancelCelebration(for: .codex)
-            } else if changed.contains(where: { $0.state == .completed }) {
+            } else if !focusProfile.isMinimalFocus && changed.contains(where: { $0.state == .completed }) {
                 triggerCelebration(for: .codex)
             }
             if alerts { for task in changed { notify(task) } }
@@ -317,6 +538,347 @@ final class Dashboard: ObservableObject {
         defaults.set(floatingLivingMotion, forKey: "floatingLivingMotion")
     }
 
+    func toggleOpenControlCenterOnLaunch() {
+        openControlCenterOnLaunch.toggle()
+        defaults.set(openControlCenterOnLaunch, forKey: "openControlCenterOnLaunch")
+    }
+
+    func setSilentLoginLaunch(_ enabled: Bool) {
+        guard silentLoginLaunch != enabled else { return }
+        silentLoginLaunch = enabled
+        defaults.set(enabled, forKey: "silentLoginLaunch")
+    }
+
+    func toggleSilentLoginLaunch() {
+        setSilentLoginLaunch(!silentLoginLaunch)
+    }
+
+    func setFloatingVisibilityMode(_ mode: FloatingVisibilityMode) {
+        guard floatingVisibilityMode != mode else { return }
+        floatingVisibilityMode = mode
+        defaults.set(mode.rawValue, forKey: "floatingVisibilityMode")
+        onFloatingSettingsChange?()
+    }
+
+    func setFloatingDisplayMode(_ mode: FloatingDisplayMode) {
+        guard floatingDisplayMode != mode else { return }
+        floatingDisplayMode = mode
+        defaults.set(mode.rawValue, forKey: "floatingDisplayMode")
+        onFloatingSettingsChange?()
+    }
+
+    func setPreferredDisplayID(_ displayID: UInt32?) {
+        guard preferredDisplayID != displayID else { return }
+        preferredDisplayID = displayID
+        if let displayID {
+            defaults.set(NSNumber(value: displayID), forKey: "floatingPreferredDisplayID")
+        } else {
+            defaults.removeObject(forKey: "floatingPreferredDisplayID")
+        }
+        onFloatingSettingsChange?()
+    }
+
+    func setHotKeysEnabled(_ enabled: Bool) {
+        var next = hotKeyConfig
+        next.enabled = enabled
+        updateHotKeyConfig(next)
+    }
+
+    func updateHotKeyConfig(_ config: HaloHotKeyConfig) {
+        guard hotKeyConfig != config else { return }
+        hotKeyConfig = config
+        if let data = try? JSONEncoder().encode(config) {
+            defaults.set(data, forKey: "haloHotKeyConfig")
+        }
+        onHotKeysChange?()
+    }
+
+    func setFocusProfile(_ profile: FocusProfile) {
+        guard focusProfile != profile else { return }
+        focusProfile = profile
+        defaults.set(profile.rawValue, forKey: "haloFocusProfile")
+        if profile.isMinimalFocus {
+            for id in Array(celebratingApps) { cancelCelebration(for: id) }
+        }
+        onFloatingSettingsChange?()
+    }
+
+    func setAppLanguage(_ language: AppLanguage) {
+        guard appLanguage != language else { return }
+        appLanguage = language
+        defaults.set(language.rawValue, forKey: "haloAppLanguage")
+        onFloatingSettingsChange?()
+    }
+
+    var hasExistingUserPreferences: Bool {
+        let probeKeys = [
+            "floatingSurfaceHex",
+            "floatingAppsPerPage",
+            "pulseAppOrder",
+            "controlCenterTheme",
+            "floatingAutoDock",
+            "floatingNetworkMonitor",
+            "halodockMigratedFromPulseV1"
+        ]
+        return probeKeys.contains(where: { defaults.object(forKey: $0) != nil })
+    }
+
+    func shouldPresentOnboardingOnLaunch(isSelfTest: Bool = false) -> Bool {
+        HaloLaunchPolicy.shouldPresentOnboarding(
+            completedVersion: onboardingCompletedVersion,
+            hasExistingUserPreferences: hasExistingUserPreferences,
+            isSelfTest: isSelfTest
+        )
+    }
+
+    func markOnboardingCompleted() {
+        onboardingCompletedVersion = HaloLaunchPolicy.currentOnboardingVersion
+        defaults.set(onboardingCompletedVersion, forKey: "haloOnboardingCompletedVersion")
+    }
+
+    func jumpToPriorityTaskOrOpenTasks() {
+        if let rows = feed.rows {
+            if let attention = rows.first(where: { $0.state == .attention }) {
+                open(attention.id)
+                return
+            }
+            if let completed = rows.first(where: { $0.state == .completed }) {
+                open(completed.id)
+                return
+            }
+        }
+        onOpenControlCenter?(.tasks)
+    }
+
+    func checkForUpdates() {
+        if case .checking = updateOutcome { return }
+        if case .downloading = updateOutcome { return }
+        updateOutcome = .checking
+        HaloUpdateService.checkForUpdates { [weak self] outcome in
+            DispatchQueue.main.async {
+                self?.updateOutcome = outcome
+            }
+        }
+    }
+
+    func downloadAvailableUpdate() {
+        guard case .available(let info) = updateOutcome else { return }
+        updateOutcome = .downloading(version: info.version)
+        HaloUpdateService.downloadAndVerifyDMG(info: info) { [weak self] outcome in
+            DispatchQueue.main.async {
+                self?.updateOutcome = outcome
+                if case .downloadedAndVerified(let fileURL, _) = outcome {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+            }
+        }
+    }
+
+    func makeConfigBackup() -> HaloConfigBackup {
+        var pinned: [String: String] = [:]
+        for (k, v) in pinnedQuotaGroups {
+            pinned[k.rawValue] = v
+        }
+        return HaloConfigBackup(
+            appVersion: HaloUpdateService.currentAppVersion,
+            controlCenterTheme: controlCenterTheme.rawValue,
+            floatingSurfaceHex: floatingSurfaceHex,
+            appLanguage: appLanguage.rawValue,
+            floatingVisible: floatingVisible,
+            floatingAlwaysOnTop: floatingAlwaysOnTop,
+            floatingAutoDock: floatingAutoDock,
+            floatingLivingMotion: floatingLivingMotion,
+            floatingNetworkMonitor: floatingNetworkMonitor,
+            floatingAppsPerPage: floatingAppsPerPage,
+            floatingVisibilityMode: floatingVisibilityMode.rawValue,
+            floatingDisplayMode: floatingDisplayMode.rawValue,
+            preferredDisplayID: preferredDisplayID,
+            openControlCenterOnLaunch: openControlCenterOnLaunch,
+            silentLoginLaunch: silentLoginLaunch,
+            alerts: alerts,
+            focusProfile: focusProfile.rawValue,
+            hotKeys: hotKeyConfig,
+            appOrder: appOrder.map(\.rawValue),
+            pinnedQuotaGroups: pinned
+        )
+    }
+
+    func applyConfigBackup(_ backup: HaloConfigBackup) {
+        if let theme = ControlCenterTheme(rawValue: backup.controlCenterTheme) {
+            setControlCenterTheme(theme)
+        }
+        setFloatingSurfaceHex(backup.floatingSurfaceHex)
+        if let lang = AppLanguage(rawValue: backup.appLanguage) {
+            setAppLanguage(lang)
+        }
+        if floatingVisible != backup.floatingVisible { toggleFloatingVisible() }
+        if floatingAlwaysOnTop != backup.floatingAlwaysOnTop { toggleFloatingAlwaysOnTop() }
+        if floatingAutoDock != backup.floatingAutoDock { toggleFloatingAutoDock() }
+        if floatingLivingMotion != backup.floatingLivingMotion { toggleFloatingLivingMotion() }
+        if floatingNetworkMonitor != backup.floatingNetworkMonitor { toggleFloatingNetworkMonitor() }
+        setFloatingAppsPerPage(backup.floatingAppsPerPage)
+        if let vis = FloatingVisibilityMode(rawValue: backup.floatingVisibilityMode) {
+            setFloatingVisibilityMode(vis)
+        }
+        if let disp = FloatingDisplayMode(rawValue: backup.floatingDisplayMode) {
+            setFloatingDisplayMode(disp)
+        }
+        setPreferredDisplayID(backup.preferredDisplayID)
+        if openControlCenterOnLaunch != backup.openControlCenterOnLaunch {
+            toggleOpenControlCenterOnLaunch()
+        }
+        setSilentLoginLaunch(backup.silentLoginLaunch)
+        if let profile = FocusProfile(rawValue: backup.focusProfile) {
+            setFocusProfile(profile)
+        }
+        updateHotKeyConfig(backup.hotKeys)
+
+        let normalizedOrder = PulseAppOrdering.normalize(backup.appOrder)
+        appOrder = normalizedOrder
+        defaults.set(normalizedOrder.map(\.rawValue), forKey: "pulseAppOrder")
+
+        var restoredGroups: [PulseAppID: String] = [:]
+        for id in PulseAppID.allCases {
+            if let group = backup.pinnedQuotaGroups[id.rawValue], !group.isEmpty {
+                restoredGroups[id] = group
+                defaults.set(group, forKey: "pulsePinnedQuotaGroup.\(id.rawValue)")
+            } else {
+                defaults.removeObject(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)")
+            }
+        }
+        pinnedQuotaGroups = restoredGroups
+        onFloatingSettingsChange?()
+    }
+
+    func exportConfigBackupWithPanel() {
+        let panel = NSSavePanel()
+        panel.title = HaloI18n.text("导出 HaloDock 配置文件（已自动剔除凭据）", en: "Export HaloDock Config (Credentials Excluded)", language: appLanguage)
+        panel.nameFieldStringValue = "halodock-config-v\(HaloUpdateService.currentAppVersion).json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try makeConfigBackup().encodedJSON()
+            guard !HaloConfigBackup.containsForbiddenSecretKeys(in: data) else {
+                setConfigTransferNotice(HaloI18n.text("检测到敏感字段，已中止导出", en: "Aborted export due to secret key guard", language: appLanguage))
+                return
+            }
+            try data.write(to: url, options: .atomic)
+            setConfigTransferNotice(HaloI18n.text("已导出配置到 \(url.lastPathComponent)", en: "Exported config to \(url.lastPathComponent)", language: appLanguage))
+        } catch {
+            setConfigTransferNotice(HaloI18n.text("导出失败：\(error.localizedDescription)", en: "Export failed: \(error.localizedDescription)", language: appLanguage))
+        }
+    }
+
+    func importConfigBackupWithPanel() {
+        let panel = NSOpenPanel()
+        panel.title = HaloI18n.text("选择 HaloDock 配置文件进行导入", en: "Choose HaloDock Config JSON to Import", language: appLanguage)
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let incoming = try Data(contentsOf: url)
+            let decoded = try HaloConfigBackup.decode(from: incoming)
+            // 导入前自动保存一份当前配置到本机 backups 目录，确保随时可回滚
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            let backupDir = appSupport.appendingPathComponent("HaloDock/backups", isDirectory: true)
+            try? FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            if let preData = try? makeConfigBackup().encodedJSON() {
+                try? preData.write(to: backupDir.appendingPathComponent("pre-import-\(stamp).json"), options: .atomic)
+            }
+            applyConfigBackup(decoded)
+            setConfigTransferNotice(HaloI18n.text("已导入配置并自动备份旧设置", en: "Imported config (previous settings auto-backed up)", language: appLanguage))
+        } catch {
+            setConfigTransferNotice(HaloI18n.text("导入失败：\(error.localizedDescription)", en: "Import failed: \(error.localizedDescription)", language: appLanguage))
+        }
+    }
+
+    private func setConfigTransferNotice(_ message: String) {
+        configTransferNotice = message
+        configTransferNoticeClearWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.configTransferNotice = nil
+            self?.configTransferNoticeClearWorkItem = nil
+        }
+        configTransferNoticeClearWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0, execute: item)
+    }
+
+    func setControlCenterTheme(_ theme: ControlCenterTheme) {
+        guard controlCenterTheme != theme else { return }
+        controlCenterTheme = theme
+        defaults.set(theme.rawValue, forKey: "controlCenterTheme")
+    }
+
+    func toggleControlCenterTheme() {
+        setControlCenterTheme(controlCenterTheme.nextTheme)
+    }
+
+    func toggleFloatingNetworkMonitor() {
+        floatingNetworkMonitor.toggle()
+        defaults.set(floatingNetworkMonitor, forKey: "floatingNetworkMonitor")
+        if floatingNetworkMonitor {
+            networkHealth = .initial
+            networkMonitor.start()
+        } else {
+            networkMonitor.stop()
+        }
+        onFloatingSettingsChange?()
+    }
+
+    func refreshNetworkHealth() {
+        guard floatingNetworkMonitor else { return }
+        networkMonitor.probeNow()
+    }
+
+    func openNetworkHistoryFolder() {
+        let dir = NetworkHistoryStore.defaultDirectory()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    func triggerOfflineNetworkReset() {
+        guard !networkResetInProgress else { return }
+        networkResetInProgress = true
+        networkResetNoticeClearWorkItem?.cancel()
+        networkResetNoticeClearWorkItem = nil
+        networkResetNotice = nil
+
+        NetworkRecoveryRunner.confirmAndRun { [weak self] outcome in
+            guard let self else { return }
+            self.networkResetInProgress = false
+            switch outcome {
+            case .succeeded(let message):
+                self.setNetworkResetNotice(message, clearAfter: 12.0)
+                if self.floatingNetworkMonitor {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                        self?.networkMonitor.probeNow()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                        self?.networkMonitor.probeNow()
+                    }
+                }
+            case .cancelled:
+                self.setNetworkResetNotice("已取消离线复位", clearAfter: 5.0)
+            case .failed(let message):
+                self.setNetworkResetNotice(message, clearAfter: 12.0)
+            }
+        }
+    }
+
+    private func setNetworkResetNotice(_ message: String, clearAfter seconds: TimeInterval) {
+        networkResetNotice = message
+        networkResetNoticeClearWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.networkResetNotice = nil
+            self?.networkResetNoticeClearWorkItem = nil
+        }
+        networkResetNoticeClearWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
     func setFloatingAppsPerPage(_ count: Int) {
         let clamped = FloatingPlacement.clampAppsPerPage(count)
         guard clamped != floatingAppsPerPage else { return }
@@ -327,6 +889,22 @@ final class Dashboard: ObservableObject {
 
     func adjustFloatingAppsPerPage(by delta: Int) {
         setFloatingAppsPerPage(floatingAppsPerPage + delta)
+    }
+
+    var floatingTheme: FloatingSurfaceTheme {
+        FloatingSurfaceTheme(hex: floatingSurfaceHex)
+    }
+
+    func setFloatingSurfaceHex(_ raw: String) {
+        let normalized = FloatingRGBColor.normalizedHex(raw)
+        guard normalized != floatingSurfaceHex else { return }
+        floatingSurfaceHex = normalized
+        defaults.set(normalized, forKey: "floatingSurfaceHex")
+        onFloatingSettingsChange?()
+    }
+
+    func resetFloatingSurfaceColor() {
+        setFloatingSurfaceHex(FloatingRGBColor.defaultBlack.hexString)
     }
 
     func requestResetFloatingPosition() {
@@ -381,8 +959,10 @@ final class Dashboard: ObservableObject {
 
     private func notify(_ task: CompanionThread) {
         let content = UNMutableNotificationContent()
-        content.title = task.state == .attention ? "Codex 需要你处理" : "Codex 任务已完成"
-        content.body = task.title
+        content.title = task.state == .attention
+            ? HaloI18n.text("Codex 需要你处理", en: "Codex Needs Attention", language: appLanguage)
+            : HaloI18n.text("Codex 任务已完成", en: "Codex Task Completed", language: appLanguage)
+        content.body = focusProfile.maskedTaskTitle(task.title, language: appLanguage)
         content.userInfo = ["threadID": task.id.uuidString.lowercased()]
         center.add(UNNotificationRequest(identifier: "thread-" + task.id.uuidString, content: content, trigger: nil)) { [weak self] error in
             if error != nil { DispatchQueue.main.async { self?.note = "系统未能投递通知；可检查通知设置。" } }

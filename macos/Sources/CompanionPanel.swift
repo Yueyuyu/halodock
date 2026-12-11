@@ -181,10 +181,15 @@ private struct CompanionPanelView: View {
                     }
                 }
                 Spacer()
+                Button { model.openControlCenter() } label: { Image(systemName: "macwindow") }
+                    .buttonStyle(.borderless).help("打开 HaloDock 控制中心").accessibilityLabel("打开 HaloDock 控制中心")
                 Button { model.tick(force: true) } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless).disabled(model.paused).help("立即刷新").accessibilityLabel("立即刷新")
                 Menu {
+                    Button("打开 HaloDock 控制中心") { model.openControlCenter() }
+                    Divider()
                     Button(model.floatingVisible ? "隐藏桌面浮窗" : "显示桌面浮窗", action: model.toggleFloatingVisible)
+                    Button(model.floatingNetworkMonitor ? "关闭网络连通性监测" : "开启网络连通性监测", action: model.toggleFloatingNetworkMonitor)
                     Button(model.floatingAutoDock ? "关闭自动贴边" : "开启自动贴边", action: model.toggleFloatingAutoDock)
                     Button(model.floatingLivingMotion ? "关闭图标动效" : "开启图标动效", action: model.toggleFloatingLivingMotion)
                     Menu("每页数量（\(model.floatingAppsPerPage) 个）") {

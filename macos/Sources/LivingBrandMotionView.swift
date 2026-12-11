@@ -9,6 +9,16 @@ struct PulseLivingBrandMarkView: View {
     let speedTps: Double?
     let motionEnabled: Bool
     let isWindowActive: Bool
+    var inkColor: Color = PulseTokens.ink
+    var mutedColor: Color = PulseTokens.muted
+    var claudeTint: Color = PulseTokens.claude
+    var showBacking: Bool = false
+    var backingFill: Color = .clear
+    var backingStroke: Color = .clear
+    var accentGreen: Color = PulseTokens.green
+    var accentAmber: Color = PulseTokens.amber
+    var accentCyan: Color = Color(red: 0.29, green: 0.61, blue: 1.0)
+    var isLightSurface: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
@@ -35,12 +45,27 @@ struct PulseLivingBrandMarkView: View {
                     LivingMarkBackdropCanvas(
                         appID: appID,
                         frame: frame,
-                        time: now
+                        time: now,
+                        inkColor: inkColor,
+                        accentGreen: accentGreen,
+                        accentAmber: accentAmber,
+                        accentCyan: accentCyan,
+                        isLightSurface: isLightSurface
                     )
                     .frame(width: containerSize, height: containerSize)
                 }
 
-                PulseAppBrandGlyph(appID: appID, size: glyphSize, muted: mood == .offline)
+                PulseAppBrandGlyph(
+                    appID: appID,
+                    size: glyphSize,
+                    muted: mood == .offline,
+                    inkColor: inkColor,
+                    mutedColor: mutedColor,
+                    claudeTint: claudeTint,
+                    showBacking: showBacking,
+                    backingFill: backingFill,
+                    backingStroke: backingStroke
+                )
                     .opacity(frame.opacity)
                     .scaleEffect(x: CGFloat(frame.scaleX), y: CGFloat(frame.scaleY))
                     .rotationEffect(.degrees(frame.rotationDegrees))
@@ -52,7 +77,9 @@ struct PulseLivingBrandMarkView: View {
                         frame: frame,
                         glyphSize: glyphSize,
                         time: now,
-                        animated: effectiveMotion
+                        animated: effectiveMotion,
+                        inkColor: inkColor,
+                        accentGreen: accentGreen
                     )
                     .frame(width: containerSize, height: containerSize)
                 }
@@ -68,6 +95,9 @@ struct PulseOuterAttentionDot: View {
     let isDual: Bool
     let motionEnabled: Bool
     let isWindowActive: Bool
+    var cutoutColor: Color = PulseTokens.surface
+    var accentColor: Color = PulseTokens.amber
+    var inkColor: Color = PulseTokens.ink
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
@@ -85,13 +115,13 @@ struct PulseOuterAttentionDot: View {
 
             ZStack {
                 Circle()
-                    .fill(PulseTokens.amber.opacity(0.24 + wave * 0.24))
+                    .fill(accentColor.opacity(0.24 + wave * 0.24))
                     .frame(width: dotSize * 2.15, height: dotSize * 2.15)
                 Circle()
-                    .fill(PulseTokens.surface)
+                    .fill(cutoutColor)
                     .frame(width: dotSize + 3.0, height: dotSize + 3.0)
                 Circle()
-                    .fill(PulseTokens.amber)
+                    .fill(accentColor)
                     .frame(width: dotSize, height: dotSize)
             }
             .offset(x: coord, y: -coord)
@@ -105,6 +135,11 @@ private struct LivingMarkBackdropCanvas: View {
     let appID: PulseAppID
     let frame: PulseBrandMotionFrame
     let time: TimeInterval
+    var inkColor: Color = PulseTokens.ink
+    var accentGreen: Color = PulseTokens.green
+    var accentAmber: Color = PulseTokens.amber
+    var accentCyan: Color = Color(red: 0.29, green: 0.61, blue: 1.0)
+    var isLightSurface: Bool = false
 
     var body: some View {
         Canvas { context, size in
@@ -121,9 +156,11 @@ private struct LivingMarkBackdropCanvas: View {
     private func drawBloom(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
         guard frame.whiteBloomAlpha > 0.01 else { return }
         let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2.0, height: radius * 2.0)
+        let bloomBase = isLightSurface ? accentCyan : Color.white
+        let bloomStrength = isLightSurface ? (frame.whiteBloomAlpha * 0.55) : frame.whiteBloomAlpha
         let grad = Gradient(colors: [
-            Color.white.opacity(frame.whiteBloomAlpha),
-            Color.white.opacity(0.0)
+            bloomBase.opacity(bloomStrength),
+            bloomBase.opacity(0.0)
         ])
         context.fill(
             Path(ellipseIn: rect),
@@ -136,8 +173,7 @@ private struct LivingMarkBackdropCanvas: View {
         let glowCenter = CGPoint(x: center.x, y: center.y + radius * 0.35)
         let glowR: CGFloat = radius * 0.72
         let rect = CGRect(x: glowCenter.x - glowR, y: glowCenter.y - glowR, width: glowR * 2.0, height: glowR * 2.0)
-        let skyBlue = Color(red: 0.29, green: 0.61, blue: 1.0)
-        let grad = Gradient(colors: [skyBlue.opacity(frame.thrustGlowAlpha), skyBlue.opacity(0.0)])
+        let grad = Gradient(colors: [accentCyan.opacity(frame.thrustGlowAlpha), accentCyan.opacity(0.0)])
         context.fill(
             Path(ellipseIn: rect),
             with: .radialGradient(grad, center: glowCenter, startRadius: 1.0, endRadius: glowR)
@@ -148,8 +184,6 @@ private struct LivingMarkBackdropCanvas: View {
         guard frame.showWorkingSparks else { return }
         let count = 3
         let cycle: Double = max(0.55, 1.25 / frame.energy)
-        let skyBlue = Color(red: 0.29, green: 0.61, blue: 1.0)
-        let warmGold = Color(red: 1.0, green: 0.72, blue: 0.44)
 
         for i in 0..<count {
             let phaseBase: Double = time / cycle + Double(i) / Double(count)
@@ -165,13 +199,13 @@ private struct LivingMarkBackdropCanvas: View {
                 let drift: CGFloat = CGFloat(sin(time * 3.0 + Double(i)))
                 px = center.x + lane + drift
                 py = center.y + radius * 0.45 - CGFloat(ph) * radius * 1.15
-                sparkColor = (i % 2 == 0) ? skyBlue : PulseTokens.green
+                sparkColor = (i % 2 == 0) ? accentCyan : accentGreen
             } else {
                 let angle: Double = Double(i) * (2.0 * Double.pi / Double(count)) + time * 0.9
                 let dist: CGFloat = radius * (0.42 + CGFloat(ph) * 0.48)
                 px = center.x + CGFloat(cos(angle)) * dist
                 py = center.y + CGFloat(sin(angle)) * dist
-                sparkColor = (appID == .claude) ? warmGold : PulseTokens.green
+                sparkColor = (appID == .claude) ? accentAmber : accentGreen
             }
 
             let dotRect = CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0)
@@ -182,10 +216,10 @@ private struct LivingMarkBackdropCanvas: View {
     private func drawCelebrationStars(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat) {
         guard frame.showCelebrationStars else { return }
         let palette: [Color] = [
-            PulseTokens.green,
-            Color(red: 1.0, green: 0.89, blue: 0.37),
-            Color(red: 0.35, green: 0.66, blue: 1.0),
-            Color.white
+            accentGreen,
+            accentAmber,
+            accentCyan,
+            inkColor
         ]
         let count = 6
 
@@ -225,6 +259,8 @@ private struct LivingMarkForegroundCanvas: View {
     let glyphSize: CGFloat
     let time: TimeInterval
     let animated: Bool
+    var inkColor: Color = PulseTokens.ink
+    var accentGreen: Color = PulseTokens.green
 
     var body: some View {
         Canvas { context, size in
@@ -244,7 +280,7 @@ private struct LivingMarkForegroundCanvas: View {
         let st: CGFloat = CGFloat(sin(-0.61))
         let px: CGFloat = center.x + lx * ct - ly * st
         let py: CGFloat = center.y + lx * st + ly * ct
-        let cometColor: Color = (mood == .working || mood == .celebrating) ? PulseTokens.green : Color.white
+        let cometColor: Color = (mood == .working || mood == .celebrating) ? accentGreen : inkColor
         let alpha: Double = (mood == .idle) ? 0.48 : 0.96
         let dotR: CGFloat = max(1.15, glyphSize * 0.085)
         let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2.0, height: dotR * 2.0)
@@ -267,7 +303,7 @@ private struct LivingMarkForegroundCanvas: View {
             let py: CGFloat = center.y - radius * (0.76 + CGFloat(i) * 0.12)
             let dotR: CGFloat = max(1.0, glyphSize * (0.068 + CGFloat(i) * 0.012))
             let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2.0, height: dotR * 2.0)
-            context.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)))
+            context.fill(Path(ellipseIn: rect), with: .color(inkColor.opacity(alpha)))
         }
     }
 }
