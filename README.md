@@ -43,6 +43,9 @@
 | **双环多周期额度** | 自动区分 `5h + 周` 双同心环与单环账号；Antigravity 自动聚焦瓶颈模型组，也支持手动固定。 |
 | **外轨 `tok/s` 与遥测** | 外轨直出完整速率单位，展开气泡可查看均值、峰值、趋势折线、上下文占比与缓存命中率。 |
 | **9 应用双端对齐** | Windows 与 macOS 同步对齐 Codex、Antigravity、Cursor、Claude、Grok Bot 等 9 款应用，关闭即隐藏。 |
+| **多 AI 统一额度与账单** | 内置只读控制中心（浮窗底部 1-Click 直达），提供 `额度 / 概览 / 请求事件 / 错误事件 / 价格` 5 子页，纯本地离线聚合日志并区分满周期预估与实耗（不新增私有云端请求；macOS 已实测，Windows 待实机验证）。 |
+| **四层自适应色彩主题** | 控制中心支持「暗版 / 亮版 / 跟随浮窗」，浮窗支持 6 预设色与自由取色，按 WCAG 实时求解对比度、语义色撞色避让并为彩色品牌标自动加圆托。 |
+| **全屏避让、热键与隐私** | 支持全屏自动避让（macOS 兼容刘海屏 `AXFullScreen`）、多显示器策略、免权限全局快捷键（`⌥H / ⌥P / ⌥N`，Windows `Alt+H/P/N` 待实机验证）、专注/演示隐私脱敏、中/英双语、登录静默自启、3 步首次引导、配置 JSON 迁移与 GitHub SHA-256 更新器。 |
 | **100% 只读免密** | 零注入、不读对话正文、不耗额度；本机隔离加密存储凭据，macOS 升级不再弹出钥匙串密码窗。 |
 
 ---
@@ -116,8 +119,14 @@ Windows 与 macOS 公开版现已实现 9 款应用全量对齐，并严格如�
 # macOS：运行核心业务与只读遥测单元测试
 bash macos/test.sh
 
-# macOS：构建并挂载验证通用 DMG（需完整 Xcode）
+# macOS（可选）：生成一次本地自签开发证书，避免重编丢失 AXFullScreen 辅助权限
+bash macos/setup-dev-cert.sh
+
+# macOS：构建并挂载验证通用 DMG（需 Xcode 或 Command Line Tools）
 bash macos/build-dmg.sh ./dist
+
+# macOS（可选）：按 VERSION 与 DMG 哈希生成 Homebrew Cask 配方
+bash macos/generate-homebrew-cask.sh
 ```
 
 ```powershell

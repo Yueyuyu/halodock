@@ -79,3 +79,10 @@ Get-FileHash .\bin\pulse-webview-preview\PulseWebPreview.exe -Algorithm SHA256
 - 左下角胶囊挡住 Codex 按钮：检查 `src/CodexWindowTracker.cs` 与真实窗口定位；默认 Pulse 不依赖该区域。
 - 白色任务灯阴影/边缘：检查 `LayeredWindowRenderer`，不恢复 `CS_DROPSHADOW` 或硬裁切；不能把该规则套到 Pulse 的可见区域穿透实现上。
 - 旧版重建使用 `.\install.ps1 -Legacy`，且不能有活动 Pulse 安装记录；`.\repair.ps1` 默认会升级到 Pulse。
+
+## 控制中心、全屏避让与配置迁移排查（Unreleased · macOS 已实测 / Windows 待实机验证）
+
+- **全屏视频或写代码时浮窗没有自动隐身**：进入「浮窗与偏好 → 窗口、热键与专注」，确认已将可见性切为「全屏自动避让」；在 macOS 刘海屏机型上，原生全屏空间依赖 `AXFullScreen` 属性，若从源码反复重编导致辅助功能权限失效，请先运行一次 `bash macos/setup-dev-cert.sh` 再重打 DMG。
+- **金额显示为 `$••••` 或任务标题显示为「已隐藏」**：检查控制中心顶栏是否处于「演示隐私」模式，点击顶栏琥珀色「演示隐私」药丸即可一键恢复标准视图。
+- **导入配置 JSON 后想回退旧设置**：导入前程序已自动把原设置备份到本机 `backups` 目录（macOS 为 `~/Library/Application Support/HaloDock/backups/`，Windows 为 `%LOCALAPPDATA%\CodexQuotaOverlay\backups\`），直接再次「导入迁移」选回 `pre-import-*.json` 即可；导出包默认剔除一切令牌与凭据，跨机迁移后第三方网页授权需按需重新登录。
+- **账单里个别本地日志未统计或统计偏少**：HaloDock 严格以只读方式解析本机数值日志（WAL 数据库无写权限时不创建 `-shm`），可点击账单页右上角「重扫本地日志」触发全量只读重算；未授权或仅窗口识别的应用无本地 Token 日志，仅展示额度快照属预期行为。

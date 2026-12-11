@@ -49,6 +49,10 @@ shasum -a 256 HaloDock-1.3.1-macOS-universal.dmg
 2. 打开已登录的桌面端 AI 应用（Codex、Antigravity、Cursor、Claude、Grok Bot 等），桌面边缘会自动出现纯黑悬浮轨，也可在顶部菜单栏切换查看。双周期应用（如 Antigravity、Codex Plus、Claude、Cursor）自动显示双同心环与 `5h / 周` 两行占比，支持长按图标 `0.35s` 跨页上下拖拽排序与自定义每页显示数量（1–9 个）；Codex 与 Antigravity 自动显示实时与最近一次的只读 `tok/s` 输出速率、上下文占比与缓存命中率；Cursor、Claude、Grok Bot 经你主动点击「使用官方网页登录」授权后只读查询，凭据采用当前用户 `0700`/`0600` 私有目录 + `CryptoKit` AES-GCM 密封存储（不再反复弹出钥匙串密码窗），随时可停止读取并清除。
 3. 需要提醒时在 HaloDock 中启用通知，并在「系统设置 → 通知」允许提示。任务行可打开原 Codex 对话。Mac 端不要求输入 Codex 密码，也不提取第三方桌面应用会话。
 4. 更新前先从菜单栏退出 HaloDock，再用新版 DMG 替换同名 .app。卸载时退出应用，将「应用程序」内的 HaloDock 移到废纸篓。两端设置独立，不建议跨系统直接复制个人配置。
+5. **（Unreleased 增量能力，macOS 已实测）**：
+   - 应用内「浮窗与偏好 → 启动、备份与更新」支持按需点击检查 GitHub Releases 新版本（下载 DMG 时自动核对 `SHA256SUMS.txt`）以及一键导出/导入脱敏配置 JSON（导入前自动备份旧配置至 `~/Library/Application Support/HaloDock/backups/`）；
+   - 从源码自建且需要使用全屏避让（`AXFullScreen`）时，可先运行一次 `bash macos/setup-dev-cert.sh` 生成本地自签证书 `HaloDock Dev`，后续 `bash macos/build-dmg.sh ./dist` 会自动复用该证书，避免重编后权限失效；
+   - 本地与发版流配套提供 `bash macos/generate-homebrew-cask.sh` 生成 [`packaging/homebrew/Casks/halodock.rb`](../packaging/homebrew/Casks/halodock.rb) Homebrew Cask 配方（发版附带资产后可通过 Cask 安装）。
 
 ## 仍然看不到额度？
 

@@ -99,3 +99,11 @@ Pulse 原图标、64px 黑色侧轨、配色和动作由 Lab 共享 renderer 提
 | 移动/删除源码目录 | 无 | 已部署副本继续运行；更新需重新取得源码与依赖 |
 
 旧 WinForms 的 Quiet Workspace 视觉记录见 [旧版说明](legacy-quiet-workspace.md) 和 [design-qa.md](../design-qa.md)，不作为 Pulse 当前呈现的验收证明。
+
+## 控制中心、账单聚合与 macOS 原生模块补充（Unreleased）
+
+在不改变上述只读与进程隔离边界的前提下，控制中心与平台体验新增如下模块（macOS 端已编译并通过单测、离屏审图与后台 GUI 验收；Windows 端对应扩展已同步写入 `prototypes/pulse-desktop/webview/` 与 `src/UsageBillingEngine.cs` 并通过 C# 5.0 / JS 静态校验，**待 Windows 真机编译与实机运行验证**）：
+
+- **只读账单与 WAL 容错**：macOS 位于 `macos/Sources/UsageBillingModel.swift`、`macos/Sources/UsageBillingCollector.swift`（对无 `-shm` 的 WAL SQLite 优先 `?mode=ro&immutable=1`，含 `-wal` 时走临时只读副本兜底，零写侧边文件）；Windows 对应 `src/UsageBillingEngine.cs`。
+- **四层自适应色彩与控制中心布局**：macOS 位于 `macos/Sources/FloatingTheme.swift`、`macos/Sources/ControlCenterWindow.swift`、`macos/Sources/ControlCenterUsageView.swift`（三态主题、WCAG `0.22` 分界、撞色避让、彩色标圆托、偏好 3 子页签一屏定宽布局）；Windows 对应 `prototypes/pulse-desktop/webview/ControlCenterWindow.cs`、`ControlCenterHtml.cs` 与 `release/windows/renderer/public-telemetry.jsx`。
+- **平台策略、热键、引导与原生更新**：macOS 位于 `macos/Sources/HaloPlatformModel.swift`（纳入 `macos/test.sh` 隔离单测）、`macos/Sources/HaloGlobalHotKeys.swift`（Carbon `RegisterEventHotKey`）、`macos/Sources/HaloOnboardingWindow.swift`、`macos/Sources/HaloUpdateService.swift`；Windows 对应扩展在 `PulseWindowSettings.cs` 与 `PulseLiveRuntime.cs`（Win32 `RegisterHotKey` 与前台全屏边界检测）。

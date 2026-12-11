@@ -43,6 +43,9 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 | **Dual Quota Rings** | Concentric `5h + weekly` rings for multi-window plans and crisp single rings for Pro/Grok; Antigravity auto-tracks the lowest model group with optional pinning. |
 | **Live `tok/s` Telemetry** | Compact generation speed right on the rail, plus average/peak sparkline, context occupancy, and cache hit ratio inside the bubble. |
 | **9-App Parity** | Automatically shows open windows across Codex, Antigravity, Cursor, Claude, Grok Bot, ZCode, Kimi, Doubao Work, and WorkBuddy on Windows & macOS. |
+| **Unified Quota & Billing** | Built-in read-only Control Center (1-click button on the rail) with `Quota / Overview / Requests / Errors / Pricing` tabs aggregating local logs offline with full-cycle projections and transparent actual usage (macOS verified; Windows static-checked, pending Windows host test). |
+| **4-Layer Adaptive Color** | Dark / Light / Follow-Rail themes plus 6 rail presets and custom color picker with real-time WCAG contrast solving, hue-collision guard, and smart chromatic brand backing. |
+| **Fullscreen, Hotkeys & Privacy** | Fullscreen avoidance (notched-Mac `AXFullScreen`), multi-display placement, zero-permission global hotkeys (`⌥H / ⌥P / ⌥N`; Windows `Alt+H/P/N` pending runtime test), Presentation Privacy masking, ZH/EN i18n, silent login launch, 3-step onboarding, JSON config backup/import, and GitHub SHA-256 update checker. |
 | **100% Read-Only** | Zero injection, zero chat reading, zero quota spend; locally sealed opt-in tokens with no repetitive macOS Keychain password prompts. |
 
 ---
@@ -109,8 +112,14 @@ Both Windows and macOS public builds share the exact same 9-app roster and trans
 # macOS: run core unit & read-only telemetry tests
 bash macos/test.sh
 
-# macOS: build and verify universal DMG (requires full Xcode)
+# macOS (optional): create a local dev codesigning cert so AXFullScreen permissions persist across rebuilds
+bash macos/setup-dev-cert.sh
+
+# macOS: build and verify universal DMG
 bash macos/build-dmg.sh ./dist
+
+# macOS (optional): generate Homebrew Cask recipe (packaging/homebrew/Casks/halodock.rb)
+bash macos/generate-homebrew-cask.sh
 ```
 
 ```powershell
