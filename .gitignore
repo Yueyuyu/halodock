@@ -2,6 +2,7 @@ bin/
 obj/
 artifacts/
 output/
+dist/
 .playwright-cli/
 .vs/
 .idea/

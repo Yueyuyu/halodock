@@ -77,13 +77,27 @@ for arch in arm64 x86_64; do
     "$src"/Sources/*.swift -o "$tmp/HaloDock-$arch"
 done
 xcrun lipo -create "$tmp/HaloDock-arm64" "$tmp/HaloDock-x86_64" -output "$exe"
-xcrun lipo "$exe" -verify_arch arm64 x86_64
+xcrun lipo "$exe" -verify_arch arm64 && xcrun lipo "$exe" -verify_arch x86_64
 chmod 755 "$exe"
-# 临时签名只用于完整性和 Apple Silicon 可执行性，不是 Developer ID，不声称已公证。
-codesign --force --sign - --timestamp=none "$app"
+# 若本机已通过 macos/setup-dev-cert.sh 安装固定开发证书，优先复用以避免重编丢失 AX 权限；
+# 否则在 CI 或干净环境自动回退为临时 ad-hoc 签名（不是 Developer ID，不声称已公证）。
+sign_id="${HALODOCK_SIGN_IDENTITY:-}"
+if [[ -z "$sign_id" && -z "${GITHUB_ACTIONS:-}" ]]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q "HaloDock Dev"; then
+    sign_id="HaloDock Dev"
+  fi
+fi
+if [[ -n "$sign_id" ]]; then
+  codesign --force --sign "$sign_id" --timestamp=none "$app"
+else
+  codesign --force --sign - --timestamp=none "$app"
+fi
 codesign --verify --strict --all-architectures "$app"
 ln -s /Applications "$tmp/stage/Applications"
-hdiutil create -quiet -srcfolder "$tmp/stage" -volname "HaloDock" -fs HFS+ -format UDZO "$tmp/package.dmg"
+stage_kb="$(du -sk "$tmp/stage" | awk '{print $1}')"
+dmg_mb=$(( stage_kb / 1024 + 16 ))
+hdiutil create -quiet -srcfolder "$tmp/stage" -volname "HaloDock" -fs HFS+ -size "${dmg_mb}m" -format UDRW "$tmp/rw.dmg"
+hdiutil convert -quiet "$tmp/rw.dmg" -format UDZO -o "$tmp/package.dmg"
 hdiutil verify "$tmp/package.dmg"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$tmp/package.dmg"
 attached=1
@@ -92,7 +106,7 @@ mounted_exe="$installed/Contents/MacOS/HaloDock"
 [[ -L "$mount/Applications" && "$(readlink "$mount/Applications")" == /Applications ]]
 [[ "$(plutil -extract CFBundleShortVersionString raw "$installed/Contents/Info.plist")" == "$version" ]]
 [[ -s "$installed/Contents/Resources/HaloDock.icns" && -s "$installed/Contents/Resources/NOTICE.txt" && -s "$installed/Contents/Resources/Pulse-Apache-2.0.txt" ]]
-xcrun lipo "$mounted_exe" -verify_arch arm64 x86_64
+xcrun lipo "$mounted_exe" -verify_arch arm64 && xcrun lipo "$mounted_exe" -verify_arch x86_64
 codesign --verify --strict --all-architectures "$installed"
 "$mounted_exe" --self-test
 detach_owned_volume
