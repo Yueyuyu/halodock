@@ -1,10 +1,10 @@
-# Pulse Companion 后台运行
+# HaloDock 的 Windows 后台运行
 
 这是外置后台程序，不是注入 Codex 的内部插件；使用体验是不必单独开 App。Windows 当前用户计划任务负责登录启动，每 2 秒检查登记的 AI 桌面应用：逐项显示已打开的应用，全部关闭则隐藏，后台托盘仍在。关闭 Codex 停止其客户端；其他应用关闭后暂停新额度查询、保留授权。后台意外退出后按每分钟的周期恢复；通常在一分钟左右重新拉起，Windows 调度或休眠可能延后。
 
 正常运行时忽略重复触发，不会周期性移动、缩放或重开窗口。托盘“退出并暂停自动恢复”和 `stop.ps1` 是用户主动停止，暂停跨登录保留；需要 `start.ps1` 或重新安装才恢复。暂停通过 `%LOCALAPPDATA%\CodexQuotaOverlay\pulse-background.pause` 表达，不删除关注或位置设置。
 
-产品原名 Codex Desktop Companion。当前对外名称、GitHub 仓库与源码目录已更名；`PulseWebPreview.exe`、`Codex Desktop Companion.lnk`、安装/设置路径与 Mutex 均保留兼容；`1.2.0` 仍为未发布开发版本。仓库改名不会让已安装副本自动更新产品展示名，需明确执行安装/修复部署；运行路径及个人设置保持不变。
+产品曾用名为 Codex Desktop Companion 和 Pulse Companion，现为 HaloDock。Windows 仍保留 `PulseWebPreview.exe`、安装与设置路径、Mutex 和旧快捷方式迁移逻辑。仓库改名不会更新已安装副本。源码版本见 [VERSION](../VERSION)，公开安装包见[安装指南](install.md)。
 
 ## 应用与图标
 
@@ -18,7 +18,7 @@
 
 需 Windows、WebView2、Node，以及同级 `ui-design-lab` 源码与已合法准备的本机 Pulse 资源。可给 install-pulse.ps1 显式传入 `-UiLabPath`；缺失素材会停止构建，不下载未授权素材。部署后不依赖 Lab/Vite 或仓库路径。新电脑不能把机器人的私有构建上传到 GitHub 再拉取，见 Lab 的 UPSTREAM.md。
 
-当前桌面构建无“仅品牌图标、免机器人资源”的路径；选用品牌图标也需要满足上述资源校验。两个仓库要有配套 Pulse 代码，Lab 构建前需 `npm ci`。完整步骤见 [新电脑恢复指南](new-computer-setup.md)。
+本机专用版选用品牌图标也需要满足上述资源校验。两个仓库要有配套 Pulse 代码，Lab 构建前需 `npm ci`。完整步骤见[新电脑恢复指南](new-computer-setup.md)。公开品牌版由[独立构建脚本](../release/windows/build-installer.ps1)生成，不依赖本机机器人资源。
 
 ```powershell
 .\install.ps1                       # 默认本机 Pulse，部署前自测

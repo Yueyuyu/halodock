@@ -68,9 +68,9 @@ Codex 的 Windows 桌面包内部进程可能叫 `ChatGPT.exe`；应结合 `Open
 
 ## 改名后仍看到旧名字
 
-源码产品名为 Pulse Companion；已安装 EXE 不会随仓库编辑自动更新，明确更新时用 `.\repair.ps1`。即使更新后，文件名 `PulseWebPreview.exe`、`CodexDesktopCompanion` 安装目录和 `CodexQuotaOverlay` 设置目录也有意保留，避免丢失状态。旧 `Codex Desktop Companion.lnk` 仅保留在迁移备份/回退流程，当前后台入口已改为 `\Pulse Companion` 计划任务。
+当前产品名为 HaloDock。已安装 EXE 不会随仓库编辑自动更新。公开品牌版按[安装指南](install.md)升级，本机专用版可用 `.\repair.ps1`。即使更新后，文件名 `PulseWebPreview.exe`、`CodexDesktopCompanion` 安装目录和 `CodexQuotaOverlay` 设置目录也有意保留，避免丢失状态。旧 `Codex Desktop Companion.lnk` 仅保留在迁移备份/回退流程，当前后台入口已改为 `\Pulse Companion` 计划任务。
 
-GitHub 仓库和本地源码目录已改为 `pulse-companion`；已有克隆可用 `git remote set-url origin https://github.com/Yueyuyu/pulse-companion.git` 更新远程地址。不要手动移动设置或批量替换 namespace/Mutex。完整对照见 [README](../README.md)。
+GitHub 仓库现为 [Yueyuyu/halodock](https://github.com/Yueyuyu/halodock)。可用 `git remote get-url origin` 核对已有克隆指向，本地目录仍可叫 `pulse-companion`。不要手动移动设置或批量替换 namespace/Mutex。完整对照见 [README](../README.md)。
 
 ## SmartScreen / 安全软件提示
 

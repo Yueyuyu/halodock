@@ -36,7 +36,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 
 ## Highlights
 
-> **Unreleased.** On macOS, empty space around the rail passes clicks through to the window below. Press `⌥N` to cycle through Codex tasks awaiting attention. The Mac build also adds quota recovery reminders, automatic focus, daily usage and a network timeline. The Mac app and public Windows renderer distinguish live speed from the last sample. Native Windows behavior still needs testing. [Preview notes and verification scope in Chinese](docs/desktop-preview.md)
+> **Unreleased.** On macOS, empty space around the rail passes clicks through to the window below. Press `⌥N` to cycle through Codex tasks awaiting attention. The Mac build also adds quota recovery reminders, automatic focus, daily usage and a network timeline. The Mac app and public Windows renderer distinguish live speed from the last sample. CI verified both installers. Interactive testing on Windows is still pending. [Preview notes and verification scope in Chinese](docs/desktop-preview.md)
 
 | Feature | Summary |
 | :--- | :--- |

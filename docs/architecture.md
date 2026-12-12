@@ -1,4 +1,4 @@
-# Pulse Companion 架构与维护边界
+# HaloDock 架构与维护边界
 
 以下架构图和运行路径描述 **Windows 本机专用版**。Windows 公开品牌版共用 Codex 业务，不包含原版的第三方应用会话读取组件；其他产品只保留单独授权和官方 CLI 等来源。`install.ps1` 仍是本机机器人版入口，不能把其输出拿来发布。Mac 是 [macos/](../macos/) 中单独的原生应用，不依赖 WPF、WebView2 或 Windows 计划任务。[平台支持和安装说明](install.md)列出了差异。
 
@@ -59,7 +59,7 @@ Codex Desktop 存在检测 ──> 后台宿主显示 / 隐藏
 | 同目录 `pulse-background.pause` | 主动暂停标记；跨登录保留，显式 `start.ps1` 清除 |
 | `%LOCALAPPDATA%\CodexCompanionPulsePreview\WebView2` | 独立 WebView profile，不复用 Codex 的浏览器 profile |
 
-对外产品名称为 **Pulse Companion**。EXE、namespace、虚拟资源域名、Mutex、安装/设置目录和启动快捷方式文件名保留兼容标识，不做全局替换。改这些标识需要单独迁移方案和回退验证；GitHub 仓库及本地源码目录已改为 `pulse-companion`，不影响独立部署副本。
+对外产品名称为 **HaloDock**，Windows 本机专用版仍可见 Pulse Companion 旧名。EXE、namespace、虚拟资源域名、Mutex、安装/设置目录和启动快捷方式文件名保留兼容标识，不做全局替换。改这些标识需要单独迁移方案和回退验证。GitHub 仓库为 [Yueyuyu/halodock](https://github.com/Yueyuyu/halodock)，已有本地源码目录可沿用 `pulse-companion`。
 
 构建部署与源码分离，移动仓库不会影响已运行副本。`repair.ps1` 默认重新部署 Pulse；非同级 Lab 用 `install-pulse.ps1 -UiLabPath ...`。失败恢复先前记录和启动项，不修改 Codex 更新器。
 

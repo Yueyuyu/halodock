@@ -1,6 +1,6 @@
-# Pulse Companion 新电脑恢复指南
+# HaloDock 新电脑恢复指南
 
-本文是 **Windows 从源码恢复本机专用机器人版** 的说明。不需要机器人或开发环境的用户请看[公开品牌版 EXE / DMG 安装指南](install.md)。旧版左下角额度胶囊与白色任务灯仅用于回退。GitHub 仓库与本地源码目录均为 `pulse-companion`；安装目录与设置路径仍保留兼容名称。
+本文是 **Windows 从源码恢复本机专用机器人版** 的说明。不需要机器人或开发环境的用户请看[公开品牌版 EXE / DMG 安装指南](install.md)。旧版左下角额度胶囊与白色任务灯仅用于回退。GitHub 仓库为 `Yueyuyu/halodock`。以下示例显式指定旧目录名 `pulse-companion`，兼容现有路径。
 
 Cursor / Claude / Grok Bot 优先读取新电脑上对应应用的有效缓存或已有桌面登录，不默认要求重复登录。Companion 的备用网页授权使用 Windows 当前用户加密，不能靠拷贝 `.dpapi` 换机，仅需备用时重新网页登录；不要上传这些文件到 GitHub。具体能力、未接入项和安全边界见 [账户授权说明](account-authorization.md)。
 
@@ -20,7 +20,7 @@ Cursor / Claude / Grok Bot 优先读取新电脑上对应应用的有效缓存�
 在存放项目的父目录执行：
 
 ```powershell
-git clone https://github.com/Yueyuyu/pulse-companion.git
+git clone https://github.com/Yueyuyu/halodock.git pulse-companion
 git clone https://github.com/Yueyuyu/ui-design-lab.git
 Set-Location .\ui-design-lab
 npm ci
@@ -29,7 +29,7 @@ Set-Location ..\pulse-companion
 
 先确认 Companion 存在 `install-pulse.ps1`，Lab 存在 `scripts/build-pulse-desktop.mjs`。若缺失，应取得配套代码，而不是把公开旧 Release 当新版使用。
 
-再按 Lab 的 `systems/pulse-desktop/UPSTREAM.md` 准备本机资源。当前桌面构建会校验 `.local-cache/pulse-bot/`，即使计划只显示品牌图标也不能跳过。**仅克隆公开源码不足以保证当前桌面构建成功**；缺失时应停止并说明条件，不上传或公开打包机器人资源。
+再按 Lab 的 `systems/pulse-desktop/UPSTREAM.md` 准备本机资源。本机专用版构建会校验 `.local-cache/pulse-bot/`，即使计划只显示品牌图标也不能跳过。**仅克隆公开源码不足以保证当前桌面构建成功**；缺失时应停止并说明条件，不上传或公开打包机器人资源。
 
 ## 首次安装
 
