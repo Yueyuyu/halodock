@@ -14,7 +14,7 @@
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#下载与安装)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#只读边界与隐私安全)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](#致谢与许可)
 
 [下载与安装](#下载与安装) | [核心亮点](#核心亮点) | [支持的应用矩阵](#支持的应用矩阵) | [快速上手](#快速上手) | [开发与构建](#从源码构建与开发)
 
@@ -35,6 +35,8 @@
 ---
 
 ## 核心亮点
+
+> **开发中，尚未发布。** macOS 浮窗的透明区域允许点击下方窗口，贴边收起后只保留可见窄条。按 `⌥N` 逐条打开等待确认的 Codex 任务。支持额度恢复提醒、自动专注、用量日报和网络速率时间线。macOS 与 Windows 公开渲染器均区分实时和历史速率。Windows 原生交互待实测。请参阅[使用与验证范围](docs/desktop-preview.md)。
 
 | 特性 | 说明 |
 | :--- | :--- |
@@ -119,6 +121,12 @@ Windows 与 macOS 公开版现已实现 9 款应用全量对齐，并严格如�
 # macOS：运行核心业务与只读遥测单元测试
 bash macos/test.sh
 
+# macOS 开发版，在已登录的图形会话检查浮窗与下层窗口命中
+bash macos/test-window.sh
+
+# 离线检查 Windows 控制中心的额度、速率和隐私切换，使用 Node.js 24
+node scripts/test-control-center.mjs
+
 # macOS（可选）：生成一次本地自签开发证书，避免重编丢失 AXFullScreen 辅助权限
 bash macos/setup-dev-cert.sh
 
@@ -152,4 +160,4 @@ bash macos/generate-homebrew-cask.sh
 
 ## 致谢与许可
 
-**HaloDock**（曾用名 Pulse Companion）是独立开源项目，基于 [MIT License](LICENSE) 发布，应用图标与活体品牌图腾动效引擎均为 100% 原创 MIT 作品。项目不是 OpenAI、Anthropic、Cursor、Google 或其他厂商的官方产品。部分悬浮轨与气泡几何路径基于 [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) 及 Apache-2.0 许可的早期布局算法适配，第三方品牌标志与开源许可声明见 `docs/licenses/`。
+**HaloDock**（曾用名 Pulse Companion）是独立开源项目，基于 MIT License 发布，应用图标与活体品牌图腾动效引擎均为 100% 原创 MIT 作品。项目不是 OpenAI、Anthropic、Cursor、Google 或其他厂商的官方产品。部分悬浮轨与气泡几何路径基于 [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) 及 Apache-2.0 许可的早期布局算法适配，许可及第三方标志说明见 [macOS 声明](macos/NOTICE.txt)、[Windows 声明](release/windows/NOTICE.txt) 和 [Pulse 许可](docs/licenses/Pulse-Apache-2.0.txt)。

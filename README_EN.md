@@ -14,7 +14,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=flat-square&logo=windows&logoColor=white)](#download--install)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000?style=flat-square&logo=apple&logoColor=white)](#download--install)
 [![Read-Only](https://img.shields.io/badge/data%20access-100%25%20read--only-2ea44f?style=flat-square)](#read-only--privacy-guarantees)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](#credits--license)
 
 [Download & Install](#download--install) | [Highlights](#highlights) | [Supported Apps](#supported-apps) | [Quick Start](#quick-start) | [Build from Source](#build-from-source)
 
@@ -35,6 +35,8 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 ---
 
 ## Highlights
+
+> **Unreleased.** On macOS, empty space around the rail passes clicks through to the window below. Press `⌥N` to cycle through Codex tasks awaiting attention. The Mac build also adds quota recovery reminders, automatic focus, daily usage and a network timeline. The Mac app and public Windows renderer distinguish live speed from the last sample. Native Windows behavior still needs testing. [Preview notes and verification scope in Chinese](docs/desktop-preview.md)
 
 | Feature | Summary |
 | :--- | :--- |
@@ -112,6 +114,12 @@ Both Windows and macOS public builds share the exact same 9-app roster and trans
 # macOS: run core unit & read-only telemetry tests
 bash macos/test.sh
 
+# Check floating panel hit testing in a logged-in macOS desktop session
+bash macos/test-window.sh
+
+# Run offline Windows control center quota, speed and privacy tests with Node.js 24
+node scripts/test-control-center.mjs
+
 # macOS (optional): create a local dev codesigning cert so AXFullScreen permissions persist across rebuilds
 bash macos/setup-dev-cert.sh
 
@@ -143,4 +151,4 @@ bash macos/generate-homebrew-cask.sh
 
 ## Credits & License
 
-**HaloDock** (formerly Pulse Companion) is an independent open-source project released under the [MIT License](LICENSE). Its app icon and Living Brand Marks motion engine are 100% original MIT-licensed works. It is not an official release of OpenAI, Anthropic, Cursor, Google, or any other provider. Floating rail & bubble path geometries are adapted from [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) and Apache-2.0 layout primitives; third-party brand marks and notices are documented in `docs/licenses/`.
+**HaloDock** (formerly Pulse Companion) is an independent open-source project released under the MIT License. Its app icon and Living Brand Marks motion engine are 100% original MIT-licensed works. It is not an official release of OpenAI, Anthropic, Cursor, Google, or any other provider. Floating rail & bubble path geometries are adapted from [UI Design Lab](https://github.com/Yueyuyu/ui-design-lab/tree/051ff68cabfd52b3757429b0dd13d5aa7e8e0a9e/systems/pulse-desktop) and Apache-2.0 layout primitives. See the [macOS notices](macos/NOTICE.txt), [Windows notices](release/windows/NOTICE.txt) and [Pulse license](docs/licenses/Pulse-Apache-2.0.txt) for attribution and licensing details.

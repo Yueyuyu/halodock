@@ -2,7 +2,13 @@
 
 以下架构图和运行路径描述 **Windows 本机专用版**。Windows 公开品牌版共用 Codex 业务，不包含原版的第三方应用会话读取组件；其他产品只保留单独授权和官方 CLI 等来源。`install.ps1` 仍是本机机器人版入口，不能把其输出拿来发布。Mac 是 [macos/](../macos/) 中单独的原生应用，不依赖 WPF、WebView2 或 Windows 计划任务。[平台支持和安装说明](install.md)列出了差异。
 
-## 当前入口与职责
+## 桌面开发版
+
+macOS 保留浮条与气泡共用的画布。画布边界与鼠标响应范围分开计算。`FloatingInputRegion` 使用和绘制一致的 SwiftUI 路径，`FloatingWindowController` 在窗口级切换 `ignoresMouseEvents`。悬停宽限不扩大点击区域。窗口隐藏或几何变化时重新判定，拖动和应用排序期间保持捕获。全屏状态按屏幕短时复用，应用和空间切换时失效。
+
+`Dashboard` 统一选择有效额度窗口、活跃速率、专注模式和提醒队列。`CompanionInsights.swift` 定义同周期预测与恢复判断，`InsightViews.swift` 提供浮条与控制中心共用的入口。Windows 公开渲染器对速率进行时效检查，`PulseLiveRuntime.Publish` 在演示隐私模式下隐藏发往页面的任务详情和用量数据。平台差异见[桌面开发版](desktop-preview.md)。
+
+## Windows 后台版入口与职责
 
 `install.ps1` 默认部署 Pulse WebView2 后台版。表现层来自同级 `ui-design-lab/systems/pulse-desktop`；Windows 宿主与真实业务在本仓库。旧 WinForms 胶囊/任务灯保留为回退路径，不是当前默认界面。
 
