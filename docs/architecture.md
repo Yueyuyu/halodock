@@ -6,6 +6,10 @@
 
 macOS 保留浮条与气泡共用的画布。画布边界与鼠标响应范围分开计算。`FloatingInputRegion` 使用和绘制一致的 SwiftUI 路径，`FloatingWindowController` 在窗口级切换 `ignoresMouseEvents`。悬停宽限不扩大点击区域。窗口隐藏或几何变化时重新判定，拖动和应用排序期间保持捕获。全屏状态按屏幕短时复用，应用和空间切换时失效。
 
+`FloatingWindowController` 保存 `pulseRailOriginX`、`pulseRailOriginY` 和当时的 `pulseRailHeight`。`FloatingPlacement.resolveRailOrigin` 先按旧尺寸选屏，启动时按顶边对齐，贴边窄条与完整侧轨切换时保持中心。旧配置缺少高度时沿用原坐标。重新应用同屏策略保留位置，跨屏按可移动高度换算。
+
+`Dashboard.snapshot` 通过 `AppQuotaSnapshot.current(at:)` 从缓存中排除已过重置点的额度窗口。其他周期继续参与计算，全部过期时显示待确认。`refreshAction` 根据读取状态和 `retryAt` 返回单个应用的按钮文字和可用状态。全局“全部刷新”保留各来源的冷却限制。
+
 `Dashboard` 统一选择有效额度窗口、活跃速率、专注模式和提醒队列。`CompanionInsights.swift` 定义同周期预测与恢复判断，`InsightViews.swift` 提供浮条与控制中心共用的入口。Windows 公开渲染器对速率进行时效检查，`PulseLiveRuntime.Publish` 在演示隐私模式下隐藏发往页面的任务详情和用量数据。平台差异见[桌面开发版](desktop-preview.md)。
 
 ## Windows 后台版入口与职责
@@ -111,5 +115,5 @@ Pulse 原图标、64px 黑色侧轨、配色和动作由 Lab 共享 renderer 提
 在不改变上述只读与进程隔离边界的前提下，控制中心与平台体验新增如下模块（macOS 端已编译并通过单测、离屏审图与后台 GUI 验收；Windows 端对应扩展已同步写入 `prototypes/pulse-desktop/webview/` 与 `src/UsageBillingEngine.cs` 并通过 C# 5.0 / JS 静态校验，**待 Windows 真机编译与实机运行验证**）：
 
 - **只读账单与 WAL 容错**：macOS 位于 `macos/Sources/UsageBillingModel.swift`、`macos/Sources/UsageBillingCollector.swift`（对无 `-shm` 的 WAL SQLite 优先 `?mode=ro&immutable=1`，含 `-wal` 时走临时只读副本兜底，零写侧边文件）；Windows 对应 `src/UsageBillingEngine.cs`。
-- **四层自适应色彩与控制中心布局**：macOS 位于 `macos/Sources/FloatingTheme.swift`、`macos/Sources/ControlCenterWindow.swift`、`macos/Sources/ControlCenterUsageView.swift`（三态主题、WCAG `0.22` 分界、撞色避让、彩色标圆托、偏好 3 子页签一屏定宽布局）；Windows 对应 `prototypes/pulse-desktop/webview/ControlCenterWindow.cs`、`ControlCenterHtml.cs` 与 `release/windows/renderer/public-telemetry.jsx`。
+- macOS 的 `macos/Sources/FloatingTheme.swift` 选择对比度更高的黑色或白色前景，保留语义色避让与图标圆托。`macos/Sources/ControlCenterWindow.swift` 和 `macos/Sources/ControlCenterUsageView.swift` 负责控制中心的主题、偏好和账单布局。Windows 对应 `prototypes/pulse-desktop/webview/ControlCenterWindow.cs`、`ControlCenterHtml.cs` 与 `release/windows/renderer/public-telemetry.jsx`。
 - **平台策略、热键、引导与原生更新**：macOS 位于 `macos/Sources/HaloPlatformModel.swift`（纳入 `macos/test.sh` 隔离单测）、`macos/Sources/HaloGlobalHotKeys.swift`（Carbon `RegisterEventHotKey`）、`macos/Sources/HaloOnboardingWindow.swift`、`macos/Sources/HaloUpdateService.swift`；Windows 对应扩展在 `PulseWindowSettings.cs` 与 `PulseLiveRuntime.cs`（Win32 `RegisterHotKey` 与前台全屏边界检测）。

@@ -36,7 +36,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 
 ## Highlights
 
-> **Unreleased.** On macOS, empty space around the rail passes clicks through to the window below. Press `⌥N` to cycle through Codex tasks awaiting attention. The Mac build also adds quota recovery reminders, automatic focus, daily usage and a network timeline. The Mac app and public Windows renderer distinguish live speed from the last sample. CI verified both installers. Interactive testing on Windows is still pending. [Preview notes and verification scope in Chinese](docs/desktop-preview.md)
+> **Unreleased.** On macOS, empty space around the rail passes clicks through to the window below. Press `⌥N` to cycle through Codex tasks awaiting attention. When a quota window expires, its reset stays unconfirmed until a new reading arrives. Other valid limits remain visible. Rate limits show a retry countdown when available. The Mac build also adds quota recovery reminders, automatic focus, daily usage and a network timeline. The Mac app and public Windows renderer distinguish live speed from the last sample. CI verified both installers. Interactive testing on Windows is still pending. [Preview notes and verification scope in Chinese](docs/desktop-preview.md)
 
 | Feature | Summary |
 | :--- | :--- |
@@ -46,7 +46,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 | **Live `tok/s` Telemetry** | Compact generation speed right on the rail, plus average/peak sparkline, context occupancy, and cache hit ratio inside the bubble. |
 | **9-App Parity** | Automatically shows open windows across Codex, Antigravity, Cursor, Claude, Grok Bot, ZCode, Kimi, Doubao Work, and WorkBuddy on Windows & macOS. |
 | **Unified Quota & Billing** | Built-in read-only Control Center (1-click button on the rail) with `Quota / Overview / Requests / Errors / Pricing` tabs aggregating local logs offline with full-cycle projections and transparent actual usage (macOS verified; Windows static-checked, pending Windows host test). |
-| **4-Layer Adaptive Color** | Dark / Light / Follow-Rail themes plus 6 rail presets and custom color picker with real-time WCAG contrast solving, hue-collision guard, and smart chromatic brand backing. |
+| **Appearance** | Choose Dark, Light or Follow Rail and one of six rail colors or a custom shade. On macOS, a checkmark identifies the current color. Text and icons adapt to the background. |
 | **Fullscreen, Hotkeys & Privacy** | Fullscreen avoidance (notched-Mac `AXFullScreen`), multi-display placement, zero-permission global hotkeys (`⌥H / ⌥P / ⌥N`; Windows `Alt+H/P/N` pending runtime test), Presentation Privacy masking, ZH/EN i18n, silent login launch, 3-step onboarding, JSON config backup/import, and GitHub SHA-256 update checker. |
 | **100% Read-Only** | Zero injection, zero chat reading, zero quota spend; locally sealed opt-in tokens with no repetitive macOS Keychain password prompts. |
 
