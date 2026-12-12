@@ -714,7 +714,7 @@ private struct PulseDesktopDockView: View {
                     } else {
                     if model.showTasks && activeApp == .codex { AttentionList(model: model, compact: true) }
                     if model.showQuota {
-                        QuotaActions(model: model, app: activeApp)
+                        QuotaActions(model: model, app: activeApp, showSource: true)
                         if !model.focusProfile.isMinimalFocus { quotaCardsSection(for: snap) }
                     }
                     if model.showSpeed && (activeApp == .codex || activeApp == .antigravity) { telemetrySection }
@@ -887,18 +887,11 @@ private struct PulseDesktopDockView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if snap.readMode != .off && snap.quotaState != .authorizing && snap.quotaState != .unsupported {
-                            Button { model.refreshApp(activeApp) } label: {
-                                Text("刷新")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle((model.paused || snap.quotaState == .rateLimited) ? theme.muted : theme.ink)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                            }
+                        QuotaRefreshButton(model: model, app: activeApp)
                             .buttonStyle(.plain)
-                            .disabled(model.paused || snap.quotaState == .rateLimited)
-                        }
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 3)
                     }
                     Button(action: onDockToEdge) {
                         HStack(spacing: 4) {
@@ -1027,7 +1020,7 @@ private struct PulseDesktopDockView: View {
                     }
                 }
             }
-        } else {
+        } else if snap.resetting.isEmpty {
             quotaBarCard(label: fallbackQuotaLabel(for: activeApp), remaining: nil, reset: nil, fallbackNote: quotaStatusMessage(for: snap))
         }
     }

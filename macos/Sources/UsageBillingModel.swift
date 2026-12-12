@@ -908,7 +908,7 @@ enum UsageBillingAggregator {
 
             // 将当前实时额度窗口与本地 Token 消耗做时间窗对齐
             let liveQuota = quotaSnapshots[appID]
-            let liveWindows = liveQuota?.windows ?? []
+            let liveWindows = liveQuota?.current(at: now).windows ?? []
             var attributions: [WindowUsageAttribution] = []
             for win in liveWindows {
                 let dur = inferWindowDurationSeconds(label: win.label, shortTag: win.shortTag)

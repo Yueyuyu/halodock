@@ -500,6 +500,40 @@ struct AppQuotaSnapshot: Equatable {
     let hasStoredCredential: Bool
     let updatedAt: Date?
 
+    var retryAt: Date? = nil
+    var resetting: [String] = []
+
+    // 缓存的快照可能跨越重置点。只裁掉已到期的窗口，未知额度不等于恢复。
+    func current(at now: Date) -> Self {
+        guard quotaState == .ready else { return self }
+        let expired = windows.filter { ($0.reset ?? .distantFuture) <= now }
+        guard !expired.isEmpty else { return self }
+        let valid = windows.filter { ($0.reset ?? .distantFuture) > now }
+        let labels = expired.map { win in
+            [win.group, win.shortTag.isEmpty ? win.label : win.shortTag].compactMap { $0 }.joined(separator: " ")
+        }
+        return Self(id: id, isOpen: isOpen, quotaState: valid.isEmpty ? .unavailable : .ready,
+                    readMode: readMode, windows: valid, sourceLabel: sourceLabel, notice: notice,
+                    hasStoredCredential: hasStoredCredential, updatedAt: updatedAt,
+                    retryAt: retryAt, resetting: resetting + labels)
+    }
+
+    var resetNotice: String? {
+        resetting.isEmpty ? nil : resetting.joined(separator: "、") + "额度重置中，待确认"
+    }
+
+    func refreshAction(paused: Bool, at now: Date) -> (title: String, enabled: Bool)? {
+        guard id.canReadQuota, readMode != .off, quotaState != .authorizing, quotaState != .unsupported else { return nil }
+        if paused { return ("已暂停", false) }
+        if quotaState == .loading { return ("读取中", false) }
+        if quotaState == .rateLimited {
+            guard let retryAt else { return ("稍后再试", false) }
+            let seconds = Int(ceil(retryAt.timeIntervalSince(now)))
+            return seconds > 0 ? ("\(seconds)秒后重试", false) : ("重试", true)
+        }
+        return (quotaState == .error || quotaState == .unavailable || quotaState == .signedOut ? "重试" : "刷新", true)
+    }
+
     func bottleneck(pinnedGroup: String?) -> QuotaWindow? {
         guard quotaState == .ready else { return nil }
         let group = railDisplay(pinnedGroup: pinnedGroup).activeGroup

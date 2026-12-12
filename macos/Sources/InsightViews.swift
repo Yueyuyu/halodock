@@ -33,23 +33,42 @@ struct AttentionList: View {
     }
 }
 
+struct QuotaRefreshButton: View {
+    @ObservedObject var model: Dashboard
+    let app: PulseAppID
+
+    var body: some View {
+        if let action = model.snapshot(for: app).refreshAction(paused: model.paused, at: model.now) {
+            Button(action.title) { model.refreshApp(app) }
+                .monospacedDigit().lineLimit(1)
+                .disabled(!action.enabled)
+        }
+    }
+}
+
 struct QuotaActions: View {
     @ObservedObject var model: Dashboard
     let app: PulseAppID
+    var showSource = false
+    var showRefresh = false
     var body: some View {
         let snap = model.snapshot(for: app)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.safeStatus(snap.sourceLabel)).lineLimit(1)
-                    Text("上次成功 " + ((model.lastSuccess[app] ?? snap.updatedAt)?.formatted(date: .abbreviated, time: .shortened) ?? "—"))
+                    if showSource { Text(model.safeStatus(snap.sourceLabel)).lineLimit(1) }
+                    if let date = model.lastSuccess[app] ?? snap.updatedAt {
+                        Text("上次成功 " + date.formatted(date: .abbreviated, time: .shortened)).monospacedDigit()
+                    }
                 }.foregroundStyle(.secondary)
                 Spacer()
-                if app.canReadQuota { Button("重试") { model.refreshApp(app) }.disabled(model.paused || snap.readMode == .off) }
+                if showRefresh { QuotaRefreshButton(model: model, app: app) }
+            }
+            if let message = snap.resetNotice {
+                Text(message).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
             }
             if let window = model.bottleneck(app) {
-                Text("\(window.shortTag) \(window.percentText) · \(window.resetText)").fontWeight(.medium)
-                if app == .codex && !snap.windows.contains(where: { $0.shortTag == "周" }) {
+                if app == .codex && !snap.resetting.contains("周") && !snap.windows.contains(where: { $0.shortTag == "周" }) {
                     Text("周额度未知").foregroundStyle(.secondary)
                 }
                 if window.remainingPercent > 0 && !model.focusProfile.isMinimalFocus {

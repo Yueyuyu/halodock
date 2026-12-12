@@ -47,6 +47,29 @@ enum CoreTests {
         try check(!watch.recovered(in: sample) && !watch.recovered(in: snapshot([recovered], at: now.addingTimeInterval(-20))), "no stale or zero recovery")
         try check(!watch.recovered(in: snapshot([recovered], at: now, state: .error)), "no alert on failed read")
         try check(watch.recovered(in: snapshot([recovered], at: now)), "same pool after confirmed reset")
+        let future = QuotaWindow(id: "short", label: "5h", remaining: 85, reset: reset.addingTimeInterval(60))
+        let untimed = QuotaWindow(id: "untimed", label: "月", remaining: 100, reset: nil)
+        var cached = AppQuotaSnapshot(id: .claude, isOpen: true, quotaState: .ready, readMode: .web,
+                                      windows: [week, future, untimed], sourceLabel: "fixture", notice: nil,
+                                      hasStoredCredential: true, updatedAt: now)
+        let current = cached.current(at: reset)
+        try check(cached.current(at: now) == cached && current.windows == [future, untimed] &&
+                  current.primaryRemaining == 85 && current.railDisplay(pinnedGroup: nil).outer == future &&
+                  current.resetting == ["A 周"], "expired week excluded at boundary, keep active and untimed quotas")
+        let waiting = sample.current(at: reset)
+        try check(waiting.windows.isEmpty && waiting.quotaState == .unavailable && waiting.primaryRemaining == nil &&
+                  waiting.resetNotice != nil && waiting.current(at: reset) == waiting, "all expired is unknown, not full")
+        try check(!watch.recovered(in: snapshot([recovered], at: now).current(at: reset)), "expired recovery ignored")
+        try check(cached.refreshAction(paused: false, at: now)?.title == "刷新" &&
+                  cached.refreshAction(paused: true, at: now)?.enabled == false, "ready and paused")
+        cached = AppQuotaSnapshot(id: .claude, isOpen: true, quotaState: .rateLimited, readMode: .web,
+                                  windows: [], sourceLabel: "fixture", notice: nil, hasStoredCredential: true, updatedAt: nil)
+        try check(cached.refreshAction(paused: false, at: now)?.title == "稍后再试" &&
+                  cached.refreshAction(paused: false, at: now)?.enabled == false, "unknown cooldown")
+        cached.retryAt = now.addingTimeInterval(4.5)
+        try check(cached.refreshAction(paused: false, at: now)?.title == "5秒后重试" &&
+                  cached.refreshAction(paused: false, at: now.addingTimeInterval(4))?.enabled == false &&
+                  cached.refreshAction(paused: false, at: now.addingTimeInterval(5))?.enabled == true, "retry respects deadline")
         let points = [91, 88, 85].enumerated().map { i, balance in
             QuotaHistoryPoint(timestampMs: Int64(now.timeIntervalSince1970 - Double(2-i) * 360) * 1000,
                               appID: "codex", windowID: "hours", windowLabel: "5h", remaining: balance,

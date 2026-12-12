@@ -978,7 +978,7 @@ final class MultiAppQuotaCoordinator {
                 snap = AppQuotaSnapshot(
                     id: snap.id, isOpen: nowOpen, quotaState: snap.quotaState, readMode: snap.readMode,
                     windows: snap.windows, sourceLabel: snap.sourceLabel, notice: snap.notice,
-                    hasStoredCredential: snap.hasStoredCredential, updatedAt: snap.updatedAt
+                    hasStoredCredential: snap.hasStoredCredential, updatedAt: snap.updatedAt, retryAt: snap.retryAt
                 )
                 snapshots[id] = snap
             }
@@ -1035,8 +1035,8 @@ final class MultiAppQuotaCoordinator {
 
     func refresh(id: PulseAppID) {
         guard id.canReadQuota, let snap = snapshots[id], snap.readMode != .off, snap.quotaState != .authorizing else { return }
+        if let retry = retryAfter[id], Date() < retry { return }
         if id == .antigravity { refreshAntigravityTelemetry(force: true) }
-        if let retry = retryAfter[id], Date() < retry, snap.quotaState == .rateLimited { return }
         if operations[id] == nil {
             startRead(id: id)
         }
@@ -1175,7 +1175,7 @@ final class MultiAppQuotaCoordinator {
         if let existing = snapshots[id], existing.quotaState != .ready {
             snapshots[id] = AppQuotaSnapshot(
                 id: existing.id, isOpen: existing.isOpen, quotaState: .loading, readMode: existing.readMode,
-                windows: existing.windows, sourceLabel: existing.sourceLabel, notice: existing.notice,
+                windows: existing.windows, sourceLabel: existing.sourceLabel, notice: nil,
                 hasStoredCredential: existing.hasStoredCredential, updatedAt: existing.updatedAt
             )
             onUpdate(snapshots)
@@ -1281,7 +1281,7 @@ final class MultiAppQuotaCoordinator {
                     nextState = .rateLimited
                     self.retryAfter[id] = Date().addingTimeInterval(TimeInterval(wait))
                     self.nextPoll[id] = self.retryAfter[id]
-                    msg = "服务暂时限流，将在 \(wait) 秒后自动重试。"
+                    msg = "服务限流，冷却后自动重试。"
                 default:
                     nextState = .error
                     msg = "额度读取失败，暂不展示旧读数，稍后自动重试。"
@@ -1291,7 +1291,7 @@ final class MultiAppQuotaCoordinator {
                     windows: [], sourceLabel: Self.sourceLabel(for: id),
                     notice: msg,
                     hasStoredCredential: id.canAuthorize ? (self.vault.load(id: id) != nil) : false,
-                    updatedAt: nil
+                    updatedAt: nil, retryAt: nextState == .rateLimited ? self.retryAfter[id] : nil
                 )
                 self.onUpdate(self.snapshots)
             }

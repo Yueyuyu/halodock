@@ -253,8 +253,9 @@ private struct CompanionPanelView: View {
     private var codexPanelBody: some View {
         let codexSnap = model.snapshot(for: .codex)
         VStack(alignment: .leading, spacing: 8) {
+            if let notice = codexSnap.resetNotice { Text(notice).font(.caption) }
             if codexSnap.quotaState == .ready && !codexSnap.windows.isEmpty {
-                if !codexSnap.windows.contains(where: { $0.shortTag == "周" }) {
+                if !codexSnap.resetting.contains("周") && !codexSnap.windows.contains(where: { $0.shortTag == "周" }) {
                     Text("周额度未知").font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(codexSnap.windows) { win in
@@ -312,6 +313,7 @@ private struct CompanionPanelView: View {
         let snap = model.snapshot(for: app)
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if let notice = snap.resetNotice { Text(notice).font(.caption) }
                 if snap.quotaState == .ready && !snap.windows.isEmpty {
                     ForEach(snap.windows) { win in
                         VStack(alignment: .leading, spacing: 6) {
@@ -354,7 +356,7 @@ private struct CompanionPanelView: View {
                         if snap.readMode == .off {
                             Button("允许官方 CLI 查询") { model.enableAntigravityCLI() }
                         } else {
-                            Button("立即刷新") { model.refreshApp(.antigravity) }
+                            QuotaRefreshButton(model: model, app: .antigravity)
                             Button("停止读取") { model.disconnectApp(.antigravity) }
                         }
                     } else if app.canAuthorize {
@@ -363,7 +365,7 @@ private struct CompanionPanelView: View {
                         } else if snap.readMode == .off || snap.quotaState == .signedOut || !snap.hasStoredCredential {
                             Button("使用官方网页登录") { model.authorizeApp(app) }
                         } else {
-                            Button("立即刷新") { model.refreshApp(app) }
+                            QuotaRefreshButton(model: model, app: app)
                             Button("停止读取") { model.disconnectApp(app) }
                         }
                     }

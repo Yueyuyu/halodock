@@ -68,7 +68,7 @@ final class Dashboard: ObservableObject {
             self.extraApps = updated
             for (id, snap) in updated where snap.quotaState == .ready {
                 self.lastSuccess[id] = snap.updatedAt
-                self.confirmRecovery(snap)
+                self.confirmRecovery(snap.current(at: Date()))
             }
             self.recordQuotaHistoryNow()
             if windowsChanged {
@@ -269,16 +269,14 @@ final class Dashboard: ObservableObject {
         return .empty
     }
 
-    func snapshot(for id: PulseAppID) -> AppQuotaSnapshot {
+    func snapshot(for id: PulseAppID, at now: Date = Date()) -> AppQuotaSnapshot {
         if id == .codex {
             let state: AppQuotaState
             if paused { state = .unavailable }
             else if quota != nil { state = .ready }
             else if connected { state = .unavailable }
             else { state = .signedOut }
-            let now = Date()
-            let windows: [QuotaWindow] = quota?.windows.compactMap { w in
-                if let reset = w.reset, reset <= now { return nil }
+            let windows: [QuotaWindow] = quota?.windows.map { w in
                 return QuotaWindow(id: w.id, label: w.label, remaining: w.remaining, remainingPercent: w.remainingPercent, reset: w.reset, shortTag: w.shortTag)
             } ?? []
             return AppQuotaSnapshot(
@@ -291,9 +289,9 @@ final class Dashboard: ObservableObject {
                 notice: windows.isEmpty ? (connected ? "未取得有效的额度窗口；请确认 Codex 已登录。" : status) : nil,
                 hasStoredCredential: false,
                 updatedAt: lastSuccess[.codex]
-            )
+            ).current(at: now)
         }
-        return extraApps[id] ?? AppQuotaSnapshot(
+        return extraApps[id]?.current(at: now) ?? AppQuotaSnapshot(
             id: id, isOpen: false, quotaState: id.canReadQuota ? .unavailable : .unsupported, readMode: .off,
             windows: [], sourceLabel: id == .antigravity ? "官方 agy CLI" : (id.canAuthorize ? "官方网页 只读" : "适配待完成"),
             notice: id.canReadQuota ? nil : "此应用的只读额度与实时任务接口尚未接通；不会使用其他产品的额度替代。",
@@ -486,6 +484,7 @@ final class Dashboard: ObservableObject {
     }
 
     func refreshApp(_ id: PulseAppID) {
+        guard snapshot(for: id).refreshAction(paused: paused, at: Date())?.enabled == true else { return }
         if id == .codex { tick(force: true) }
         else { multiApp.refresh(id: id) }
     }
@@ -1090,7 +1089,7 @@ extension Dashboard {
         saveWatches()
     }
     func watch(_ id: PulseAppID, _ win: QuotaWindow) {
-        guard win.remainingPercent == 0, !watches.contains(where: { $0.id == win.watchID(id) }) else { return }
+        guard (win.reset ?? .distantFuture) > Date(), win.remainingPercent == 0, !watches.contains(where: { $0.id == win.watchID(id) }) else { return }
         watches.append(RecoveryWatch(id: win.watchID(id), app: id.rawValue, label: [win.group, win.label].compactMap { $0 }.joined(separator: " "), created: Date(), due: win.reset))
         saveWatches()
         center.requestAuthorization(options: [.alert]) { [weak self] allowed, _ in

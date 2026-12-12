@@ -1182,7 +1182,7 @@ private struct OverviewAppCard: View {
                 }
             }
 
-            QuotaActions(model: model, app: appID)
+            QuotaActions(model: model, app: appID, showRefresh: true)
             Spacer(minLength: 0)
 
             if let telemetry {
@@ -1769,7 +1769,7 @@ private struct AppsManagementSectionView: View {
                     }
                     .buttonStyle(ControlCenterAccentButtonStyle())
                 } else {
-                    Button("刷新") { model.refreshApp(appID) }
+                    QuotaRefreshButton(model: model, app: appID)
                         .buttonStyle(ControlCenterGhostButtonStyle())
                     Button("停止读取") { model.disconnectApp(appID) }
                         .buttonStyle(ControlCenterGhostButtonStyle())
@@ -1779,7 +1779,7 @@ private struct AppsManagementSectionView: View {
                     Button("取消授权") { model.cancelAppAuthorization(appID) }
                         .buttonStyle(ControlCenterGhostButtonStyle())
                 } else if snap.hasStoredCredential || snap.readMode != .off {
-                    Button("刷新") { model.refreshApp(appID) }
+                    QuotaRefreshButton(model: model, app: appID)
                         .buttonStyle(ControlCenterGhostButtonStyle())
                     Button("清除凭据") { model.disconnectApp(appID) }
                         .buttonStyle(ControlCenterGhostButtonStyle())

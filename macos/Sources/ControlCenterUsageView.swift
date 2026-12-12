@@ -335,7 +335,11 @@ struct UsageBillingSectionView: View {
 
     private func quotaAppPanel(_ summary: AppUsageSummary) -> some View {
         let snap = model.snapshot(for: summary.id)
-        let grouped = groupAttributions(summary.windowAttributions)
+        let current = summary.windowAttributions.filter { row in
+            if row.isUnthrottledCompanion { return !snap.windows.isEmpty && snap.resetting.isEmpty }
+            return snap.windows.contains { "\(snap.id.rawValue):\($0.id)" == row.id && $0.reset == row.resetsAt && $0.remainingPercent == row.remainingPercent }
+        }
+        let grouped = groupAttributions(current)
 
         return VStack(alignment: .leading, spacing: 12) {
             // 订阅与来源顶栏（对齐 Powertools 订阅卡风格）
@@ -380,17 +384,12 @@ struct UsageBillingSectionView: View {
                         .background(palette.planBadgeBg, in: Capsule())
                         .foregroundStyle(palette.planBadgeFg)
                 }
-                if summary.id.canReadQuota {
-                    Button("刷新额度") {
-                        model.refreshApp(summary.id)
-                    }
+                QuotaRefreshButton(model: model, app: summary.id)
                     .buttonStyle(ControlCenterGhostButtonStyle())
-                    .disabled(summary.id == .codex && model.paused)
-                }
             }
 
             QuotaActions(model: model, app: summary.id)
-            if summary.windowAttributions.isEmpty {
+            if current.isEmpty && snap.resetting.isEmpty {
                 HStack(spacing: 10) {
                     Text(verbatim: model.safeStatus(snap.notice ?? (snap.isOpen ? "当前未返回有效额度窗口（不代表剩余 100% 或已用尽）。" : "打开该应用并启用只读查询后，会自动展示 5 小时限额与周限额。")))
                         .font(.system(size: 12))
