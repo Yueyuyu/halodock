@@ -204,6 +204,29 @@ export function computeCrossPageTargetIndex({ direction, page, perPage, totalCou
   return null;
 }
 
+export function hasLiveSpeed(entry, nowMs = Date.now()) {
+  const t = entry?.telemetry;
+  if (!t || entry.readMode === 'off' || !(t.tokensPerSecond > 0) ||
+      !Number.isFinite(t.tokensPerSecond) || !Number.isFinite(t.updatedAtMs)) return false;
+  const age = nowMs - t.updatedAtMs;
+  return age >= -5000 && age <= TELEMETRY_ACTIVE_FRESHNESS_MS &&
+    (entry.id !== 'codex' || entry.tasks?.some(task => task.state === 'running') === true);
+}
+
+// Schedule only the next expiry. A paused host must not leave an old speed lit.
+export function useSpeedClock(entries) {
+  const [, refresh] = useState(0);
+  const now = Date.now();
+  const until = Math.min(...entries.filter(e => hasLiveSpeed(e, now))
+    .map(e => e.telemetry.updatedAtMs + TELEMETRY_ACTIVE_FRESHNESS_MS));
+  useEffect(() => {
+    if (!Number.isFinite(until)) return;
+    const timer = setTimeout(() => refresh(n => n + 1), Math.max(1, until - Date.now() + 1));
+    return () => clearTimeout(timer);
+  }, [until]);
+  return now;
+}
+
 export function resolveLivingBrandMood({ entry, outerRemaining, baseMood = 'idle', celebrating = false, nowMs = Date.now() }) {
   if (!entry) return 'offline';
   const tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
@@ -212,16 +235,11 @@ export function resolveLivingBrandMood({ entry, outerRemaining, baseMood = 'idle
     || (entry.quotaState === 'signed-out' && entry.taskState === 'unsupported');
   if (muted) return 'offline';
   if (baseMood === 'attention' || tasks.some(task => task.state === 'attention')) return 'attention';
+  if (entry.quotaState === 'ready' && outerRemaining === 0) return 'spent';
   if (celebrating) return 'celebrating';
   if (entry.quotaState === 'loading' || entry.quotaState === 'authorizing' || entry.taskState === 'loading') return 'thinking';
-  const tel = entry.telemetry;
-  const telemetryFresh = Boolean(
-    tel && typeof tel.tokensPerSecond === 'number' && tel.tokensPerSecond > 0 &&
-    typeof tel.updatedAtMs === 'number' && Number.isFinite(tel.updatedAtMs) &&
-    (nowMs - tel.updatedAtMs) >= -5000 && (nowMs - tel.updatedAtMs) <= TELEMETRY_ACTIVE_FRESHNESS_MS
-  );
+  const telemetryFresh = hasLiveSpeed(entry, nowMs);
   if (baseMood === 'working' || tasks.some(task => task.state === 'running') || telemetryFresh) return 'working';
-  if (entry.quotaState === 'ready' && outerRemaining === 0) return 'spent';
   return 'idle';
 }
 
@@ -622,7 +640,7 @@ function SpeedSparkline({ values }) {
   );
 }
 
-export function PublicTelemetrySection({ appId, telemetry }) {
+export function PublicTelemetrySection({ appId, telemetry, live = false }) {
   const [open, setOpen] = useState(false);
   if (appId !== 'codex' && appId !== 'antigravity') return null;
 
@@ -637,9 +655,9 @@ export function PublicTelemetrySection({ appId, telemetry }) {
   return (
     <div className="pd-telemetry" data-open={open}>
       <button type="button" className="pd-telemetry-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-        <span className={telemetry ? 'pd-telemetry-speed' : 'pd-telemetry-muted'}>
-          <SpeedometerIcon active={Boolean(telemetry)} speed={telemetry?.tokensPerSecond} />
-          <span>{telemetry ? `${telemetry.tokensPerSecond.toFixed(1)} tok/s` : '输出速率不可用'}</span>
+        <span className={live ? 'pd-telemetry-speed' : 'pd-telemetry-muted'}>
+          <SpeedometerIcon active={live} speed={telemetry?.tokensPerSecond} />
+          <span>{telemetry && !live && '上次 '}{telemetry ? `${telemetry.tokensPerSecond.toFixed(1)} tok/s` : '输出速率不可用'}{telemetry?.updatedAtMs && !live ? ' · ' + new Date(telemetry.updatedAtMs).toLocaleTimeString() : ''}</span>
         </span>
         <span className="pd-telemetry-right">
           {ctxRatio !== null && (

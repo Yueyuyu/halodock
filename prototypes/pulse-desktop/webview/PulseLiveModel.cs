@@ -94,17 +94,20 @@ namespace CodexCompanion.PulseWebPreview {
     }
     TokenTelemetrySnapshot SelectHighlightedTelemetry() {
       if(tasks==null||tasks.Tasks.Count==0)return null;
-      TaskSnapshot active=tasks.Tasks.FirstOrDefault(t=>t.Telemetry!=null&&(t.State==CodexTaskState.Running||t.State==CodexTaskState.NeedsAttention));
+      TaskSnapshot active=tasks.Tasks.Where(t=>t.StateKnown&&t.Telemetry!=null&&t.State==CodexTaskState.Running)
+        .OrderByDescending(t=>t.Telemetry.UpdatedAtUtc).FirstOrDefault();
       if(active!=null)return active.Telemetry;
-      TaskSnapshot latest=tasks.Tasks.Where(t=>t.Telemetry!=null).OrderByDescending(t=>t.ActivityAtUtc).FirstOrDefault();
+      TaskSnapshot latest=tasks.Tasks.Where(t=>t.Telemetry!=null).OrderByDescending(t=>t.Telemetry.UpdatedAtUtc).FirstOrDefault();
       return latest==null?null:latest.Telemetry;
     }
     static PulseLiveTask Row(TaskSnapshot task,bool isWatched,bool available) {
       available=available&&task.StateKnown;
+      double age=task.Telemetry==null?Double.MaxValue:(DateTimeOffset.UtcNow-task.Telemetry.UpdatedAtUtc).TotalSeconds;
+      bool live=available&&task.State==CodexTaskState.Running&&age>=-5&&age<=30;
       return new PulseLiveTask {id=task.Id,title=String.IsNullOrWhiteSpace(task.Title)?"未命名 Codex 任务":task.Title,
         state=!available?"unavailable":task.State==CodexTaskState.Running?"running":task.State==CodexTaskState.NeedsAttention?"attention":"completed",
         detail=available?task.Detail:"暂不可用",watched=isWatched,canOpen=true,
-        tokPerSecond=task.Telemetry==null?(double?)null:Math.Round(task.Telemetry.TokensPerSecond,1)};
+        tokPerSecond=!live?(double?)null:Math.Round(task.Telemetry.TokensPerSecond,1)};
     }
   }
   internal sealed class PulseLiveSnapshot {

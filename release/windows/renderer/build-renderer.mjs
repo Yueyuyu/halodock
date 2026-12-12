@@ -56,11 +56,11 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="doubao-work"] .pd-living-glyph,
 [data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="working"][data-app="workbuddy"] .pd-living-glyph { animation:pd-pulse-work 1.5s ease-in-out infinite; }
 [data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="thinking"] .pd-living-glyph { animation:pd-thinking-tilt 3.2s ease-in-out infinite; }
-[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="attention"] .pd-living-glyph { animation:pd-attention-dock 1.85s ease-in-out infinite; }
-[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"] .pd-living-glyph { animation:pd-celebrate-hop 0.62s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="attention"] .pd-living-glyph { animation:pd-attention-dock 1.85s ease-in-out  1 forwards; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"] .pd-living-glyph { animation:pd-celebrate-hop 0.62s ease-in-out  1 forwards; }
 [data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"][data-app="codex"] .pd-living-glyph,
-[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"][data-app="claude"] .pd-living-glyph { animation:pd-celebrate-spin 1.1s linear infinite; }
-[data-ui-system="pulse-desktop"] .pd-living-bloom { position:absolute; inset:-2px; border-radius:50%; background:radial-gradient(circle,rgba(255,255,255,0.28) 0%,rgba(255,255,255,0) 70%); pointer-events:none; animation:pd-bloom-pulse 1.85s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-mark[data-motion="true"][data-living-mood="celebrating"][data-app="claude"] .pd-living-glyph { animation:pd-celebrate-spin 1.1s linear  1 forwards; }
+[data-ui-system="pulse-desktop"] .pd-living-bloom { position:absolute; inset:-2px; border-radius:50%; background:radial-gradient(circle,rgba(255,255,255,0.28) 0%,rgba(255,255,255,0) 70%); pointer-events:none; animation:pd-bloom-pulse 1.85s ease-in-out  1 forwards; }
 [data-ui-system="pulse-desktop"] .pd-living-thrust { position:absolute; left:50%; bottom:-2px; width:14px; height:10px; transform:translateX(-50%); border-radius:50%; background:radial-gradient(circle,rgba(74,155,255,0.42) 0%,rgba(74,155,255,0) 72%); pointer-events:none; animation:pd-thrust-glow 0.85s ease-in-out infinite; }
 [data-ui-system="pulse-desktop"] .pd-living-comet { position:absolute; inset:0; transform:rotate(-35deg); pointer-events:none; }
 [data-ui-system="pulse-desktop"] .pd-living-comet > i { position:absolute; left:50%; top:50%; width:2.8px; height:2.8px; margin:-1.4px 0 0 -1.4px; border-radius:50%; background:var(--pd-green); box-shadow:0 0 4px rgba(0,230,140,0.85); animation:pd-comet-orbit var(--pd-comet-dur,2.1s) linear infinite; }
@@ -83,7 +83,7 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-sparks-radial > i:nth-child(2), [data-ui-system="pulse-desktop"] .pd-sparks-warm > i:nth-child(2) { --pd-dx:-7px; --pd-dy:-4px; animation-delay:0.32s; }
 [data-ui-system="pulse-desktop"] .pd-sparks-radial > i:nth-child(3), [data-ui-system="pulse-desktop"] .pd-sparks-warm > i:nth-child(3) { --pd-dx:1px; --pd-dy:8px; animation-delay:0.64s; }
 [data-ui-system="pulse-desktop"] .pd-living-stars { position:absolute; inset:0; pointer-events:none; }
-[data-ui-system="pulse-desktop"] .pd-living-stars > i { position:absolute; left:50%; top:50%; width:2.8px; height:2.8px; margin:-1.4px 0 0 -1.4px; border-radius:1px; transform:rotate(45deg); animation:pd-star-burst 0.88s ease-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-living-stars > i { position:absolute; left:50%; top:50%; width:2.8px; height:2.8px; margin:-1.4px 0 0 -1.4px; border-radius:1px; transform:rotate(45deg); animation:pd-star-burst 0.88s ease-out  1 forwards; }
 [data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(1) { background:var(--pd-green); --pd-dx:0px; --pd-dy:-10px; animation-delay:0s; }
 [data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(2) { background:#FFE45E; --pd-dx:9px; --pd-dy:-5px; animation-delay:0.12s; }
 [data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(3) { background:#5AA8FF; --pd-dx:9px; --pd-dy:5px; animation-delay:0.24s; }
@@ -91,7 +91,7 @@ const TELEMETRY_CSS=`
 [data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(5) { background:var(--pd-green); --pd-dx:-9px; --pd-dy:5px; animation-delay:0.48s; }
 [data-ui-system="pulse-desktop"] .pd-living-stars > i:nth-child(6) { background:#FFE45E; --pd-dx:-9px; --pd-dy:-5px; animation-delay:0.6s; }
 [data-ui-system="pulse-desktop"] .pd-attention-dot { position:absolute; left:30.9px; top:5.1px; width:6px; height:6px; border-radius:50%; background:var(--pd-amber); transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px #000,0 0 6px 1px rgba(255,194,38,0.48); pointer-events:none; z-index:2; }
-[data-ui-system="pulse-desktop"] .pd-attention-dot[data-motion="true"] { animation:pd-attn-dot-breathe 2.0s ease-in-out infinite; }
+[data-ui-system="pulse-desktop"] .pd-attention-dot[data-motion="true"] { animation:pd-attn-dot-breathe 2.0s ease-in-out  1 forwards; }
 @keyframes pd-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
 @keyframes pd-idle-breathe { 0%,100% { transform:scale(1,1); } 50% { transform:scale(1.03,0.97); } }
 @keyframes pd-ag-idle { 0%,100% { transform:translateY(0.7px); } 50% { transform:translateY(-0.7px); } }
@@ -266,6 +266,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
   const changeAppsPerPage=(value)=>{const clamped=clampAppsPerPage(value);setAppsPerPage(clamped);saveAppsPerPage(clamped);};
   const rawEntries = applications?.length ? applications : [{id:'codex',name:'Codex',remaining,tasks,quotaState,taskState,resetLabel,sourceLabel,notice,iconMode:useLogo?'brand':'robot',persona,shape}];
   const entries = applyAppOrder(rawEntries, appOrder);
+  const speedNow = useSpeedClock(entries);
   const moveEntry = (id, targetIdx) => {
     setAppOrder(prev => {
       const nextOrder = reorderAppOrder(prev, entries, id, targetIdx);
@@ -312,7 +313,7 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
   const slotTops=[]; const slotHeights=[]; let slotCursor=endPad;
   for(let i=0;i<visibleEntries.length;i++){
     slotTops.push(slotCursor);
-    const hasSpd=Boolean(visibleEntries[i].telemetry&&Number.isFinite(visibleEntries[i].telemetry.tokensPerSecond));
+    const hasSpd=hasLiveSpeed(visibleEntries[i],speedNow);
     const disp=resolveRailQuota(visibleEntries[i],pinnedGroups[visibleEntries[i].id]);
     const slotH=disp.isDual?(hasSpd?84:70):(hasSpd?72:58);
     slotHeights.push(slotH);
@@ -381,13 +382,14 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     assert.ok(next.includes(grabBtn)&&next.includes(summaryStart)&&next.includes(ringUsage)&&next.includes(colorIndexAttr)&&next.includes(valueSpan)&&next.includes(pagerMarkup),'Pinned summary/pager slot changed');
     next=next
       .replace(grabBtn,`${grabBtn}{reorder.reorderingId&&pageCount>1&&page>0&&<span className="pd-reorder-top-cue" data-active={reorder.reorderEdgeDir===-1?'true':'false'} aria-hidden="true">⌃</span>}`)
-      .replace(summaryStart,`const hasSpd=Boolean(entry.telemetry&&Number.isFinite(entry.telemetry.tokensPerSecond));
+      .replace(summaryStart,`const hasSpd=hasLiveSpeed(entry,speedNow);
           const disp=resolveRailQuota(entry,pinnedGroups[entry.id]);
           const outerVal=disp.outer?quotaValue(disp.outer.remaining):entryValue;
           const innerVal=disp.inner?quotaValue(disp.inner.remaining):null;
-          const slotLivingMood=resolveLivingBrandMood({entry,outerRemaining:outerVal,baseMood:entryMood,celebrating:active&&celebrating&&entryMood!=='attention'});
-          return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(outerVal)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} data-brand-backed={needsBrandBacking(surfaceTheme,entry.id)?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
-      .replace(ringUsage,"<PulseQuotaRing appId={entry.id} remaining={outerVal} secondaryRemaining={innerVal} speedTps={entry.telemetry?.tokensPerSecond??null} livingMood={slotLivingMood} state={entry.quotaState} botState={entry.taskState} mood={slotLivingMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={livingMotion&&motionEnabled&&!disabled&&mode!=='docked'}")
+          const limiting=disp.isDual?Math.min(disp.outer.remaining,disp.inner.remaining):(disp.outer?.remaining??outerVal);
+          const slotLivingMood=resolveLivingBrandMood({entry,nowMs:speedNow,outerRemaining:limiting,baseMood:entryMood,celebrating:active&&celebrating&&entryMood!=='attention'});
+          return <button key={entry.id} type="button" className="pd-summary" data-application={entry.id} data-tone={quotaTone(limiting)} data-dual={disp.isDual?'true':undefined} data-has-speed={hasSpd?'true':undefined} data-reordering={reorder.reorderingId===entry.id?'true':undefined} data-brand-backed={needsBrandBacking(surfaceTheme,entry.id)?'true':undefined} style={{top:slotTops[index]??((attached?46:22)+index*76)}}`)
+      .replace(ringUsage,"<PulseQuotaRing appId={entry.id} remaining={outerVal} secondaryRemaining={innerVal} speedTps={hasSpd?entry.telemetry.tokensPerSecond:null} livingMood={slotLivingMood} state={entry.quotaState} botState={entry.taskState} mood={slotLivingMood} celebrating={active&&celebrating&&entryMood!=='attention'} motionEnabled={livingMotion&&motionEnabled&&!disabled&&mode!=='docked'}")
       .replace(colorIndexAttr,"colorIndex={page*perPage+index}")
       .replace(valueSpan,"{disp.isDual?<DualQuotaValue outer={disp.outer} inner={disp.inner}/>:<span className=\"pd-value\">{outerVal===null?'—':`${outerVal}%`}</span>}{hasSpd&&<span className=\"pd-speed\"><span>{entry.telemetry.tokensPerSecond>=100?entry.telemetry.tokensPerSecond.toFixed(0):entry.telemetry.tokensPerSecond.toFixed(1)}</span><span className=\"pd-speed-unit\">tok/s</span></span>}")
       .replace(pagerMarkup,"{pageCount>1&&<div className=\"pd-pages\" data-reorder-edge={reorder.reorderEdgeDir||undefined} style={{top:pagerTopY,bottom:'auto'}} aria-label=\"应用分页\"><button type=\"button\" aria-label=\"上一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page-1+pageCount)%pageCount)*perPage,entries.length-1)].id)}>‹</button><span>{page+1}/{pageCount}</span><button type=\"button\" aria-label=\"下一组应用\" onClick={()=>setSelectedId(entries[Math.min(((page+1)%pageCount)*perPage,entries.length-1)].id)}>›</button></div>}<span className=\"pd-rail-panel-divider\" style={{top:bottomDividerY}} aria-hidden=\"true\"/><button type=\"button\" className=\"pd-rail-panel-btn\" style={{top:bottomPanelBtnTop}} aria-label=\"打开控制中心面板\" title=\"打开控制中心面板\" onClick={openControlCenterPanel}>{panelGridSvg}</button>");
@@ -422,9 +424,9 @@ const publicSlotPlugin={name:'pulse-public-slots',enforce:'pre',transform(code,i
     const start=next.indexOf('{(selected.canRead||selected.canAuthorize)&&onApplicationAccountAction&&<div className="pd-account"');
     const end=next.indexOf("{taskState !== 'ready' &&",start);
     assert.ok(start>=0&&end>start,'Pinned account slot changed');
-    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion,loadAppsPerPage,saveAppsPerPage,clampAppsPerPage,MIN_APPS_PER_PAGE,MAX_APPS_PER_PAGE,useAdaptiveFloatingSurface,needsBrandBacking} from './PublicTelemetry.jsx';\n"+
+    return "import {PublicAccountControls} from './PublicAccountControls.jsx';\nimport {PublicTelemetrySection,PublicQuotaCards,DualQuotaValue,resolveRailQuota,resolveLivingBrandMood,hasLiveSpeed,useSpeedClock,loadPinnedGroups,savePinnedGroups,loadAppOrder,saveAppOrder,applyAppOrder,reorderAppOrder,useRailReorder,loadLivingMotion,saveLivingMotion,loadAppsPerPage,saveAppsPerPage,clampAppsPerPage,MIN_APPS_PER_PAGE,MAX_APPS_PER_PAGE,useAdaptiveFloatingSurface,needsBrandBacking} from './PublicTelemetry.jsx';\n"+
       next.slice(0,start)+
-      '<PublicTelemetrySection appId={selected.id} telemetry={selected.telemetry}/>'+
+      '<PublicTelemetrySection appId={selected.id} telemetry={selected.telemetry} live={hasLiveSpeed(selected,speedNow)}/>'+
       '<PublicAccountControls entry={selected} disabled={disabled} action={onApplicationAccountAction}/>'+
       next.slice(end);
   }
@@ -455,7 +457,7 @@ for(const name of ['index.html',...assets.map(asset=>'assets/'+asset)]) {
 await writeFile(resolve(out,'PUBLIC-BRAND.json'),JSON.stringify({schemaVersion:1,distribution:'public-brand',files:hashes},null,2));
 
 // SSR 使用真正发布的组件及固定快照，不打开窗口。测试品牌图标、同意门禁、双同心环与 tok/s 外轨/气泡遥测。
-const server=await createServer({...config,root,server:{middlewareMode:true,hmr:false},appType:'custom'});
+const server=await createServer({...config,root,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,hmr:false},appType:'custom'});
 try {
   const {PulseDesktopDock,requestPublicAccountAction}=await server.ssrLoadModule('/web/index.js');
   for (const [id,name,brandIcon] of [['codex','Codex','/openai.svg'],['antigravity','Antigravity','/antigravity.svg'],['zcode','ZCode',null]]) {
@@ -480,8 +482,8 @@ try {
   }
 
   // 验证外轨双同心环（Antigravity 多模型组自动瓶颈 + Codex Plus 双窗口）与完整 tok/s 单位，以及单窗口 Pro/Grok 保持单环
-  const agyTel={tokensPerSecond:165.9,averageTokensPerSecond:147.4,peakTokensPerSecond:293.6,lastOutputTokens:2064,lastStepDuration:12.4,recentSpeeds:[114.5,156.0,165.9],contextUsedTokens:270843,contextWindowTokens:512000,cachedInputTokens:224269,totalInputTokens:228526};
-  const codexTel={tokensPerSecond:66.2,averageTokensPerSecond:60.1,peakTokensPerSecond:78.4,lastOutputTokens:1240,lastStepDuration:18.7,recentSpeeds:[58.1,66.2],contextUsedTokens:64600,contextWindowTokens:258400,cachedInputTokens:61200,totalInputTokens:64600};
+  const agyTel={updatedAtMs:Date.now(),tokensPerSecond:165.9,averageTokensPerSecond:147.4,peakTokensPerSecond:293.6,lastOutputTokens:2064,lastStepDuration:12.4,recentSpeeds:[114.5,156.0,165.9],contextUsedTokens:270843,contextWindowTokens:512000,cachedInputTokens:224269,totalInputTokens:228526};
+  const codexTel={updatedAtMs:Date.now(),tokensPerSecond:66.2,averageTokensPerSecond:60.1,peakTokensPerSecond:78.4,lastOutputTokens:1240,lastStepDuration:18.7,recentSpeeds:[58.1,66.2],contextUsedTokens:64600,contextWindowTokens:258400,cachedInputTokens:61200,totalInputTokens:64600};
   const multiMarkup=renderToStaticMarkup(createElement(PulseDesktopDock,{mode:'expanded',applications:[
     {id:'antigravity',name:'Antigravity',brandIcon:'/antigravity.svg',iconMode:'brand',remaining:78,quotaState:'ready',taskState:'unsupported',tasks:[],telemetry:agyTel,
       quotaWindows:[
@@ -490,7 +492,7 @@ try {
         {label:'Claude and GPT · 5 小时剩余',remaining:100,group:'Claude and GPT',shortTag:'5h',resetLabel:'满额，开始使用后计时'},
         {label:'Claude and GPT · 周剩余',remaining:100,group:'Claude and GPT',shortTag:'周',resetLabel:'满额，开始使用后计时'}
       ]},
-    {id:'codex',name:'Codex',brandIcon:'/openai.svg',iconMode:'brand',remaining:46,quotaState:'ready',taskState:'ready',tasks:[],telemetry:codexTel,
+    {id:'codex',name:'Codex',brandIcon:'/openai.svg',iconMode:'brand',remaining:46,quotaState:'ready',taskState:'ready',tasks:[{id:'running',title:'输出中',state:'running',watched:false}],telemetry:codexTel,
       quotaWindows:[
         {label:'5 小时剩余额度',remaining:64,shortTag:'5h',resetLabel:'3 小时后重置'},
         {label:'周剩余额度',remaining:46,shortTag:'周',resetLabel:'4 天后重置'}
@@ -539,6 +541,14 @@ try {
   // 验证每页数量配置步进器与跨页拖拽数学（第 1 页拖入第 2 页末尾 + 单项第 2 页拖回第 1 页）
   assert.ok(multiMarkup.includes('每页数量')&&multiMarkup.includes('aria-label="减少每页数量"')&&multiMarkup.includes('aria-label="增加每页数量"'),'展开气泡应包含每页数量配置步进器');
   const telMod=await server.ssrLoadModule('/web/PublicTelemetry.jsx');
+  const ended = {id:'codex', name:'Codex', brandIcon:'/openai.svg',iconMode:'brand', remaining:85,quotaState:'ready',taskState:'ready',
+    tasks:[{id:'finished',title:'离线测试',state:'completed',watched:false}], telemetry:{...codexTel,updatedAtMs:nowMs-600000},
+    quotaWindows:[{label:'5 小时',remaining:85,shortTag:'5h'},{label:'周',remaining:0,shortTag:'周'}]};
+  const endedView=renderToStaticMarkup(createElement(PulseDesktopDock,{mode:'expanded',applications:[ended]}));
+  assert.ok(endedView.includes('data-living-mood="spent"') && endedView.includes('上次') && !endedView.includes('class="pd-speed"'));
+  assert.equal(telMod.hasLiveSpeed({...ended,telemetry:{...codexTel,updatedAtMs:nowMs}},nowMs),false);
+  assert.equal(telMod.hasLiveSpeed({...ended,tasks:[{state:'running'}]},nowMs),false);
+  assert.equal(telMod.resolveLivingBrandMood({entry:ended,outerRemaining:0,celebrating:true}), 'spent');
   assert.equal(telMod.clampAppsPerPage(0),1);
   assert.equal(telMod.clampAppsPerPage(4),4);
   assert.equal(telMod.clampAppsPerPage(99),9);
@@ -550,5 +560,5 @@ try {
   const cursorToEnd=telMod.reorderAppOrder(['codex','cursor','antigravity','grok-bot'],fourEntries,'cursor',3);
   assert.deepEqual(cursorToEnd,['codex','antigravity','grok-bot','cursor'],'Cursor 跨页移至最后位置顺序正确');
 
-  console.log('已验证公开 renderer：蓝底 Antigravity SVG、活体品牌图腾 6 态与外环暖黄点、每页数量步进器与跨页拖拽、双同心环与多模型组切换、完整 tok/s 外轨与详情遥测通过。');
+  console.log('已验证公开 renderer：蓝底 Antigravity SVG、活体品牌图腾 6 态与外环暖黄点、每页数量步进器与跨页拖拽、双同心环与多模型组切换、有效任务实时速率、历史速率与内环耗尽判断通过。');
 } finally {await server.close();}

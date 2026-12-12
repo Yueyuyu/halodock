@@ -144,7 +144,7 @@ namespace CodexCompanion.PulseWebPreview {
       var next=new AppServerClient();client=next;connectedAt=DateTime.UtcNow;lastQuotaRequest=connectedAt;
       next.QuotaUpdated+=delegate(object sender,QuotaEventArgs e) {Dispatch(sender,delegate {Model.ApplyQuota(e.Snapshot);RecordQuotaHistoryAsync();});};
       next.QuotaConnectionChanged+=delegate(object sender,TaskConnectionEventArgs e) {if(!e.Connected)Dispatch(sender,()=>Model.QuotaState="error");};
-      next.TasksUpdated+=delegate(object sender,TaskListEventArgs e) {Dispatch(sender,delegate {Model.ApplyTasks(e.Snapshot);TaskUpdates++;notifier.Update(e.Snapshot);});};
+      next.TasksUpdated+=delegate(object sender,TaskListEventArgs e) {Dispatch(sender,delegate {Model.ApplyTasks(e.Snapshot);TaskUpdates++;if(!PresentationPrivacy)notifier.Update(e.Snapshot);});};
       next.TaskConnectionChanged+=delegate(object sender,TaskConnectionEventArgs e) {if(!e.Connected)Dispatch(sender,delegate {Model.TasksState="error";notifier.Reset();});};
       next.Start();
     }
@@ -348,7 +348,7 @@ namespace CodexCompanion.PulseWebPreview {
       if(verification)return;
       if(task==null) {Model.Notice="任务已不在当前列表中，请刷新后重试";Publish();return;}
       string status;
-      if(!CodexThreadNavigator.TryOpen(task,out status)) {Model.Notice=status;notifier.ShowNavigationError(task,status);}
+      if(!CodexThreadNavigator.TryOpen(task,out status)) {Model.Notice=status;if(!PresentationPrivacy)notifier.ShowNavigationError(task,status);}
       else Model.Notice="已请求 Codex 打开对应任务";
       Publish();
     }
@@ -798,9 +798,23 @@ namespace CodexCompanion.PulseWebPreview {
       Model.Notice=appearance.Set(id,mode)?"":"图标选择保存失败，请重试；原设置未更改";Publish();
     }
 
+    bool PresentationPrivacy { get { return preferences.FocusProfile=="presentationPrivacy"; } }
+
     internal void Publish() {
       if(!ready||disposed)return;
       var state=Model.Snapshot();
+      // Only redact the outgoing copies. Keep live task navigation and cached data intact.
+      bool privacy=PresentationPrivacy;
+      if(privacy) {
+        notifier.Reset();
+        state.notice="";
+        state.telemetry=null;
+        foreach(var row in state.tasks) {
+          row.title="演示隐私 · 任务标题已隐藏";
+          row.detail="";
+          row.tokPerSecond=null;
+        }
+      }
       var extraMap=new Dictionary<string,object>(StringComparer.OrdinalIgnoreCase);
       var extraRawMap=new Dictionary<string,object>(StringComparer.OrdinalIgnoreCase);
       if(!verification) {
@@ -810,8 +824,15 @@ namespace CodexCompanion.PulseWebPreview {
           object idObj;
           if(dict!=null&&dict.TryGetValue("id",out idObj)&&idObj is string) {
             string aid=(string)idObj;
+            if(privacy) {
+              var account=dict["state"] as Dictionary<string,object>;
+              if(account==null)continue;
+              account["notice"]="";
+              account["telemetry"]=null;
+              account["sourceLabel"]="只读来源";
+            }
             extraMap[aid]=dict["state"];
-            extraRawMap[aid]=item;
+            extraRawMap[aid]=privacy?(object)dict:item;
           }
         }
       }
@@ -851,7 +872,7 @@ namespace CodexCompanion.PulseWebPreview {
           });
         }
 
-        object usageDto=cachedUsageDto;
+        object usageDto=privacy?null:cachedUsageDto;
         controlCenter.PushState(new {
           version=typeof(PulseLiveRuntime).Assembly.GetName().Version.ToString(3),
           codexPaused=preferences.CodexPaused,

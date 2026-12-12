@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import openai from '../assets/openai.svg';
 import './bot-mark.css';
 
@@ -11,21 +12,35 @@ export function BotMark({
   brandIcon = openai,
   brandLabel = '?',
 }) {
-  const effectiveMood = celebrating && mood !== 'attention' ? 'celebrating' : (mood === 'happy' ? 'celebrating' : mood === 'loading' ? 'thinking' : mood);
-  const animated = Boolean(motionEnabled) && effectiveMood !== 'offline';
+  const effectiveMood = celebrating && !['attention', 'spent', 'offline'].includes(mood) ? 'celebrating' : (mood === 'happy' ? 'celebrating' : mood === 'loading' ? 'thinking' : mood);
+  const animated = Boolean(motionEnabled) && !['offline', 'idle', 'spent'].includes(effectiveMood);
   const tps = typeof speedTps === 'number' && Number.isFinite(speedTps) ? Math.max(0, Math.min(speedTps, 260)) : 60;
   const energy = Math.min(2.2, 0.78 + tps / 95);
 
-  const spinDur = appId === 'codex'
-    ? (effectiveMood === 'working' ? `${(360 / (48 + tps * 0.95)).toFixed(2)}s` : '36s')
-    : appId === 'claude'
-      ? (effectiveMood === 'working' ? `${(360 / (26 + tps * 0.42)).toFixed(2)}s` : '48s')
-      : '4s';
-  const floatDur = effectiveMood === 'working' ? `${Math.max(0.75, 1.85 / energy).toFixed(2)}s` : '3.1s';
-  const cometDur = effectiveMood === 'working'
-    ? `${(6.283 / (2.6 + tps / 95)).toFixed(2)}s`
-    : effectiveMood === 'celebrating' ? '1.4s' : '5.7s';
-  const sparkDur = `${Math.max(0.55, 1.25 / energy).toFixed(2)}s`;
+  const mark = useRef(null);
+  // Keep the CSS timeline fixed. updatePlaybackRate preserves each running phase.
+  useEffect(() => {
+    if (!animated || effectiveMood !== 'working' || !mark.current?.getAnimations) return;
+    const rates = {
+      'pd-spin': 4 * (appId === 'claude' ? 26 + tps * 0.42 : 48 + tps * 0.95) / 360,
+      'pd-ag-work': 1.85 / Math.max(0.75, 1.85 / energy),
+      'pd-comet-orbit': 2 * (2.6 + tps / 95) / 6.283,
+      'pd-spark-out': energy, 'pd-spark-rise': energy,
+    };
+    const animations = mark.current.getAnimations({ subtree: true })
+      .filter(anim => Object.hasOwn(rates, anim.animationName) && anim.updatePlaybackRate)
+      .map(anim => ({ anim, from: anim.playbackRate, to: rates[anim.animationName] }));
+    if (!animations.length) return;
+    const start = performance.now();
+    let frame;
+    function smooth(now) {
+      const t = Math.min(1, Math.max(0, (now - start) / 180));
+      animations.forEach(({anim, from, to}) => anim.updatePlaybackRate(from + (to - from) * t * (2 - t)));
+      if (t < 1) frame = requestAnimationFrame(smooth);
+    }
+    frame = requestAnimationFrame(smooth);
+    return () => cancelAnimationFrame(frame);
+  }, [appId, animated, effectiveMood, tps, energy]);
 
   const showSparks = animated && effectiveMood === 'working' && (
     (appId === 'codex' && tps >= 60) ||
@@ -40,16 +55,17 @@ export function BotMark({
   const showAttentionBloom = animated && effectiveMood === 'attention';
 
   return <span
+    ref={mark}
     className="pd-bot pd-living-mark"
     data-source="pulse-brand"
     data-app={appId}
     data-living-mood={effectiveMood}
     data-motion={animated ? 'true' : 'false'}
     style={{
-      '--pd-spin-dur': spinDur,
-      '--pd-float-dur': floatDur,
-      '--pd-comet-dur': cometDur,
-      '--pd-spark-dur': sparkDur,
+      '--pd-spin-dur': '4s',
+      '--pd-float-dur': '1.85s',
+      '--pd-comet-dur': effectiveMood === 'celebrating' ? '1.4s' : '2s',
+      '--pd-spark-dur': '1.25s',
     }}
     aria-hidden="true"
   >

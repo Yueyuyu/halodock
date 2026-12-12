@@ -329,7 +329,30 @@ namespace CodexCompanion.PulseWebPreview {
 
   function getApps() {
     var p = state.payload || {};
-    return p.allApplications || p.applications || [];
+    var pins = {};
+    try { pins = JSON.parse(localStorage.getItem('pulse.pinnedQuotaGroups.v1') || '{}') || {}; } catch(e) {}
+    return (p.allApplications || p.applications || []).map(function(a){
+      var st = Object.assign({}, a.state || {});
+      var raw = st.quotaWindows || [];
+      var windows = raw.filter(function(w){
+        return w && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100 &&
+          (!w.resetsAt || Date.parse(w.resetsAt) > Date.now());
+      });
+      var group = function(w){ return w.group || (String(w.label).includes(' · ') ? w.label.split(' · ')[0].trim() : ''); };
+      var pinned = windows.filter(function(w){ return pins[a.id] && group(w) === pins[a.id]; });
+      var limit = (pinned.length ? pinned : windows).reduce(function(best,w){
+        return !best || w.remaining < best.remaining ? w : best;
+      }, null);
+      var ready = st.quotaState === 'ready' && st.readMode !== 'off';
+      st.quotaWindows = ready ? windows : [];
+      st.limit = ready ? limit : null;
+      st.remaining = !ready ? null : (limit ? limit.remaining : (raw.length ? null : st.remaining));
+      if (isPrivacy()) {
+        st.notice = ''; st.telemetry = null; st.sourceLabel = '只读来源';
+        st.tasks = (st.tasks || []).map(function(t){ return Object.assign({}, t, {title:'演示隐私 · 任务标题已隐藏',detail:'',tokPerSecond:null}); });
+      }
+      return Object.assign({}, a, {state:st});
+    });
   }
   function getApp(id) {
     var apps = getApps();
@@ -337,7 +360,7 @@ namespace CodexCompanion.PulseWebPreview {
     return null;
   }
   function getUsage() {
-    return (state.payload && state.payload.usage) || { appSummaries: [], requests: [], errors: [], pricingRules: [] };
+    return (!isPrivacy() && state.payload && state.payload.usage) || { appSummaries: [], requests: [], errors: [], pricingRules: [] };
   }
   function cutoffForRange(rangeId) {
     var now = Date.now();
@@ -387,6 +410,14 @@ namespace CodexCompanion.PulseWebPreview {
     });
   }
 
+  function speedSample(a) {
+    var st = a && a.state, tel = st && st.telemetry;
+    if (isPrivacy() || !tel || !Number.isFinite(tel.tokensPerSecond) || tel.tokensPerSecond <= 0) return null;
+    var stamp = Number.isFinite(tel.updatedAtMs) ? tel.updatedAtMs : 0;
+    var age = Date.now() - stamp;
+    var running = a.id !== 'codex' || (!state.payload.codexPaused && (st.tasks || []).some(function(t){return t.state === 'running';}));
+    return {id:a.id, t:tel, stamp:stamp, live:!!a.open && st.readMode !== 'off' && running && age >= -5000 && age <= 30000};
+  }
   function renderOverview() {
     var p = state.payload || {};
     var apps = getApps();
@@ -394,19 +425,22 @@ namespace CodexCompanion.PulseWebPreview {
     var lowest = null;
     openApps.forEach(function(a){
       var rem = a.state && a.state.remaining;
-      if (typeof rem === 'number' && (lowest === null || rem < lowest.rem)) lowest = { id: a.id, rem: Math.round(rem) };
+      if (typeof rem === 'number' && (lowest === null || rem < lowest.rem)) lowest = { id:a.id, rem:rem, limit:a.state.limit };
     });
     var codex = getApp('codex');
     var agy = getApp('antigravity');
-    var activeTel = (codex && codex.state && codex.state.telemetry) ? { id:'codex', t:codex.state.telemetry }
-      : ((agy && agy.state && agy.state.telemetry) ? { id:'antigravity', t:agy.state.telemetry } : null);
+    var activeTel = [speedSample(codex), speedSample(agy)].filter(Boolean).sort(function(a,b){
+      return Number(b.live) - Number(a.live) || b.stamp - a.stamp;
+    })[0];
+    var live = activeTel && activeTel.live;
+    var readable = openApps.filter(function(a){return Number.isFinite(a.state.remaining);}).length;
     var net = p.network || { latencyLabel:'未探测', verdictHeadline:'点击查看诊断' };
     var pref = p.preferences || {};
 
     var html = '<div class=""kpi-grid"">';
-    html += '<div class=""card""><div class=""kpi-title"">已检测应用</div><div class=""kpi-val mono"">' + openApps.length + ' / 9</div><div class=""kpi-sub"">' + (codex && codex.open ? 'Codex 运行中' : 'Codex 未运行') + '</div></div>';
-    html += '<div class=""card""><div class=""kpi-title"">最低剩余额度</div><div class=""kpi-val mono"" style=""color:' + (lowest ? qColor(lowest.rem) : 'var(--ink-3)') + '"">' + (lowest ? lowest.rem + '%' : '—') + '</div><div class=""kpi-sub"">' + (lowest ? (APP_NAMES[lowest.id] || lowest.id) + ' 当前瓶颈' : '暂无已就绪额度') + '</div></div>';
-    html += '<div class=""card""><div class=""kpi-title"">实时输出速率</div><div class=""kpi-val mono"" style=""color:var(--green)"">' + (activeTel ? Number(activeTel.t.tokensPerSecond || 0).toFixed(1) + ' tok/s' : '—') + '</div><div class=""kpi-sub"">' + (activeTel ? (APP_NAMES[activeTel.id] + ' · 峰值 ' + Number(activeTel.t.peakTokensPerSecond || activeTel.t.tokensPerSecond || 0).toFixed(1)) : '等待模型输出') + '</div></div>';
+    html += '<div class=""card""><div class=""kpi-title"">已检测应用</div><div class=""kpi-val mono"">' + openApps.length + ' / 9</div><div class=""kpi-sub"">' + ('额度可读 ' + readable + ' · 任务接入 ' + (codex && codex.open && codex.state.tasksState === 'ready' ? 1 : 0)) + '</div></div>';
+    html += '<div class=""card""><div class=""kpi-title"">最低剩余额度</div><div class=""kpi-val mono"" style=""color:' + (lowest ? qColor(lowest.rem) : 'var(--ink-3)') + '"">' + (lowest ? Number(lowest.rem.toFixed(2)) + '%' : '—') + '</div><div class=""kpi-sub"">' + (lowest ? esc(APP_NAMES[lowest.id] || lowest.id) + (lowest.limit ? ' · ' + esc(lowest.limit.label) + ' ' + esc(fmtReset(lowest.limit.resetsAt)) : '') : '暂无已就绪额度') + '</div></div>';
+    html += '<div class=""card""><div class=""kpi-title"">' + (live ? '实时输出速率' : '上次输出速率') + '</div><div class=""kpi-val mono"" style=""color:' + (live ? 'var(--green)' : 'var(--ink-3)') + '"">' + (activeTel ? Number(activeTel.t.tokensPerSecond || 0).toFixed(1) + ' tok/s' : '—') + '</div><div class=""kpi-sub"">' + (activeTel ? (APP_NAMES[activeTel.id] + (live ? ' · 峰值 ' + Number(activeTel.t.peakTokensPerSecond || activeTel.t.tokensPerSecond).toFixed(1) : (activeTel.stamp ? ' · ' + new Date(activeTel.stamp).toLocaleString() : ''))) : '等待模型输出') + '</div></div>';
     html += '<div class=""card"" style=""cursor:pointer"" id=""netKpi""><div class=""kpi-title"">双链路网络</div><div class=""kpi-val mono"" style=""color:' + (pref.floatingNetworkMonitor === false ? 'var(--ink-3)' : layerColor(net.physicalStatus)) + '"">' + esc(pref.floatingNetworkMonitor === false ? '已关闭' : (net.latencyLabel || '检测中')) + '</div><div class=""kpi-sub"">' + esc(pref.floatingNetworkMonitor === false ? '可在偏好中开启监测' : (net.verdictHeadline || net.summary || '')) + '</div></div>';
     html += '</div>';
 
@@ -415,7 +449,7 @@ namespace CodexCompanion.PulseWebPreview {
     var e7 = filterErrs('all', '7d');
     var tok7 = 0, cost7 = 0, save7 = 0;
     r7.forEach(function(r){ tok7 += Number(r.totalTokens || 0); cost7 += Number(r.estimatedCostUSD || 0); save7 += Number(r.cacheSavingsUSD || 0); });
-    html += '<button class=""strip-btn"" id=""goUsageStrip""><div style=""min-width:0;flex:1""><div style=""font-size:13px;font-weight:600"">多 AI 统一额度与账单（近 7 天只读统计）</div><div class=""mono"" style=""font-size:11px;color:var(--ink-2);margin-top:3px;line-height:1.45"">共 ' + r7.length + ' 步本地请求 · 消耗 ' + fmtTok(tok7) + ' tok · 折合估算 ' + fmtUsd(cost7) + (save7 > 0.01 ? '（缓存省 ' + fmtUsd(save7) + '）' : '') + ' · 异常 ' + e7.length + ' 条</div></div><span style=""color:var(--green);font-weight:600;font-size:12px;white-space:nowrap;flex-shrink:0"">进入账单中心 →</span></button>';
+    if (!isPrivacy()) html += '<button class=""strip-btn"" id=""goUsageStrip""><div style=""min-width:0;flex:1""><div style=""font-size:13px;font-weight:600"">多 AI 统一额度与账单（近 7 天只读统计）</div><div class=""mono"" style=""font-size:11px;color:var(--ink-2);margin-top:3px;line-height:1.45"">共 ' + r7.length + ' 步本地请求 · 消耗 ' + fmtTok(tok7) + ' tok · 折合估算 ' + fmtUsd(cost7) + (save7 > 0.01 ? '（缓存省 ' + fmtUsd(save7) + '）' : '') + ' · 异常 ' + e7.length + ' 条</div></div><span style=""color:var(--green);font-weight:600;font-size:12px;white-space:nowrap;flex-shrink:0"">进入账单中心 →</span></button>';
 
     var list = state.showAllApps ? apps : (openApps.length ? openApps : apps.slice(0, 1));
     html += '<div><div class=""section-head""><h2>应用额度与遥测总墙</h2><label style=""font-size:12px;color:var(--ink-2);cursor:pointer""><input type=""checkbox"" id=""showAllToggle"" ' + (state.showAllApps ? 'checked' : '') + '/> 显示全部 9 款应用</label></div><div class=""grid-2"">';
@@ -427,10 +461,10 @@ namespace CodexCompanion.PulseWebPreview {
       appReqs.forEach(function(r){ aTok += Number(r.totalTokens || 0); aCost += Number(r.estimatedCostUSD || 0); });
       html += '<div class=""card""><div style=""display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"">';
       html += '<div><strong>' + esc(APP_NAMES[a.id] || a.id) + '</strong> <span class=""pill ' + (a.open ? 'green' : '') + '"">' + (a.open ? '运行中' : '未打开') + '</span><div style=""font-size:11px;color:var(--ink-3);margin-top:2px"">' + esc(st.sourceLabel || (a.id === 'codex' ? 'Codex 只读' : '只读来源')) + '</div></div>';
-      html += '<div class=""mono"" style=""font-size:18px;font-weight:700;color:' + (typeof st.remaining === 'number' ? qColor(st.remaining) : 'var(--ink-3)') + '"">' + (typeof st.remaining === 'number' ? Math.round(st.remaining) + '%' : '—') + '</div></div>';
+      html += '<div class=""mono"" style=""font-size:18px;font-weight:700;color:' + (typeof st.remaining === 'number' ? qColor(st.remaining) : 'var(--ink-3)') + '"">' + (typeof st.remaining === 'number' ? Number(st.remaining.toFixed(2)) + '%' : '—') + '</div></div>';
       if (wins.length) {
         wins.slice(0, 3).forEach(function(w){
-          var rem = Math.round(Number(w.remaining || 0));
+          var rem = Number(w.remaining.toFixed(2));
           html += '<div style=""margin-bottom:7px""><div style=""display:flex;justify-content:space-between;font-size:11px""><span style=""color:var(--ink-2)"">' + esc(w.label) + '</span><span class=""mono""><span style=""color:var(--ink-3);margin-right:6px"">' + esc(fmtReset(w.resetsAt)) + '</span><strong style=""color:' + qColor(rem) + '"">' + rem + '%</strong></span></div><div class=""bar-track""><div class=""bar-fill"" style=""width:' + Math.max(2, rem) + '%;background:' + qColor(rem) + '""></div></div></div>';
         });
       } else {
@@ -455,6 +489,7 @@ namespace CodexCompanion.PulseWebPreview {
   }
 
   function renderUsage() {
+    if (isPrivacy()) return '<div class=""empty"">' + tr('演示隐私已隐藏账单、项目和用量明细，请在总览查看剩余额度。','Billing and project details are hidden. See Overview for quota.') + '</div>';
     var u = getUsage();
     var summaries = u.appSummaries || [];
     var reqs = filterReqs(state.usageApp, state.usageRange);
@@ -842,7 +877,10 @@ namespace CodexCompanion.PulseWebPreview {
   }
 
   function renderTelemetryCard(title, tel) {
-    var html = '<div class=""card""><div class=""section-head""><h2>' + esc(title) + '</h2><span class=""mono"" style=""font-weight:700;color:' + (tel ? 'var(--green)' : 'var(--ink-3)') + '"">' + (tel ? Number(tel.tokensPerSecond || 0).toFixed(1) + ' tok/s' : '暂无采样') + '</span></div>';
+    var sample = speedSample(getApp(title === 'Codex' ? 'codex' : 'antigravity'));
+    var live = sample && sample.live;
+    if (tel && !live) title += ' · 上次';
+    var html = '<div class=""card""><div class=""section-head""><h2>' + esc(title) + '</h2><span class=""mono"" style=""font-weight:700;color:' + (live ? 'var(--green)' : 'var(--ink-3)') + '"">' + (tel ? Number(tel.tokensPerSecond || 0).toFixed(1) + ' tok/s' : '暂无采样') + '</span></div>';
     if (tel) {
       var ctxPct = (tel.contextUsedTokens && tel.contextWindowTokens) ? Math.round(tel.contextUsedTokens * 100 / tel.contextWindowTokens) + '%' : '—';
       var cacheDenom = tel.totalInputTokens || tel.contextUsedTokens;
@@ -1374,6 +1412,7 @@ namespace CodexCompanion.PulseWebPreview {
     document.getElementById('toggleWidgetBtn').textContent = fVis ? '隐藏浮窗' : '显示浮窗';
     var nb = document.getElementById('noticeBanner');
     var notice = codex && codex.state && codex.state.notice;
+    if (isPrivacy()) notice = tr('演示隐私', 'Presentation privacy');
     if (notice) { nb.textContent = notice; nb.style.display = 'inline-block'; } else { nb.style.display = 'none'; }
 
     renderNav();
@@ -1418,6 +1457,10 @@ namespace CodexCompanion.PulseWebPreview {
       if (typeof msg === 'string') { try { msg = JSON.parse(msg); } catch(e) { return; } }
       if (msg && msg.type === 'state') {
         state.payload = msg.payload;
+        if (isPrivacy()) {
+          state.taskQuery = ''; state.reqQuery = '';
+          state.editingPriceId = null; state.showAddPrice = false;
+        }
         var editingInput = document.activeElement && (document.activeElement.tagName === 'INPUT');
         if (!editingInput || state.editingPriceId === null && !state.showAddPrice) {
           render(editingInput);
