@@ -59,6 +59,10 @@ struct UsageBillingSectionView: View {
                 capabilityBanner(for: app)
             }
 
+            if model.focusProfile.hidesBillingAmounts && ui.usageSubTab != .quota {
+                Label("演示隐私已隐藏项目、用量明细、价格与错误记录", systemImage: "eye.slash")
+                    .frame(maxWidth: .infinity, minHeight: 100)
+            } else {
             switch ui.usageSubTab {
             case .quota:
                 usageQuotaTab
@@ -70,6 +74,7 @@ struct UsageBillingSectionView: View {
                 usageErrorsTab
             case .pricing:
                 usagePricingTab
+            }
             }
         }
     }
@@ -361,13 +366,13 @@ struct UsageBillingSectionView: View {
                         )
                         StatusPill(text: summary.capability.badgeText, color: palette.accentBlue)
                     }
-                    Text(verbatim: "\(snap.sourceLabel)\(snap.notice.map { " · \($0)" } ?? "")")
+                    Text(verbatim: model.safeStatus("\(snap.sourceLabel)\(snap.notice.map { " · \($0)" } ?? "")"))
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)
                 }
                 Spacer()
-                if let plan = summary.planLabel {
+                if !model.focusProfile.hidesAccountIdentifiers, let plan = summary.planLabel {
                     Text(verbatim: plan)
                         .font(.system(size: 11.5, weight: .semibold))
                         .padding(.horizontal, 11)
@@ -384,9 +389,10 @@ struct UsageBillingSectionView: View {
                 }
             }
 
+            QuotaActions(model: model, app: summary.id)
             if summary.windowAttributions.isEmpty {
                 HStack(spacing: 10) {
-                    Text(verbatim: snap.notice ?? (snap.isOpen ? "当前未返回有效额度窗口（不代表剩余 100% 或已用尽）。" : "打开该应用并启用只读查询后，会自动展示 5 小时限额与周限额。"))
+                    Text(verbatim: model.safeStatus(snap.notice ?? (snap.isOpen ? "当前未返回有效额度窗口（不代表剩余 100% 或已用尽）。" : "打开该应用并启用只读查询后，会自动展示 5 小时限额与周限额。")))
                         .font(.system(size: 12))
                         .foregroundStyle(palette.inkSecondary)
                     Spacer()
@@ -482,6 +488,7 @@ struct UsageBillingSectionView: View {
         let isFullUnticking = !win.isUnthrottledCompanion && win.remainingPercent >= 99.95 && win.resetsAt == nil
         let usedPctText = String(format: "%.1f%%", win.usedFraction * 100.0)
         let estimateTooltip: String = {
+            if model.focusProfile.hidesBillingAmounts { return "演示隐私已隐藏用量与金额" }
             if let fullTok = win.estimatedFullTokens, let fullUsd = win.estimatedFullCostUSD {
                 var tip = "按本周期已用 \(usedPctText)（\(UsageBillingAggregator.formatTokenCount(win.totalTokens)) / \(UsageBillingAggregator.formatUSD(win.estimatedCostUSD))）反推 100% 满额：约 \(UsageBillingAggregator.formatTokenCount(fullTok)) Token / \(UsageBillingAggregator.formatUSD(fullUsd))"
                 if let remUsd = win.estimatedRemainingCostUSD, let remTok = win.estimatedRemainingTokens {
@@ -585,7 +592,7 @@ struct UsageBillingSectionView: View {
             }
 
             // 辅行：透明列出本周期实际已用（与约剩折合），避免满额预估与实耗混淆
-            if win.hasLocalTokenData && !isFullUnticking {
+            if !model.focusProfile.hidesBillingAmounts && win.hasLocalTokenData && !isFullUnticking {
                 HStack(spacing: 6) {
                     let prefix = win.isUnthrottledCompanion ? "近 5h 已用" : "本周期已用"
                     if win.totalTokens > 0 {
@@ -969,7 +976,7 @@ struct UsageBillingSectionView: View {
                                     Text(verbatim: req.modelName)
                                         .font(.system(size: 12, weight: .semibold))
                                         .lineLimit(1)
-                                    if let project = req.projectLabel {
+                                    if !model.focusProfile.hidesBillingAmounts, let project = req.projectLabel {
                                         StatusPill(text: project, color: palette.accentBlue)
                                     }
                                     if req.status != .success {
@@ -998,11 +1005,11 @@ struct UsageBillingSectionView: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(verbatim: UsageBillingAggregator.formatUSD(cost))
+                                Text(verbatim: model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(cost)))
                                     .font(.system(size: 12.5, weight: .bold))
                                     .monospacedDigit()
                                     .foregroundStyle(palette.green)
-                                Text(verbatim: UsageBillingAggregator.formatTokenCount(req.totalTokens) + " tok")
+                                Text(verbatim: model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(req.totalTokens) + " tok"))
                                     .font(.system(size: 10.5))
                                     .monospacedDigit()
                                     .foregroundStyle(palette.inkSecondary)

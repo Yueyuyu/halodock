@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor
 final class PulseDockState: ObservableObject {
+    @Published var motionVisible = true
     @Published var mode: DockMode = .compact
     @Published var side: DockSide = .right
     @Published var attached: Bool = false
@@ -282,12 +283,12 @@ private struct PulseDesktopDockView: View {
     private var railSlots: [RailSlotSpec] {
         visiblePageApps.map { appID in
             RailSlotSpec(
-                hasSpeed: model.telemetry(for: appID) != nil,
-                hasDualQuota: model.railDisplay(for: appID).isDual
+                hasSpeed: model.railSpeed(appID) != nil,
+                hasDualQuota: model.railQuota(appID).isDual
             )
         }
     }
-    private var hasTopNetworkPin: Bool { model.floatingNetworkMonitor }
+    private var hasTopNetworkPin: Bool { model.showNetwork }
     private var showingNetworkBubble: Bool { hasTopNetworkPin && dock.selectedNetwork }
     private var railLayout: MultiAppRailLayout {
         FloatingPlacement.multiAppLayout(slots: railSlots, attached: dock.attached, hasPager: pageCount > 1, hasTopPin: hasTopNetworkPin, hasPanelButton: true)
@@ -332,15 +333,16 @@ private struct PulseDesktopDockView: View {
             } else {
                 HStack(alignment: .top, spacing: CGFloat(FloatingPlacement.railPanelGap)) {
                     if dock.side == .right {
-                        if dock.mode == .expanded { detailBubblePanel }
+                        if dock.mode == .expanded { detailBubblePanel.transition(.opacity) }
                         railView
                     } else {
                         railView
-                        if dock.mode == .expanded { detailBubblePanel }
+                        if dock.mode == .expanded { detailBubblePanel.transition(.opacity) }
                     }
                 }
             }
         }
+        .animation(.easeOut(duration: 0.14), value: dock.mode == .expanded)
         .environment(\.floatingTheme, theme)
         .frame(width: CGFloat(FloatingPlacement.canvasWidth),
                height: dock.canvasHeight,
@@ -419,10 +421,10 @@ private struct PulseDesktopDockView: View {
             }
 
             if let topPin = layout.topPinSlot {
-                let isWindowActive = model.floatingVisible && dock.mode != .docked
+                let isWindowActive = model.floatingVisible && dock.motionVisible && dock.mode != .docked
                 PulseNetworkSlotView(
                     snapshot: model.networkHealth,
-                    motionEnabled: model.floatingLivingMotion,
+                    motionEnabled: model.floatingLivingMotion && !model.focusProfile.isMinimalFocus,
                     isWindowActive: isWindowActive
                 )
                 .padding(.top, CGFloat(topPin.top - 2))
@@ -446,41 +448,44 @@ private struct PulseDesktopDockView: View {
 
             ForEach(Array(visiblePageApps.enumerated()), id: \.element) { index, appID in
                 let slot = layout.slots[min(index, layout.slots.count - 1)]
-                let display = model.railDisplay(for: appID)
-                let tel = model.telemetry(for: appID)
-                let tone = PulseQuotaTone.from(remaining: display.outer?.remaining)
-                let mood = model.brandMood(for: appID)
-                let isWindowActive = model.floatingVisible && dock.mode != .docked
+                let display = model.railQuota(appID)
+                let tel = model.railSpeed(appID)
+                let live = model.isLive(appID)
+                let tone = PulseQuotaTone.from(remaining: model.bottleneck(appID)?.statusPercent)
+                let currentMood = model.brandMood(for: appID)
+                let mood: PulseBrandMood = (!model.showTasks && currentMood == .attention) || (!model.showQuota && currentMood == .spent) ? .idle : currentMood
+                let isWindowActive = model.floatingVisible && dock.motionVisible && dock.mode != .docked
 
                 let isReordering = (dock.reorderingApp == appID)
 
                 VStack(spacing: 0) {
                     PulseQuotaRingView(
                         appID: appID,
-                        remaining: display.outer?.remaining,
-                        secondaryRemaining: display.inner?.remaining,
+                        remaining: display.outer?.statusPercent,
+                        secondaryRemaining: display.inner?.statusPercent,
                         mood: mood,
-                        speedTps: tel?.tokensPerSecond,
-                        motionEnabled: model.floatingLivingMotion,
+                        speedTps: live ? tel?.tokensPerSecond : nil,
+                        motionEnabled: model.floatingLivingMotion && !model.focusProfile.isMinimalFocus,
                         isWindowActive: isWindowActive
                     )
-                    if let outer = display.outer, let inner = display.inner {
-                        let innerTighter = inner.remaining < outer.remaining
+                    if !model.showQuota { Color.clear.frame(height: 19) }
+                    else if let outer = display.outer, let inner = display.inner {
+                        let innerTighter = inner.remainingPercent < outer.remainingPercent
                         VStack(spacing: 1) {
                             dualQuotaLine(
                                 tag: outer.shortTag.isEmpty ? "5h" : outer.shortTag,
-                                remaining: outer.remaining,
+                                remaining: outer.statusPercent, text: outer.percentText,
                                 emphasized: !innerTighter
                             )
                             dualQuotaLine(
                                 tag: inner.shortTag.isEmpty ? "周" : inner.shortTag,
-                                remaining: inner.remaining,
+                                remaining: inner.statusPercent, text: inner.percentText,
                                 emphasized: innerTighter
                             )
                         }
                         .padding(.top, 3)
                     } else {
-                        Text(verbatim: display.outer.map { "\($0.remaining)%" } ?? "—")
+                        Text(verbatim: display.outer?.percentText ?? "—")
                             .font(.system(size: 13, weight: .medium, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(valueColor(for: tone))
@@ -493,13 +498,13 @@ private struct PulseDesktopDockView: View {
                             ? String(format: "%.0f", tel.tokensPerSecond)
                             : String(format: "%.1f", tel.tokensPerSecond)
                         HStack(alignment: .firstTextBaseline, spacing: 1) {
-                            Text(verbatim: valueText)
+                            Text(verbatim: live ? valueText : "↺" + valueText)
                                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                                .foregroundStyle(theme.green)
+                                .foregroundStyle((live ? theme.green : theme.muted))
                             Text(verbatim: "tok/s")
                                 .font(.system(size: 7.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(theme.green.opacity(0.84))
+                                .foregroundStyle((live ? theme.green : theme.muted).opacity(0.84))
                         }
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -707,121 +712,123 @@ private struct PulseDesktopDockView: View {
                     if isNetwork {
                         PulseNetworkBubbleBodyView(model: model, showIncidents: $dock.showNetworkIncidents)
                     } else {
-                    // 自动贴边、活体品牌图标动效 & 顶部网络监测开关
-                    VStack(spacing: 8) {
-                        HStack {
-                            Text("自动贴边")
-                                .font(.system(size: 12, design: .rounded))
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { model.floatingAutoDock },
-                                set: { newValue in
-                                    if newValue != model.floatingAutoDock { model.toggleFloatingAutoDock() }
+                    if model.showTasks && activeApp == .codex { AttentionList(model: model, compact: true) }
+                    if model.showQuota {
+                        QuotaActions(model: model, app: activeApp)
+                        if !model.focusProfile.isMinimalFocus { quotaCardsSection(for: snap) }
+                    }
+                    if model.showSpeed && (activeApp == .codex || activeApp == .antigravity) { telemetrySection }
+                    if !model.focusProfile.isMinimalFocus {
+                        DisclosureGroup("浮窗设置") {
+                            // 自动贴边、活体品牌图标动效 & 顶部网络监测开关
+                            VStack(spacing: 8) {
+                                HStack {
+                                    Text("自动贴边")
+                                        .font(.system(size: 12, design: .rounded))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { model.floatingAutoDock },
+                                        set: { newValue in
+                                            if newValue != model.floatingAutoDock { model.toggleFloatingAutoDock() }
+                                        }
+                                    ))
+                                    .labelsHidden()
+                                    .toggleStyle(.checkbox)
+                                    .tint(theme.green)
                                 }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            .tint(theme.green)
-                        }
 
-                        HStack {
-                            Text("图标动效")
-                                .font(.system(size: 12, design: .rounded))
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { model.floatingLivingMotion },
-                                set: { newValue in
-                                    if newValue != model.floatingLivingMotion { model.toggleFloatingLivingMotion() }
+                                HStack {
+                                    Text("图标动效")
+                                        .font(.system(size: 12, design: .rounded))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { model.floatingLivingMotion },
+                                        set: { newValue in
+                                            if newValue != model.floatingLivingMotion { model.toggleFloatingLivingMotion() }
+                                        }
+                                    ))
+                                    .labelsHidden()
+                                    .toggleStyle(.checkbox)
+                                    .tint(theme.green)
                                 }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            .tint(theme.green)
-                        }
 
-                        HStack {
-                            Text("网络监测")
-                                .font(.system(size: 12, design: .rounded))
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { model.floatingNetworkMonitor },
-                                set: { newValue in
-                                    if newValue != model.floatingNetworkMonitor { model.toggleFloatingNetworkMonitor() }
+                                HStack {
+                                    Text("网络监测")
+                                        .font(.system(size: 12, design: .rounded))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { model.floatingNetworkMonitor },
+                                        set: { newValue in
+                                            if newValue != model.floatingNetworkMonitor { model.toggleFloatingNetworkMonitor() }
+                                        }
+                                    ))
+                                    .labelsHidden()
+                                    .toggleStyle(.checkbox)
+                                    .tint(theme.green)
                                 }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            .tint(theme.green)
-                        }
 
-                        HStack {
-                            Text("每页数量")
-                                .font(.system(size: 12, design: .rounded))
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            HStack(spacing: 0) {
-                                Button {
-                                    model.adjustFloatingAppsPerPage(by: -1)
-                                } label: {
-                                    Text("−")
-                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(perPage > FloatingPlacement.minAppsPerPage ? theme.ink : theme.muted.opacity(0.35))
-                                        .frame(width: 22, height: 20)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(perPage <= FloatingPlacement.minAppsPerPage)
-                                .help("减少每页显示的应用数量")
+                                HStack {
+                                    Text("每页数量")
+                                        .font(.system(size: 12, design: .rounded))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    HStack(spacing: 0) {
+                                        Button {
+                                            model.adjustFloatingAppsPerPage(by: -1)
+                                        } label: {
+                                            Text("−")
+                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(perPage > FloatingPlacement.minAppsPerPage ? theme.ink : theme.muted.opacity(0.35))
+                                                .frame(width: 22, height: 20)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(perPage <= FloatingPlacement.minAppsPerPage)
+                                        .help("减少每页显示的应用数量")
 
-                                Text(verbatim: "\(perPage)")
-                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.ink)
-                                    .frame(minWidth: 20)
+                                        Text(verbatim: "\(perPage)")
+                                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(theme.ink)
+                                            .frame(minWidth: 20)
 
-                                Button {
-                                    model.adjustFloatingAppsPerPage(by: 1)
-                                } label: {
-                                    Text("+")
-                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(perPage < FloatingPlacement.maxAppsPerPage ? theme.ink : theme.muted.opacity(0.35))
-                                        .frame(width: 22, height: 20)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(perPage >= FloatingPlacement.maxAppsPerPage)
-                                .help("增加每页显示的应用数量（设为 9 即全部同页显示）")
-                            }
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(theme.subtleFill)
-                                    .overlay(
+                                        Button {
+                                            model.adjustFloatingAppsPerPage(by: 1)
+                                        } label: {
+                                            Text("+")
+                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(perPage < FloatingPlacement.maxAppsPerPage ? theme.ink : theme.muted.opacity(0.35))
+                                                .frame(width: 22, height: 20)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(perPage >= FloatingPlacement.maxAppsPerPage)
+                                        .help("增加每页显示的应用数量（设为 9 即全部同页显示）")
+                                    }
+                                    .background(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(theme.subtleStroke, lineWidth: 1)
+                                            .fill(theme.subtleFill)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .stroke(theme.subtleStroke, lineWidth: 1)
+                                            )
                                     )
-                            )
-                        }
+                                }
+                            }
+                            .padding(.bottom, 12)
+
+                        }.font(.caption).padding(.vertical, 8)
                     }
-                    .padding(.bottom, 12)
-
-                    // 额度卡片（单池或多模型组池）
-                    quotaCardsSection(for: snap)
-
-                    // 输出速率与上下文遥测（Codex 与 Antigravity 均支持最近一次对话只读指标）
-                    if activeApp == .codex || activeApp == .antigravity {
-                        telemetrySection
-                    }
-
                     // 非 Codex 应用的授权与读取控制（对齐 PublicAccountControls.jsx）
                     if activeApp != .codex {
                         accountControlsSection(for: snap)
                     }
 
                     // Codex 专属：任务列表与重点关注
-                    if activeApp == .codex {
+                    if model.showTasks && !model.focusProfile.isMinimalFocus && activeApp == .codex {
                         taskSection
                     }
                     }
@@ -870,10 +877,6 @@ private struct PulseDesktopDockView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Text(verbatim: snap.sourceLabel)
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(theme.muted)
-                            .lineLimit(1)
                         Spacer(minLength: 4)
                         Button { model.openUsageBilling(for: activeApp) } label: {
                             Text("账单")
@@ -901,7 +904,7 @@ private struct PulseDesktopDockView: View {
                         HStack(spacing: 4) {
                             PulseVectorIcon(name: .dock, size: 13)
                                 .foregroundStyle(theme.ink)
-                            Text("贴边收起")
+                            Text("贴边收起").lineLimit(1).fixedSize()
                                 .font(.system(size: 12, design: .rounded))
                                 .foregroundStyle(theme.ink)
                         }
@@ -949,12 +952,12 @@ private struct PulseDesktopDockView: View {
         .padding(.top, CGFloat(panelTopOffset))
     }
 
-    private func dualQuotaLine(tag: String, remaining: Int, emphasized: Bool) -> some View {
+    private func dualQuotaLine(tag: String, remaining: Int, text: String, emphasized: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 2.5) {
             Text(verbatim: tag)
                 .font(.system(size: 8.5, weight: .medium, design: .rounded))
                 .foregroundStyle(theme.muted)
-            Text(verbatim: "\(remaining)%")
+            Text(verbatim: text)
                 .font(.system(size: emphasized ? 10.5 : 10, weight: emphasized ? .semibold : .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(dualValueColor(remaining: remaining, emphasized: emphasized))
@@ -1012,7 +1015,7 @@ private struct PulseDesktopDockView: View {
                                 let shortTitle = window.label.hasPrefix(groupName + " ")
                                     ? String(window.label.dropFirst(groupName.count + 1))
                                     : window.label
-                                quotaBarCard(label: shortTitle, remaining: window.remaining, reset: window.reset, fallbackNote: nil)
+                                quotaBarCard(label: shortTitle, remaining: window.statusPercent, reset: window.reset, fallbackNote: nil, exact: window)
                             }
                         }
                     }
@@ -1020,7 +1023,7 @@ private struct PulseDesktopDockView: View {
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(snap.windows) { window in
-                        quotaBarCard(label: window.label, remaining: window.remaining, reset: window.reset, fallbackNote: nil)
+                        quotaBarCard(label: window.label, remaining: window.statusPercent, reset: window.reset, fallbackNote: nil, exact: window)
                     }
                 }
             }
@@ -1029,9 +1032,9 @@ private struct PulseDesktopDockView: View {
         }
     }
 
-    private func quotaBarCard(label: String, remaining: Int?, reset: Date?, fallbackNote: String?) -> some View {
+    private func quotaBarCard(label: String, remaining: Int?, reset: Date?, fallbackNote: String?, exact: QuotaWindow? = nil) -> some View {
         let tone = PulseQuotaTone.from(remaining: remaining)
-        let progress = remaining.map { min(max(Double($0) / 100.0, 0), 1) } ?? 0
+        let progress = (exact?.remainingPercent ?? Double(remaining ?? 0)) / 100
         let barColor = theme.color(for: tone)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -1041,7 +1044,7 @@ private struct PulseDesktopDockView: View {
                     .foregroundStyle(theme.ink)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                Text(verbatim: remaining.map { "\($0)%" } ?? "—")
+                Text(verbatim: exact?.percentText ?? "—")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(valueColor(for: tone))
@@ -1083,7 +1086,7 @@ private struct PulseDesktopDockView: View {
     }
 
     private func quotaStatusMessage(for snap: AppQuotaSnapshot) -> String {
-        if let notice = snap.notice, !notice.isEmpty { return notice }
+        if let notice = snap.notice, !notice.isEmpty { return model.safeStatus(notice) }
         switch snap.quotaState {
         case .loading: return "正在读取额度…"
         case .authorizing: return "等待官方页面授权…"
@@ -1098,7 +1101,7 @@ private struct PulseDesktopDockView: View {
     private func accountControlsSection(for snap: AppQuotaSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if snap.quotaState == .ready, let notice = snap.notice, !notice.isEmpty {
-                Text(verbatim: notice)
+                Text(verbatim: model.safeStatus(notice))
                     .font(.system(size: 12, design: .rounded))
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1170,20 +1173,20 @@ private struct PulseDesktopDockView: View {
                     SpeedometerGlyph(
                         speed: activeTelemetry?.tokensPerSecond,
                         size: 16,
-                        fixedTint: activeTelemetry == nil ? theme.muted : theme.green
+                        fixedTint: model.isLive(activeApp) ? theme.green : theme.muted
                     )
                     if let tel = activeTelemetry {
-                        Text(verbatim: String(format: "%.1f tok/s", tel.tokensPerSecond))
+                        Text(verbatim: model.speedLabel(activeApp, tel)).lineLimit(1).minimumScaleFactor(0.78)
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(theme.green)
+                            .foregroundStyle(model.isLive(activeApp) ? theme.green : theme.muted)
                     } else {
                         Text("输出速率不可用")
                             .font(.system(size: 12, design: .rounded))
                             .foregroundStyle(theme.muted)
                     }
                     Spacer()
-                    if let ratio = activeTelemetry?.contextUsageRatio {
+                    if model.isLive(activeApp), let ratio = activeTelemetry?.contextUsageRatio {
                         let percent = Int((ratio * 100).rounded())
                         Text(verbatim: "上下文 \(percent)%")
                             .font(.system(size: 12, design: .rounded))
@@ -1354,7 +1357,7 @@ private struct PulseDesktopDockView: View {
                             Text(verbatim: state?.rawValue ?? "暂不可用")
                                 .font(.system(size: 12, design: .rounded))
                                 .foregroundStyle(theme.muted)
-                            if let tel = task?.telemetry {
+                            if model.showSpeed, let tel = task?.telemetry, tel.isLive(running: task?.state == .running, now: model.now) {
                                 Text(verbatim: String(format: "%.1f tok/s", tel.tokensPerSecond))
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
                                     .monospacedDigit()
@@ -1589,6 +1592,9 @@ final class FloatingWindowController: NSObject {
     private var workspaceSpaceObserver: NSObjectProtocol?
     private var visibilityPollTimer: Timer?
     private var globalPointerMonitor: Any?
+    private var localPointerMonitor: Any?
+    private var inputRegion: FloatingInputRegion?
+    private var fullScreenCache: (display: UInt32?, time: TimeInterval, value: Bool)?
     private var isAutoHidden = false
     private var activeDisplayID: UInt32?
     private var dashboardCancellable: AnyCancellable?
@@ -1663,7 +1669,7 @@ final class FloatingWindowController: NSObject {
     }
 
     private var hasTopNetworkPin: Bool {
-        dashboard.floatingNetworkMonitor
+        dashboard.showNetwork
     }
 
     private func currentHoverTarget() -> HoverTarget {
@@ -1711,8 +1717,8 @@ final class FloatingWindowController: NSObject {
     private func currentRailSlots() -> [RailSlotSpec] {
         currentPageApps().map { appID in
             RailSlotSpec(
-                hasSpeed: dashboard.telemetry(for: appID) != nil,
-                hasDualQuota: dashboard.railDisplay(for: appID).isDual
+                hasSpeed: dashboard.railSpeed(appID) != nil,
+                hasDualQuota: dashboard.railQuota(appID).isDual
             )
         }
     }
@@ -1757,7 +1763,7 @@ final class FloatingWindowController: NSObject {
         if panel?.appearance?.name != targetAppearance {
             panel?.appearance = NSAppearance(named: targetAppearance)
         }
-        if !dashboard.floatingNetworkMonitor && dockState.selectedNetwork {
+        if !dashboard.showNetwork && dockState.selectedNetwork {
             dockState.selectedNetwork = false
         }
         let apps = dashboard.visibleApps
@@ -1799,13 +1805,15 @@ final class FloatingWindowController: NSObject {
             syncWindowFrame()
             if !isAutoHidden {
                 panel.alphaValue = 1.0
-                panel.ignoresMouseEvents = false
                 panel.orderFrontRegardless()
+                refreshInputRegion()
             }
             updateExpansionMonitors()
             evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
         } else {
             isAutoHidden = false
+            dockState.motionVisible = true
+            panel.ignoresMouseEvents = true
             stopExpansionMonitors()
             panel.orderOut(nil)
         }
@@ -1858,8 +1866,8 @@ final class FloatingWindowController: NSObject {
         let pageCount = FloatingPlacement.pageCount(totalApps: apps.count, perPage: perPage)
         let range = FloatingPlacement.pageSliceRange(totalApps: apps.count, page: page, perPage: perPage)
         let pageApps = (!range.isEmpty && range.upperBound <= apps.count) ? Array(apps[range]) : [activeApp]
-        let slots = pageApps.map { RailSlotSpec(hasSpeed: model.telemetry(for: $0) != nil, hasDualQuota: model.railDisplay(for: $0).isDual) }
-        let hasTopPin = model.floatingNetworkMonitor
+        let slots = pageApps.map { RailSlotSpec(hasSpeed: model.railSpeed($0) != nil, hasDualQuota: model.railQuota($0).isDual) }
+        let hasTopPin = model.showNetwork
         let layout = FloatingPlacement.multiAppLayout(slots: slots, attached: attached, hasPager: pageCount > 1, hasTopPin: hasTopPin, hasPanelButton: true)
         let ringY: Double
         if hasTopPin && selectedNetwork, let topPin = layout.topPinSlot {
@@ -1956,6 +1964,8 @@ final class FloatingWindowController: NSObject {
         window.backgroundColor = .clear
         window.appearance = NSAppearance(named: dashboard.floatingTheme.nsAppearanceName)
         window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.acceptsMouseMovedEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.isMovableByWindowBackground = false
 
@@ -1974,8 +1984,9 @@ final class FloatingWindowController: NSObject {
             onPanelHeightChange: { [weak self] _ in
                 self?.syncWindowFrame()
             },
-            onBubbleAnchorView: { [weak host] view in
+            onBubbleAnchorView: { [weak host, weak self] view in
                 host?.bubbleAnchorView = view
+                DispatchQueue.main.async { self?.refreshInputRegion() }
             }
         )
         let hosting = FirstMouseHostingView(rootView: dockView)
@@ -2564,7 +2575,38 @@ final class FloatingWindowController: NSObject {
         if abs(panel.frame.size.height - targetFrame.size.height) > 0.5 || abs(panel.frame.size.width - targetFrame.size.width) > 0.5 {
             panel.setFrame(targetFrame, display: true)
         } else {
-            panel.setFrameOrigin(targetOrigin.cgPoint)
+            if panel.frame.origin != targetOrigin.cgPoint { panel.setFrameOrigin(targetOrigin.cgPoint) }
+        }
+        refreshInputRegion()
+    }
+
+    private func refreshInputRegion() {
+        let layout = currentMultiLayout()
+        let i = currentPageApps().firstIndex(of: dockState.selectedApp) ?? 0
+        let slot = (hasTopNetworkPin && dockState.selectedNetwork) ? layout.topPinSlot :
+            (layout.slots.indices.contains(i) ? layout.slots[i] : nil)
+        inputRegion = FloatingInputRegion(
+            rail: currentRailHitRectInCanvas(), side: dockState.side, mode: dockState.mode,
+            attached: dockState.attached,
+            bubble: dockState.mode == .expanded ? currentPanelHitRectInCanvas() : nil,
+            pointerCentre: CGFloat((slot?.ringCenterY ?? 40) - currentPanelTopOffset()))
+        routePointer(NSEvent.mouseLocation)
+    }
+
+    /// Returning nil from NSView.hitTest alone cannot pass input to a different process.
+    private func routePointer(_ point: CGPoint, wake: Bool = false) {
+        guard let panel else { return }
+        let p = panel.convertPoint(fromScreen: point)
+        let tracking = isDragging || dockState.reorderingApp != nil
+        let accepts = dashboard.floatingVisible && !isAutoHidden &&
+            (tracking || inputRegion?.contains(p) == true)
+        guard panel.ignoresMouseEvents == accepts else { return }
+        panel.ignoresMouseEvents = !accepts
+        if !accepts {
+            if dockState.isHoveringRail { handleHoverRail(false, localPoint: nil) }
+        } else if wake && !tracking && NSEvent.pressedMouseButtons == 0,
+                  inputRegion?.rail.contains(p) == true {
+            handleHoverRail(true, localPoint: p)
         }
     }
 
@@ -2642,6 +2684,7 @@ final class FloatingWindowController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.fullScreenCache = nil
                 self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
             }
         }
@@ -2651,6 +2694,7 @@ final class FloatingWindowController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.fullScreenCache = nil
                 self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
             }
         }
@@ -2666,6 +2710,8 @@ final class FloatingWindowController: NSObject {
         visibilityPollTimer = nil
         if let mon = globalPointerMonitor { NSEvent.removeMonitor(mon) }
         globalPointerMonitor = nil
+        if let mon = localPointerMonitor { NSEvent.removeMonitor(mon) }
+        localPointerMonitor = nil
     }
 
     private func updateVisibilityAndDisplayMonitorsState() {
@@ -2684,22 +2730,29 @@ final class FloatingWindowController: NSObject {
             visibilityPollTimer = nil
         }
 
-        let needsPointerWatch = dashboard.floatingVisible
-            && (dashboard.floatingVisibilityMode != .alwaysShow || dashboard.floatingDisplayMode == .followMouse)
-        if needsPointerWatch && globalPointerMonitor == nil {
-            globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-                let loc = NSEvent.mouseLocation
-                Task { @MainActor [weak self] in
-                    self?.handleGlobalPointerMove(loc)
+        if dashboard.floatingVisible {
+            let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseUp]
+            if globalPointerMonitor == nil {
+                globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+                    self?.handleGlobalPointerMove(NSEvent.mouseLocation)
                 }
             }
-        } else if !needsPointerWatch, let mon = globalPointerMonitor {
-            NSEvent.removeMonitor(mon)
+            if localPointerMonitor == nil {
+                localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                    self?.handleGlobalPointerMove(NSEvent.mouseLocation)
+                    return event
+                }
+            }
+        } else {
+            if let mon = globalPointerMonitor { NSEvent.removeMonitor(mon) }
+            if let mon = localPointerMonitor { NSEvent.removeMonitor(mon) }
             globalPointerMonitor = nil
+            localPointerMonitor = nil
         }
     }
 
     private func handleGlobalPointerMove(_ loc: NSPoint) {
+        defer { routePointer(loc, wake: true) }
         if dashboard.floatingDisplayMode == .followMouse,
            !isDragging,
            dockState.mode != .expanded {
@@ -2803,6 +2856,7 @@ final class FloatingWindowController: NSObject {
     private func applyAutoHiddenState(_ hidden: Bool) {
         guard let panel else { return }
         isAutoHidden = hidden
+        dockState.motionVisible = !hidden
         if hidden {
             panel.ignoresMouseEvents = true
             NSAnimationContext.runAnimationGroup { ctx in
@@ -2814,7 +2868,7 @@ final class FloatingWindowController: NSObject {
                 panel.alphaValue = 0.0
                 panel.orderFrontRegardless()
             }
-            panel.ignoresMouseEvents = false
+            refreshInputRegion()
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
                 panel.animator().alphaValue = 1.0
@@ -2824,6 +2878,15 @@ final class FloatingWindowController: NSObject {
 
     /// 结合 `AXFullScreen` 与无边框 `CGWindow` 边界识别全屏应用（兼容 14"/16" 刘海屏）。
     private func isFrontmostAppFullscreen(on screen: NSScreen) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let display = Self.displayID(for: screen)
+        if let cache = fullScreenCache, cache.display == display, now - cache.time < 0.35 { return cache.value }
+        let value = queryFullScreen(on: screen)
+        fullScreenCache = (display, now, value)
+        return value
+    }
+
+    private func queryFullScreen(on screen: NSScreen) -> Bool {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               front.bundleIdentifier != "com.apple.finder" else {

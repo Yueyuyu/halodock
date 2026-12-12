@@ -21,11 +21,56 @@ enum CoreTests {
         signal(SIGPIPE, SIG_IGN)
         do {
             guard CommandLine.arguments.count == 2 else { throw CheckFailure(description: "missing fixture executable") }
-            try quotaTests(); try threadTests(); try favoritesTests(); try lifecycleTests(); try telemetryTests()
+            try insights(); try quotaTests(); try threadTests(); try favoritesTests(); try lifecycleTests(); try telemetryTests()
             try floatingPlacementTests(); try floatingThemeTests(); try multiAppQuotaTests(); try networkHealthTests(); try usageBillingTests(); try platformFeaturesTests()
             try transportTest(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
             print("PASS weekly fields, missing/stale limits, task states, transitions, five favorites, scoped rollout, token telemetry, floating placement, floating theme, multi-app quotas, 5-layer network health, multi-AI usage billing, platform features, real stdio transport")
         } catch { print("FAIL: " + String(describing: error)); exit(1) }
+    }
+
+    static func insights() throws {
+        let short: JSONObject = ["usedPercent": 15, "windowDurationMins": 300]
+        let result = WeeklyQuota.parse(["rateLimits": ["primary": short]], now: now, allowShortOnly: true)
+        try check(result?.windows.count == 1 && result?.windows.first?.durationMins == 300, "valid standalone 5h without invented week")
+        let reset = now.addingTimeInterval(3600)
+        let hours = QuotaWindow(id: "hours", label: "5h", remaining: 85, reset: reset, group: "A")
+        let week = QuotaWindow(id: "week", label: "周", remaining: 0, reset: reset, group: "A")
+        let fractional = QuotaWindow(id: "other", label: "周", remaining: 0, remainingPercent: 0.2, reset: reset, group: "B")
+        func snapshot(_ windows: [QuotaWindow], at time: Date, state: AppQuotaState = .ready) -> AppQuotaSnapshot {
+            AppQuotaSnapshot(id: .codex, isOpen: true, quotaState: state, readMode: .auto, windows: windows, sourceLabel: "fixture", notice: nil, hasStoredCredential: false, updatedAt: time)
+        }
+        let sample = snapshot([fractional, hours, week], at: now)
+        try check(sample.bottleneck(pinnedGroup: nil) == week && sample.primaryRemaining == 0, "weekly zero overrides healthy short window")
+        try check(sample.bottleneck(pinnedGroup: "B") == fractional && fractional.percentText == "<1%" && fractional.statusPercent == 1, "pin isolated fractional pool")
+        let recovered = QuotaWindow(id: "week", label: "周", remaining: 95, reset: reset, group: "A")
+        let watch = RecoveryWatch(id: week.watchID(.codex), app: "codex", label: "周", created: now.addingTimeInterval(-120), due: now)
+        try check(!watch.recovered(in: sample) && !watch.recovered(in: snapshot([recovered], at: now.addingTimeInterval(-20))), "no stale or zero recovery")
+        try check(!watch.recovered(in: snapshot([recovered], at: now, state: .error)), "no alert on failed read")
+        try check(watch.recovered(in: snapshot([recovered], at: now)), "same pool after confirmed reset")
+        let points = [91, 88, 85].enumerated().map { i, balance in
+            QuotaHistoryPoint(timestampMs: Int64(now.timeIntervalSince1970 - Double(2-i) * 360) * 1000,
+                              appID: "codex", windowID: "hours", windowLabel: "5h", remaining: balance,
+                              resetsAtMs: Int64(reset.timeIntervalSince1970) * 1000)
+        }
+        try check(QuotaForecast.estimate(points, app: .codex, window: hours, now: now) != nil, "same-cycle forecast")
+        try check(QuotaForecast.estimate(points, app: .antigravity, window: hours, now: now) == nil, "no cross-app forecast")
+        let phase = MotionPhase()
+        let t = 810000123.0
+        let start = phase.advance(app: .codex, mood: .working, speed: 27, now: t, active: true).degrees
+        let end = phase.advance(app: .codex, mood: .working, speed: 28, now: t + 1/30, active: true).degrees
+        try check((2.45...2.48).contains(end - start), "rate change preserves phase")
+        let settled = PulseBrandMotionKinematics.sample(appID: .codex, mood: .attention, speedTps: nil, time: 2.28, motionEnabled: true)
+        try check(settled.offsetY == 0 && settled.showOuterAttentionDot, "attention bounces once")
+        let newer = CompanionThread(id: UUID(), title: "A", state: .attention, activity: now, telemetry: nil)
+        let older = CompanionThread(id: UUID(), title: "B", state: .attention, activity: now.addingTimeInterval(-3), telemetry: nil)
+        var queue = AttentionQueue()
+        let rows = [newer, older]
+        let ordered = queue.ordered(rows, favorites: [newer.id], now: now)
+        try check(ordered.first?.id == newer.id && queue.ordered(rows, favorites: [], now: now).first?.id == older.id, "favorite then oldest")
+        try check(queue.next(ordered) == newer.id && queue.next(ordered) == older.id, "cycle attention")
+        queue.snoozed[older.id] = now.addingTimeInterval(10)
+        try check(queue.ordered(rows, favorites: [], now: now).count == 1 && queue.ordered(rows, favorites: [], now: now.addingTimeInterval(11)).count == 2, "snooze and resume")
+        print("PASS queue, recovery, independent quotas, forecast, continuous motion")
     }
 
     static func quotaTests() throws {
@@ -529,6 +574,7 @@ enum CoreTests {
             contextUsedTokens: nil, contextWindowTokens: nil, cachedInputTokens: nil,
             reasoningOutputTokens: nil, updatedAt: now.addingTimeInterval(-120)
         )
+        try check(freshTel.isLive(running: true, now: now) && !freshTel.isLive(running: false, now: now) && !staleTel.isLive(running: true, now: now), "live requires running and fresh")
         try check(PulseBrandMotionKinematics.resolveMood(muted: true, quotaState: .ready, outerRemaining: 80, hasAttentionTask: true, hasRunningTask: true, isCelebrating: true, telemetry: freshTel, now: now) == .offline, "offline overrides all")
         try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 0, hasAttentionTask: true, hasRunningTask: true, isCelebrating: true, telemetry: freshTel, now: now) == .attention, "attention beats celebrating/working/spent")
         try check(PulseBrandMotionKinematics.resolveMood(muted: false, quotaState: .ready, outerRemaining: 80, hasAttentionTask: false, hasRunningTask: false, isCelebrating: true, telemetry: nil, now: now) == .celebrating, "celebrating resolved")

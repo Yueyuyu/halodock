@@ -434,6 +434,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
 
     func toggleVisibility() {
         if let win = window, win.isVisible && NSApp.isActive {
+            dashboard.controlCenterVisible = false
             win.orderOut(nil)
             NSApp.setActivationPolicy(.accessory)
         } else {
@@ -455,6 +456,7 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
         if !win.isVisible {
             win.center()
         }
+        dashboard.controlCenterVisible = true
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -510,7 +512,12 @@ final class ControlCenterWindowController: NSObject, NSWindowDelegate {
         return win
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        dashboard.controlCenterVisible = window?.occlusionState.contains(.visible) == true
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        dashboard.controlCenterVisible = false
         sender.orderOut(nil)
         NSApp.setActivationPolicy(.accessory)
         return false
@@ -674,7 +681,7 @@ private struct ControlCenterRootView: View {
                     Circle()
                         .fill(model.paused ? palette.amber : (model.connected ? palette.green : palette.inkMuted))
                         .frame(width: 7, height: 7)
-                    Text(verbatim: model.paused ? "已暂停只读轮询" : model.status)
+                    Text(verbatim: model.paused ? "已暂停只读轮询" : model.safeStatus(model.status))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -787,7 +794,7 @@ private struct ControlCenterRootView: View {
                 .help(HaloI18n.text("当前处于「\(model.focusProfile.title(language: model.appLanguage))」，点击恢复标准视图", en: "Active focus profile: \(model.focusProfile.title(language: model.appLanguage)). Click to return to Standard.", language: model.appLanguage))
             }
             if let note = model.note, !note.isEmpty {
-                Text(verbatim: note)
+                Text(verbatim: model.safeStatus(note))
                     .font(.system(size: 11))
                     .foregroundStyle(palette.amber)
                     .lineLimit(1)
@@ -840,7 +847,7 @@ private struct ControlCenterRootView: View {
 
     private var appVersionLabel: String {
         let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        return HaloI18n.text("v\(ver) · 只读控制中心", en: "v\(ver) · Read-Only Hub", language: model.appLanguage)
+        return HaloI18n.text("v\(ver) · 只读控制中心", en: "v\(ver) · Read-Only Hub", language: model.appLanguage) + " · " + (Bundle.main.object(forInfoDictionaryKey: "BuildRevision") as? String ?? "local")
     }
 }
 
@@ -856,26 +863,9 @@ private struct OverviewSectionView: View {
         ui.showAllAppsInOverview ? model.appOrder : model.visibleApps
     }
 
-    private var bottleneckInfo: (app: PulseAppID, remaining: Int)? {
-        var lowest: (PulseAppID, Int)?
-        for id in model.visibleApps {
-            if let rem = model.snapshot(for: id).primaryRemaining {
-                if lowest == nil || rem < lowest!.1 {
-                    lowest = (id, rem)
-                }
-            }
-        }
-        return lowest
-    }
-
-    private var activeTelemetry: (app: PulseAppID, telemetry: ThreadTelemetry)? {
-        for id in [PulseAppID.codex, .antigravity] {
-            if let t = model.telemetry(for: id) {
-                return (id, t)
-            }
-        }
-        return nil
-    }
+    private var bottleneckInfo: (app: PulseAppID, window: QuotaWindow)? { model.lowest }
+    private var activeTelemetry: (app: PulseAppID, telemetry: ThreadTelemetry)? { model.latestSpeed }
+    private var live: Bool { activeTelemetry.map { model.isLive($0.app) } ?? false }
 
     var body: some View {
         let kpiColumns = contentWidth >= 680
@@ -890,23 +880,23 @@ private struct OverviewSectionView: View {
             LazyVGrid(columns: kpiColumns, spacing: 12) {
                 kpiCard(
                     title: "已检测应用",
-                    value: "\(model.visibleApps.count) / \(PulseAppID.allCases.count)",
-                    detail: model.codexRunning ? "Codex 运行中" : "Codex 未运行",
+                    value: "\(model.detectedCount) / \(PulseAppID.allCases.count)",
+                    detail: "额度可读 \(model.visibleApps.filter { model.bottleneck($0) != nil }.count) · 任务接入 \(model.feed.rows == nil ? 0 : 1)",
                     accent: palette.accentBlue,
                     symbol: "square.stack.3d.up.fill"
                 )
                 kpiCard(
                     title: "最低剩余额度",
-                    value: bottleneckInfo.map { "\($0.remaining)%" } ?? "—",
-                    detail: bottleneckInfo.map { "\($0.app.displayName) 当前瓶颈" } ?? "暂无已就绪额度",
-                    accent: bottleneckInfo.map { palette.quotaColor($0.remaining) } ?? palette.inkMuted,
+                    value: bottleneckInfo.map { $0.window.percentText } ?? "—",
+                    detail: bottleneckInfo.map { "\($0.app.displayName) \($0.window.shortTag) · \($0.window.resetText)" } ?? "暂无已就绪额度",
+                    accent: bottleneckInfo.map { palette.quotaColor($0.window.statusPercent) } ?? palette.inkMuted,
                     symbol: "gauge.with.dots.needle.67percent"
                 )
                 kpiCard(
-                    title: "实时输出速率",
+                    title: live ? "实时输出速率" : "上次输出速率",
                     value: activeTelemetry.map { String(format: "%.1f tok/s", $0.telemetry.tokensPerSecond) } ?? "—",
-                    detail: activeTelemetry.map { "\($0.app.displayName) · 峰值 \(String(format: "%.1f", $0.telemetry.peakTokensPerSecond ?? $0.telemetry.tokensPerSecond))" } ?? "等待模型输出",
-                    accent: palette.green,
+                    detail: activeTelemetry.map { "\($0.app.displayName) · \(model.age($0.telemetry.updatedAt))" } ?? "等待模型输出",
+                    accent: live ? palette.green : palette.inkMuted,
                     symbol: "bolt.fill"
                 )
                 Button {
@@ -926,6 +916,7 @@ private struct OverviewSectionView: View {
             // 近 7 天多 AI 本地账单速览横条（点击直达「额度与账单」）
             usageBillingOverviewStrip
 
+            DailyUsageView(model: model)
             // 全应用额度总墙（顶部对齐 + 等高拉伸，窄窗自动降为单列）
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -970,7 +961,7 @@ private struct OverviewSectionView: View {
                     ControlCenterEmptyCard(
                         symbol: "tray",
                         title: model.connected ? "暂无活跃 Codex 任务" : "Codex 未连接",
-                        detail: model.connected ? "在 Codex 中发起对话后，状态与速率会自动同步到这里。" : model.status
+                        detail: model.connected ? "在 Codex 中发起对话后，状态与速率会自动同步到这里。" : model.safeStatus(model.status)
                     )
                 } else {
                     VStack(spacing: 8) {
@@ -1004,7 +995,7 @@ private struct OverviewSectionView: View {
                     let costStr = model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(m.estimatedCostUSD))
                     let saveStr = model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(m.cacheSavingsUSD))
                     let tokStr = model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(m.totalTokens) + " tok")
-                    Text(verbatim: "共 \(m.requestCount) 步本地请求 · 消耗 \(tokStr) · 折合估算 \(costStr)\(m.cacheSavingsUSD > 0.01 ? "（缓存省 \(saveStr)）" : "") · 异常 \(m.errorCount) 条")
+                    Text(verbatim: model.focusProfile.hidesBillingAmounts ? "演示隐私已隐藏用量和金额" : "共 \(m.requestCount) 步本地请求 · 消耗 \(tokStr) · 折合估算 \(costStr)\(m.cacheSavingsUSD > 0.01 ? "（缓存省 \(saveStr)）" : "") · 异常 \(m.errorCount) 条")
                         .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(palette.inkSecondary)
@@ -1076,15 +1067,15 @@ private struct OverviewAppCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 ZStack {
-                    DualQuotaRingBadge(outer: display.outer?.remaining, inner: display.inner?.remaining, size: 46)
+                    DualQuotaRingBadge(outer: display.outer?.statusPercent, inner: display.inner?.statusPercent, size: 46)
                     PulseLivingBrandMarkView(
                         appID: appID,
                         glyphSize: 20,
                         containerSize: 32,
                         mood: mood,
-                        speedTps: telemetry?.tokensPerSecond,
+                        speedTps: model.isLive(appID) ? telemetry?.tokensPerSecond : nil,
                         motionEnabled: model.floatingLivingMotion,
-                        isWindowActive: true,
+                        isWindowActive: model.controlCenterVisible && !model.focusProfile.isMinimalFocus,
                         inkColor: palette.brandInk,
                         mutedColor: palette.inkMuted,
                         claudeTint: palette.claudeBrand,
@@ -1106,17 +1097,17 @@ private struct OverviewAppCard: View {
                             color: snap.isOpen ? palette.green : palette.inkMuted
                         )
                     }
-                    Text(verbatim: snap.sourceLabel)
+                    Text(verbatim: model.safeStatus(snap.sourceLabel))
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkMuted)
                 }
                 Spacer()
-                if let outer = display.outer {
+                if let outer = model.bottleneck(appID) {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(verbatim: "\(outer.remaining)%")
+                        Text(verbatim: outer.percentText)
                             .font(.system(size: 18, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(palette.quotaColor(outer.remaining))
+                            .foregroundStyle(palette.quotaColor(outer.statusPercent))
                         Text(verbatim: outer.shortTag.isEmpty ? "剩余" : outer.shortTag)
                             .font(.system(size: 10))
                             .foregroundStyle(palette.inkMuted)
@@ -1142,25 +1133,25 @@ private struct OverviewAppCard: View {
                                     .font(.system(size: 10))
                                     .foregroundStyle(palette.inkMuted)
                             }
-                            Text(verbatim: "\(win.remaining)%")
+                            Text(verbatim: win.percentText)
                                 .font(.system(size: 11, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.quotaColor(win.remaining))
+                                .foregroundStyle(palette.quotaColor(win.statusPercent))
                                 .frame(width: 36, alignment: .trailing)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(palette.subtleFill)
                                 Capsule()
-                                    .fill(palette.quotaColor(win.remaining))
-                                    .frame(width: max(2, geo.size.width * CGFloat(win.remaining) / 100.0))
+                                    .fill(palette.quotaColor(win.statusPercent))
+                                    .frame(width: max(2, geo.size.width * CGFloat(win.remainingPercent) / 100.0))
                             }
                         }
                         .frame(height: 4)
                     }
                 }
             } else if let notice = snap.notice, !notice.isEmpty {
-                Text(verbatim: notice)
+                Text(verbatim: model.safeStatus(notice))
                     .font(.system(size: 11))
                     .foregroundStyle(palette.inkMuted)
                     .lineLimit(2)
@@ -1191,13 +1182,14 @@ private struct OverviewAppCard: View {
                 }
             }
 
+            QuotaActions(model: model, app: appID)
             Spacer(minLength: 0)
 
             if let telemetry {
                 HStack(spacing: 12) {
-                    Label(String(format: "%.1f tok/s", telemetry.tokensPerSecond), systemImage: "bolt.fill")
+                    Label(model.speedLabel(appID, telemetry), systemImage: "bolt.fill")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.green)
+                        .foregroundStyle(model.isLive(appID) ? palette.green : palette.inkMuted)
                     if let ratio = telemetry.contextUsageRatio {
                         Text(verbatim: "上下文 \(Int((ratio * 100).rounded()))%")
                             .font(.system(size: 11))
@@ -1216,7 +1208,7 @@ private struct OverviewAppCard: View {
             if let onOpenUsage {
                 let usageSum = model.appUsageSummary(for: appID, range: .sevenDays)
                 HStack(spacing: 8) {
-                    if usageSum.hasLocalEvents && usageSum.totalTokens > 0 {
+                    if !model.focusProfile.hidesBillingAmounts && usageSum.hasLocalEvents && usageSum.totalTokens > 0 {
                         let tokStr = model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(usageSum.totalTokens) + " tok")
                         let usdStr = model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(usageSum.estimatedCostUSD))
                         Text(verbatim: "近 7 天 \(tokStr) · 约 \(usdStr)")
@@ -1272,7 +1264,7 @@ private struct TasksSectionView: View {
             case .favorites: if !model.favorites.ids.contains(row.id) { return false }
             case .completed: if row.state != .completed { return false }
             }
-            if !query.isEmpty {
+            if !model.focusProfile.hidesTaskTitles && !query.isEmpty {
                 return row.title.lowercased().contains(query)
             }
             return true
@@ -1281,6 +1273,7 @@ private struct TasksSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            AttentionList(model: model)
             HStack(spacing: 8) {
                 ForEach(ControlCenterTaskFilter.allCases) { filter in
                     let active = ui.taskFilter == filter
@@ -1307,7 +1300,8 @@ private struct TasksSectionView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.inkMuted)
-                    TextField("搜索对话标题…", text: $ui.taskQuery)
+                    TextField("搜索对话标题…", text: model.focusProfile.hidesTaskTitles ? .constant("") : $ui.taskQuery)
+                        .disabled(model.focusProfile.hidesTaskTitles)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .frame(width: 170)
@@ -1325,7 +1319,7 @@ private struct TasksSectionView: View {
                 ControlCenterEmptyCard(
                     symbol: "checklist",
                     title: allRows.isEmpty ? (model.connected ? "暂无 Codex 对话记录" : "尚未连接到 Codex 桌面端") : "没有匹配的任务",
-                    detail: allRows.isEmpty ? model.status : "切换筛选条件或清空搜索关键词试试。"
+                    detail: allRows.isEmpty ? model.safeStatus(model.status) : "切换筛选条件或清空搜索关键词试试。"
                 )
             } else {
                 VStack(spacing: 8) {
@@ -1372,7 +1366,7 @@ private struct ControlCenterTaskRow: View {
                     Text(verbatim: formatRelativeTime(task.activity))
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkMuted)
-                    if let telemetry = task.telemetry {
+                    if !model.focusProfile.hidesBillingAmounts, let telemetry = task.telemetry, telemetry.isLive(running: task.state == .running, now: model.now) {
                         Text(verbatim: String(format: "%.1f tok/s", telemetry.tokensPerSecond))
                             .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
@@ -1430,7 +1424,7 @@ private struct DiagnosticsSectionView: View {
                     PulseNetworkRingView(
                         snapshot: net,
                         motionEnabled: model.floatingLivingMotion,
-                        isWindowActive: true,
+                        isWindowActive: model.controlCenterVisible && !model.focusProfile.isMinimalFocus,
                         lightSurface: palette.isLight,
                         cutoutColor: palette.cardBg,
                         adaptiveTheme: palette.networkRingTheme
@@ -1532,6 +1526,7 @@ private struct DiagnosticsSectionView: View {
             )
             .shadow(color: palette.cardShadow, radius: 5, x: 0, y: 2)
 
+            NetworkSpeedView(model: model)
             // AI 输出速率与上下文遥测
             VStack(alignment: .leading, spacing: 10) {
                 Text("AI 输出速率与上下文遥测")
@@ -1642,10 +1637,10 @@ private struct DiagnosticsSectionView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if let telemetry {
-                    Text(verbatim: String(format: "%.1f tok/s", telemetry.tokensPerSecond))
+                    Text(verbatim: model.speedLabel(appID, telemetry))
                         .font(.system(size: 14, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(palette.green)
+                        .foregroundStyle(model.isLive(appID) ? palette.green : palette.inkMuted)
                 } else {
                     Text("暂无采样")
                         .font(.system(size: 11))
@@ -1711,8 +1706,6 @@ private struct AppsManagementSectionView: View {
 
     private func appRow(appID: PulseAppID, index: Int) -> some View {
         let snap = model.snapshot(for: appID)
-        let display = model.railDisplay(for: appID)
-
         return HStack(spacing: 12) {
             Text(verbatim: "\(index + 1)")
                 .font(.system(size: 11, weight: .semibold))
@@ -1749,13 +1742,13 @@ private struct AppsManagementSectionView: View {
                         text: snap.isOpen ? "已打开" : "未打开",
                         color: snap.isOpen ? palette.green : palette.inkMuted
                     )
-                    if let outer = display.outer {
-                        StatusPill(text: "剩余 \(outer.remaining)%", color: palette.quotaColor(outer.remaining))
+                    if let outer = model.bottleneck(appID) {
+                        StatusPill(text: "剩余 \(outer.percentText)", color: palette.quotaColor(outer.statusPercent))
                     } else if !appID.canReadQuota {
                         StatusPill(text: "仅窗口识别", color: palette.inkMuted)
                     }
                 }
-                Text(verbatim: "\(snap.sourceLabel)\(snap.notice.map { " · \($0)" } ?? "")")
+                Text(verbatim: model.safeStatus("\(snap.sourceLabel)\(snap.notice.map { " · \($0)" } ?? "")"))
                     .font(.system(size: 11))
                     .foregroundStyle(palette.inkMuted)
                     .lineLimit(1)
@@ -2168,6 +2161,22 @@ private struct PreferencesSectionView: View {
                     subtitle: t("⌥H 开关控制中心 · ⌥P 显隐浮窗 · ⌥N 直达待处理/最新完成任务", "⌥H Toggle Control Center · ⌥P Toggle Rail · ⌥N Jump to Priority Task"),
                     isOn: Binding(get: { model.hotKeyConfig.enabled }, set: { model.setHotKeysEnabled($0) })
                 )
+                Text(model.registrationStatus).font(.caption)
+                HStack {
+                    Button("改用 ⌃⌥H · ⌃⌥P · ⌃⌥N") {
+                        var next = model.hotKeyConfig
+                        next.toggleControlCenter.modifiers = 0x1800
+                        next.toggleFloating.modifiers = 0x1800
+                        next.jumpToAttention.modifiers = 0x1800
+                        next.toggleControlCenter.displayLabel = "⌃⌥H"
+                        next.toggleFloating.displayLabel = "⌃⌥P"
+                        next.jumpToAttention.displayLabel = "⌃⌥N"
+                        model.updateHotKeyConfig(next)
+                    }
+                    Button("恢复默认快捷键") { model.updateHotKeyConfig(.default) }
+                }.controlSize(.small)
+                Divider()
+                RailPreferencesView(model: model)
             }
         }
     }

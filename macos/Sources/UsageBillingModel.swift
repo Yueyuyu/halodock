@@ -579,6 +579,7 @@ struct UsageBillingSnapshot: Equatable {
     let pricingRules: [ModelPriceRule]
     let precomputedAppSummaries: [UsageTimeRange: [PulseAppID: AppUsageSummary]]
     let precomputedOverview: [String: UsageOverviewMetrics]
+    let todayProjects: [ProjectSpend]
     let requestsByApp: [PulseAppID: [UsageRequestEvent]]
     let errorsByApp: [PulseAppID: [UsageErrorEvent]]
 
@@ -592,6 +593,7 @@ struct UsageBillingSnapshot: Equatable {
         pricingRules: [ModelPriceRule],
         precomputedAppSummaries: [UsageTimeRange: [PulseAppID: AppUsageSummary]] = [:],
         precomputedOverview: [String: UsageOverviewMetrics] = [:],
+        todayProjects: [ProjectSpend] = [],
         requestsByApp: [PulseAppID: [UsageRequestEvent]] = [:],
         errorsByApp: [PulseAppID: [UsageErrorEvent]] = [:]
     ) {
@@ -604,6 +606,7 @@ struct UsageBillingSnapshot: Equatable {
         self.pricingRules = pricingRules
         self.precomputedAppSummaries = precomputedAppSummaries
         self.precomputedOverview = precomputedOverview
+        self.todayProjects = todayProjects
         self.requestsByApp = requestsByApp
         self.errorsByApp = errorsByApp
     }
@@ -780,6 +783,7 @@ enum UsageBillingAggregator {
             pricingRules: pricingRules,
             precomputedAppSummaries: summariesByRange,
             precomputedOverview: overviewByKey,
+            todayProjects: ProjectSpend.today(pricedRequests, now: now, prices: pricingRules),
             requestsByApp: reqsByApp,
             errorsByApp: errsByApp
         )

@@ -43,6 +43,9 @@ mkdir -p "$app/Contents/MacOS" "$res" "$tmp/HaloDock.iconset" "$mount"
 cp "$src/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+revision="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo local)"
+if [[ -n "$(git -C "$root" status --porcelain -- macos 2>/dev/null)" ]]; then revision="$revision-dev"; fi
+plutil -replace BuildRevision -string "$revision" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 cp "$src/NOTICE.txt" "$root/docs/licenses/Pulse-Apache-2.0.txt" "$res/"
 

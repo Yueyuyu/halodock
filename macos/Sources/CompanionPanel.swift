@@ -166,6 +166,10 @@ private struct CompanionPanelView: View {
     }
     private var highlightedThread: CompanionThread? { model.feed.highlightedTelemetryThread }
     private var activeTelemetry: ThreadTelemetry? { model.telemetry(for: activeApp) }
+    private var telemetryTitle: String? {
+        guard activeApp == .codex, !model.focusProfile.hidesTaskTitles else { return nil }
+        return highlightedThread?.title
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -177,7 +181,7 @@ private struct CompanionPanelView: View {
                     Text("HaloDock").font(.headline)
                     HStack(spacing: 5) {
                         Circle().fill(model.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                        Text(verbatim: model.status).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: model.safeStatus(model.status)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -239,7 +243,7 @@ private struct CompanionPanelView: View {
                 extraAppPanelBody(for: activeApp)
             }
             Divider()
-            Text(verbatim: model.note ?? "仅只读查看，点击任务返回 Codex")
+            Text(verbatim: model.safeStatus(model.note ?? "仅只读查看，点击任务返回 Codex"))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16).frame(width: CompanionPanel.size.width, height: CompanionPanel.size.height, alignment: .topLeading)
@@ -250,15 +254,18 @@ private struct CompanionPanelView: View {
         let codexSnap = model.snapshot(for: .codex)
         VStack(alignment: .leading, spacing: 8) {
             if codexSnap.quotaState == .ready && !codexSnap.windows.isEmpty {
+                if !codexSnap.windows.contains(where: { $0.shortTag == "周" }) {
+                    Text("周额度未知").font(.caption).foregroundStyle(.secondary)
+                }
                 ForEach(codexSnap.windows) { win in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(verbatim: win.label).font(.subheadline.weight(.semibold))
                             Spacer()
-                            Text(verbatim: "\(win.remaining)%").font(.title3.weight(.semibold)).monospacedDigit()
+                            Text(verbatim: win.percentText).font(.title3.weight(.semibold)).monospacedDigit()
                         }
-                        ProgressView(value: Double(win.remaining), total: 100)
-                            .tint(PulseTokens.color(for: PulseQuotaTone.from(remaining: win.remaining)))
+                        ProgressView(value: win.remainingPercent, total: 100)
+                            .tint(PulseTokens.color(for: PulseQuotaTone.from(remaining: win.statusPercent)))
                         if let reset = win.reset {
                             Text("重置：" + reset.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                         } else {
@@ -279,7 +286,7 @@ private struct CompanionPanelView: View {
         .padding(11).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-        speedTelemetryCard
+        if model.showSpeed { speedTelemetryCard }
 
         Picker("任务视图", selection: $ui.watchOnly) {
             Text("最近任务").tag(false)
@@ -295,7 +302,7 @@ private struct CompanionPanelView: View {
                     if rows.isEmpty { placeholder("没有最近任务", "Codex 尚未返回未归档的对话。") }
                     ForEach(rows) { task in taskRow(task.id, task) }
                 } else {
-                    placeholder("任务列表暂不可用", model.connected ? "等待读取结果，或使用右上角刷新。" : model.status)
+                    placeholder("任务列表暂不可用", model.connected ? "等待读取结果，或使用右上角刷新。" : model.safeStatus(model.status))
                 }
             }.padding(.vertical, 2)
         }.frame(maxHeight: .infinity)
@@ -311,10 +318,10 @@ private struct CompanionPanelView: View {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(verbatim: win.label).font(.subheadline.weight(.semibold))
                                 Spacer()
-                                Text(verbatim: "\(win.remaining)%").font(.title3.weight(.semibold)).monospacedDigit()
+                                Text(verbatim: win.percentText).font(.title3.weight(.semibold)).monospacedDigit()
                             }
-                            ProgressView(value: Double(win.remaining), total: 100)
-                                .tint(PulseTokens.color(for: PulseQuotaTone.from(remaining: win.remaining)))
+                            ProgressView(value: win.remainingPercent, total: 100)
+                                .tint(PulseTokens.color(for: PulseQuotaTone.from(remaining: win.statusPercent)))
                             if let reset = win.reset {
                                 Text("重置：" + reset.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -331,7 +338,7 @@ private struct CompanionPanelView: View {
                             Spacer()
                             Text("不可用").font(.callout).foregroundStyle(.secondary)
                         }
-                        Text(verbatim: snap.notice ?? "暂无可用额度数据")
+                        Text(verbatim: model.safeStatus(snap.notice ?? "暂无可用额度数据"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(11).frame(maxWidth: .infinity, alignment: .leading)
@@ -339,7 +346,7 @@ private struct CompanionPanelView: View {
                 }
 
                 if app == .antigravity {
-                    speedTelemetryCard
+                    if model.showSpeed { speedTelemetryCard }
                 }
 
                 HStack(spacing: 10) {
@@ -363,9 +370,9 @@ private struct CompanionPanelView: View {
                 }
 
                 if snap.quotaState == .ready, let notice = snap.notice, !notice.isEmpty {
-                    Text(verbatim: notice).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: model.safeStatus(notice)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("来源：\(snap.sourceLabel) | 任务列表与通知目前仅支持 Codex。")
+                Text("来源：\(model.safeStatus(snap.sourceLabel)) | 任务列表与通知目前仅支持 Codex。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -378,19 +385,20 @@ private struct CompanionPanelView: View {
                 withAnimation(.easeInOut(duration: 0.16)) { ui.showSpeedDetails.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    SpeedometerGlyph(speed: activeTelemetry?.tokensPerSecond, size: 19)
+                    SpeedometerGlyph(speed: activeTelemetry?.tokensPerSecond, size: 19, fixedTint: model.isLive(activeApp) ? SpeedPalette.green : .secondary)
                     if let telemetry = activeTelemetry {
-                        Text(verbatim: Self.formatSpeed(telemetry.tokensPerSecond))
+                        Text(verbatim: model.speedLabel(activeApp, telemetry))
                             .font(.system(size: 15, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(SpeedPalette.green)
+                            .foregroundStyle(model.isLive(activeApp) ? SpeedPalette.green : Color.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     } else {
                         Text("输出速率不可用")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let ratio = activeTelemetry?.contextUsageRatio {
+                    if model.isLive(activeApp), let ratio = activeTelemetry?.contextUsageRatio {
                         let percent = Int((ratio * 100).rounded())
                         Text(verbatim: "上下文 \(percent)%")
                             .font(.caption2.weight(.medium))
@@ -407,7 +415,7 @@ private struct CompanionPanelView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(activeTelemetry.map { Self.telemetryTooltip($0, title: highlightedThread?.title) } ?? "点击展开输出速率、上下文占比与缓存命中说明")
+            .help(activeTelemetry.map { Self.telemetryTooltip($0, title: telemetryTitle, rate: model.speedLabel(activeApp, $0)) } ?? "点击展开输出速率、上下文占比与缓存命中说明")
             .accessibilityLabel("输出速率与上下文详情")
 
             if ui.showSpeedDetails {
@@ -450,7 +458,7 @@ private struct CompanionPanelView: View {
                         }
                     }
 
-                    if activeApp == .codex, let sourceTitle = highlightedThread?.title {
+                    if let sourceTitle = telemetryTitle {
                         Text(verbatim: "来源对话：\(sourceTitle)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -490,7 +498,7 @@ private struct CompanionPanelView: View {
     }
 
     private func taskRow(_ id: UUID, _ task: CompanionThread?) -> some View {
-        let title = task?.title ?? CompanionThread.fallbackTitle(id)
+        let title = model.focusProfile.maskedTaskTitle(task?.title ?? CompanionThread.fallbackTitle(id))
         let saved = model.favorites.ids.contains(id)
         return HStack(spacing: 8) {
             Button { model.open(id) } label: {
@@ -500,7 +508,7 @@ private struct CompanionPanelView: View {
                         Text(verbatim: task?.state.rawValue ?? "暂不可用").font(.caption)
                             .foregroundStyle(task?.state == .attention ? Color.orange : Color.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if let telemetry = task?.telemetry {
+                    if model.showSpeed, let telemetry = task?.telemetry, telemetry.isLive(running: task?.state == .running, now: model.now) {
                         HStack(spacing: 4) {
                             SpeedometerGlyph(speed: telemetry.tokensPerSecond, size: 13)
                             Text(verbatim: Self.formatSpeed(telemetry.tokensPerSecond))
@@ -544,9 +552,9 @@ private struct CompanionPanelView: View {
         return String(count)
     }
 
-    private static func telemetryTooltip(_ telemetry: ThreadTelemetry, title: String?) -> String {
+    private static func telemetryTooltip(_ telemetry: ThreadTelemetry, title: String?, rate: String? = nil) -> String {
         var parts = [
-            "最新速率 \(formatSpeed(telemetry.tokensPerSecond))",
+            rate ?? "最新速率 \(formatSpeed(telemetry.tokensPerSecond))",
             "本步 \(formatTokens(telemetry.lastOutputTokens)) tok (\(formatDuration(telemetry.lastStepDuration)))"
         ]
         if let ratio = telemetry.contextUsageRatio,

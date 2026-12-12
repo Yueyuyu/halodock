@@ -354,6 +354,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
     var silentLoginLaunch: Bool
     var alerts: Bool
     var focusProfile: String
+    var rail: RailPreferences
     var hotKeys: HaloHotKeyConfig
 
     // 排序与模型组固定（零凭据）
@@ -385,6 +386,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         silentLoginLaunch: Bool = true,
         alerts: Bool = false,
         focusProfile: String = FocusProfile.standard.rawValue,
+        rail: RailPreferences = RailPreferences(),
         hotKeys: HaloHotKeyConfig = .default,
         appOrder: [String] = PulseAppID.allCases.map(\.rawValue),
         pinnedQuotaGroups: [String: String] = [:]
@@ -408,6 +410,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         self.silentLoginLaunch = silentLoginLaunch
         self.alerts = alerts
         self.focusProfile = focusProfile
+        self.rail = rail
         self.hotKeys = hotKeys
         self.appOrder = appOrder
         self.pinnedQuotaGroups = pinnedQuotaGroups
@@ -434,6 +437,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         silentLoginLaunch = (try? c.decode(Bool.self, forKey: .silentLoginLaunch)) ?? true
         alerts = (try? c.decode(Bool.self, forKey: .alerts)) ?? false
         focusProfile = (try? c.decode(String.self, forKey: .focusProfile)) ?? FocusProfile.standard.rawValue
+        rail = (try? c.decode(RailPreferences.self, forKey: .rail)) ?? RailPreferences()
         hotKeys = (try? c.decode(HaloHotKeyConfig.self, forKey: .hotKeys)) ?? .default
         appOrder = (try? c.decode([String].self, forKey: .appOrder)) ?? PulseAppID.allCases.map(\.rawValue)
         pinnedQuotaGroups = (try? c.decode([String: String].self, forKey: .pinnedQuotaGroups)) ?? [:]

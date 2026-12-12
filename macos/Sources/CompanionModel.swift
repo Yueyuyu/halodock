@@ -56,7 +56,8 @@ struct WeeklyQuota: Equatable {
         ]
     }
 
-    static func parse(_ result: JSONObject, now: Date = Date()) -> WeeklyQuota? {
+    // 旧调用方明确要求周额度。状态栏与浮窗可接受经过校验的独立 5h 窗口。
+    static func parse(_ result: JSONObject, now: Date = Date(), allowShortOnly: Bool = false) -> WeeklyQuota? {
         var buckets: [(String, JSONObject)] = []
         if let keyed = result["rateLimitsByLimitId"] as? [String: JSONObject] {
             for key in keyed.keys.sorted() { if let bucket = keyed[key] { buckets.append((key, bucket)) } }
@@ -68,7 +69,7 @@ struct WeeklyQuota: Equatable {
             for name in ["secondary", "primary"] {
                 guard let window = bucket[name] as? JSONObject,
                       let duration = number(window["windowDurationMins"]), duration.rounded() == duration,
-                      (8640...11520).contains(duration), let used = number(window["usedPercent"]),
+                      ((8640...11520).contains(duration) || (allowShortOnly && duration == 300 && (codex || (key.isEmpty && bucket["limitId"] == nil)))), let used = number(window["usedPercent"]),
                       (0...100).contains(used) else { continue }
                 var reset: Date?
                 if let raw = window["resetsAt"], !(raw is NSNull) {
@@ -76,7 +77,7 @@ struct WeeklyQuota: Equatable {
                           timestamp < 253402300800 else { continue }
                     reset = Date(timeIntervalSince1970: timestamp)
                 }
-                let rank = Int(abs(duration - 10080)) * 4 + (codex ? 0 : 2) + (name == "secondary" ? 0 : 1)
+                let rank = (duration == 300 ? 10000 : Int(abs(duration - 10080)) * 4) + (codex ? 0 : (allowShortOnly ? 20000 : 2)) + (name == "secondary" ? 0 : 1)
                 if best == nil || rank < best!.rank {
                     best = (rank, Int((100 - used).rounded()), reset, bucketIndex)
                 }
@@ -312,7 +313,7 @@ struct ThreadFeed {
             return (row, telemetry)
         }
         if let active = candidates
-            .filter({ $0.0.state == .running || $0.0.state == .attention })
+            .filter({ $0.0.state == .running })
             .max(by: { $0.1.updatedAt < $1.1.updatedAt }) {
             return active.0
         }

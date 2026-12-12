@@ -44,6 +44,15 @@ final class Dashboard: ObservableObject {
     @Published private(set) var celebratingApps: Set<PulseAppID> = []
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
+    @Published var controlCenterVisible = false
+    @Published var registrationStatus = ""
+    @Published private(set) var rail = RailPreferences()
+    @Published private(set) var attention = AttentionQueue()
+    @Published private(set) var watches: [RecoveryWatch] = []
+    @Published private(set) var linkReadings: [LinkReading] = []
+    @Published private(set) var lastSuccess: [PulseAppID: Date] = [:]
+    @Published private(set) var now = Date()
+    private var manualFocus: FocusProfile = .standard
     private let defaults: UserDefaults
     private lazy var center = UNUserNotificationCenter.current()
     private var timer: Timer?
@@ -57,6 +66,10 @@ final class Dashboard: ObservableObject {
             guard let self, self.extraApps != updated else { return }
             let windowsChanged = self.extraApps.mapValues(\.windows) != updated.mapValues(\.windows)
             self.extraApps = updated
+            for (id, snap) in updated where snap.quotaState == .ready {
+                self.lastSuccess[id] = snap.updatedAt
+                self.confirmRecovery(snap)
+            }
             self.recordQuotaHistoryNow()
             if windowsChanged {
                 self.refreshUsageBilling(force: false)
@@ -70,6 +83,7 @@ final class Dashboard: ObservableObject {
     private lazy var networkMonitor = NetworkHealthMonitor { [weak self] snapshot in
         guard let self, self.networkHealth != snapshot else { return }
         self.networkHealth = snapshot
+        self.recordLink(snapshot)
     }
     private lazy var usageCollector = UsageBillingCollector { [weak self] snapshot in
         DispatchQueue.main.async {
@@ -276,7 +290,7 @@ final class Dashboard: ObservableObject {
                 sourceLabel: paused ? "已暂停" : (connected ? "Codex 只读" : "离线"),
                 notice: windows.isEmpty ? (connected ? "未取得有效的额度窗口；请确认 Codex 已登录。" : status) : nil,
                 hasStoredCredential: false,
-                updatedAt: nil
+                updatedAt: lastSuccess[.codex]
             )
         }
         return extraApps[id] ?? AppQuotaSnapshot(
@@ -288,6 +302,7 @@ final class Dashboard: ObservableObject {
     }
 
     func telemetry(for id: PulseAppID) -> ThreadTelemetry? {
+        guard !paused && !focusProfile.hidesBillingAmounts else { return nil }
         if id == .codex { return feed.highlightedTelemetryThread?.telemetry }
         return extraTelemetry[id]
     }
@@ -313,19 +328,19 @@ final class Dashboard: ObservableObject {
 
     func brandMood(for id: PulseAppID, now: Date = Date()) -> PulseBrandMood {
         let snap = snapshot(for: id)
-        let display = railDisplay(for: id)
+        let limiting = bottleneck(id)
         let muted = (id == .codex && (!connected || paused)) || (id != .codex && snap.readMode == .off)
         let rows = (id == .codex) ? (feed.rows ?? []) : []
-        let hasAttention = rows.contains(where: { $0.state == .attention })
+        let hasAttention = id == .codex && !queue.isEmpty
         let hasRunning = rows.contains(where: { $0.state == .running })
         return PulseBrandMotionKinematics.resolveMood(
             muted: muted,
             quotaState: snap.quotaState,
-            outerRemaining: display.outer?.remaining,
+            outerRemaining: limiting?.statusPercent,
             hasAttentionTask: hasAttention,
             hasRunningTask: hasRunning,
             isCelebrating: celebratingApps.contains(id),
-            telemetry: telemetry(for: id),
+            telemetry: isLive(id, at: now) ? telemetry(for: id) : nil,
             now: now
         )
     }
@@ -419,6 +434,9 @@ final class Dashboard: ObservableObject {
                 restoredGroups[id] = saved
             }
         }
+        manualFocus = focusProfile
+        if let data = defaults.data(forKey: "haloRail"), let saved = try? JSONDecoder().decode(RailPreferences.self, from: data) { rail = saved }
+        if let data = defaults.data(forKey: "haloRecovery"), let saved = try? JSONDecoder().decode([RecoveryWatch].self, from: data) { watches = saved }
         pinnedQuotaGroups = restoredGroups
         appOrder = PulseAppOrdering.normalize(defaults.stringArray(forKey: "pulseAppOrder"))
     }
@@ -450,7 +468,12 @@ final class Dashboard: ObservableObject {
         networkMonitor.stop()
     }
     func tick(force: Bool = false) {
-        if let reset = quota?.reset, reset <= Date() { quota = nil; onBadgeChange?(nil) }
+        now = Date()
+        refreshFocus()
+        processReminders()
+        if let value = quota, value.windows.contains(where: { ($0.reset ?? .distantFuture) <= now }) {
+            onBadgeChange?(bottleneck(.codex)?.statusPercent)
+        }
         let codexTarget = paused ? CodexTarget.paused : CodexInstallation.detect()
         let nextCodexRunning: Bool
         if case .running = codexTarget { nextCodexRunning = true } else { nextCodexRunning = false }
@@ -484,7 +507,9 @@ final class Dashboard: ObservableObject {
         case .quota(let value):
             let changed = quota != value
             quota = value
-            onBadgeChange?(value?.remaining)
+            if value != nil { lastSuccess[.codex] = Date() }
+            onBadgeChange?(bottleneck(.codex)?.statusPercent)
+            confirmRecovery(snapshot(for: .codex))
             recordQuotaHistoryNow()
             if changed {
                 refreshUsageBilling(force: false)
@@ -492,12 +517,14 @@ final class Dashboard: ObservableObject {
         case .threads(let value):
             guard let value else { feed.reset(); cancelCelebration(for: .codex); return }
             let changed = feed.update(value)
+            let waiting = Set(value.filter { $0.state == .attention }.map { $0.id })
+            attention.snoozed = attention.snoozed.filter { waiting.contains($0.key) }
             if value.contains(where: { $0.state == .attention }) {
                 cancelCelebration(for: .codex)
             } else if !focusProfile.isMinimalFocus && changed.contains(where: { $0.state == .completed }) {
                 triggerCelebration(for: .codex)
             }
-            if alerts { for task in changed { notify(task) } }
+            if alerts { for task in changed where !focusProfile.isMinimalFocus || task.state == .attention { notify(task) } }
         }
     }
 
@@ -594,9 +621,16 @@ final class Dashboard: ObservableObject {
     }
 
     func setFocusProfile(_ profile: FocusProfile) {
+        manualFocus = profile
+        defaults.set(profile.rawValue, forKey: "haloFocusProfile")
+        refreshFocus()
+    }
+
+    private func refreshFocus() {
+        let foreground = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        let profile: FocusProfile = manualFocus == .standard && rail.focusApps.contains(foreground) ? .minimal : manualFocus
         guard focusProfile != profile else { return }
         focusProfile = profile
-        defaults.set(profile.rawValue, forKey: "haloFocusProfile")
         if profile.isMinimalFocus {
             for id in Array(celebratingApps) { cancelCelebration(for: id) }
         }
@@ -638,10 +672,12 @@ final class Dashboard: ObservableObject {
 
     func jumpToPriorityTaskOrOpenTasks() {
         if let rows = feed.rows {
-            if let attention = rows.first(where: { $0.state == .attention }) {
-                open(attention.id)
+            let available = queue
+            if let id = attention.next(available) {
+                open(id)
                 return
             }
+            if rows.contains(where: { $0.state == .attention }) { onOpenControlCenter?(.tasks); return }
             if let completed = rows.first(where: { $0.state == .completed }) {
                 open(completed.id)
                 return
@@ -696,7 +732,8 @@ final class Dashboard: ObservableObject {
             openControlCenterOnLaunch: openControlCenterOnLaunch,
             silentLoginLaunch: silentLoginLaunch,
             alerts: alerts,
-            focusProfile: focusProfile.rawValue,
+            focusProfile: manualFocus.rawValue,
+            rail: rail,
             hotKeys: hotKeyConfig,
             appOrder: appOrder.map(\.rawValue),
             pinnedQuotaGroups: pinned
@@ -704,6 +741,7 @@ final class Dashboard: ObservableObject {
     }
 
     func applyConfigBackup(_ backup: HaloConfigBackup) {
+        changeRail { $0 = backup.rail }
         if let theme = ControlCenterTheme(rawValue: backup.controlCenterTheme) {
             setControlCenterTheme(theme)
         }
@@ -986,5 +1024,110 @@ final class Dashboard: ObservableObject {
             loginStatus = service.status
             note = loginStatus == .requiresApproval ? "请在系统设置的登录项中批准。" : nil
         } catch { note = "无法更改登录启动；请检查系统设置中的登录项。" }
+    }
+}
+
+
+extension Dashboard {
+    func safeStatus(_ text: String) -> String { focusProfile.maskedAccount(text, language: appLanguage) }
+    var detectedCount: Int { appOrder.filter { $0 == .codex ? codexRunning : extraApps[$0]?.isOpen == true }.count }
+    func bottleneck(_ app: PulseAppID) -> QuotaWindow? {
+        snapshot(for: app).bottleneck(pinnedGroup: pinnedQuotaGroups[app])
+    }
+    var lowest: (app: PulseAppID, window: QuotaWindow)? {
+        visibleApps.compactMap { app in bottleneck(app).map { (app, $0) } }.min { $0.1.remainingPercent < $1.1.remainingPercent }
+    }
+    func isLive(_ app: PulseAppID, at date: Date? = nil) -> Bool {
+        let running = app == .codex ? connected && feed.highlightedTelemetryThread?.state == .running : snapshot(for: app).isOpen && snapshot(for: app).readMode != .off
+        return telemetry(for: app)?.isLive(running: running, now: date ?? now) == true
+    }
+    var latestSpeed: (app: PulseAppID, telemetry: ThreadTelemetry)? {
+        [PulseAppID.codex, .antigravity].compactMap { id in telemetry(for: id).map { (id, $0) } }
+            .sorted { a, b in
+                let live = isLive(a.0)
+                return live != isLive(b.0) ? live : a.1.updatedAt > b.1.updatedAt
+            }.first
+    }
+    func age(_ date: Date) -> String {
+        let seconds = max(0, Int(max(Date(), now).timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds) 秒前" }
+        return seconds < 3600 ? "\(seconds / 60) 分钟前" : "\(seconds / 3600) 小时前"
+    }
+    func speedLabel(_ id: PulseAppID, _ t: ThreadTelemetry) -> String {
+        let rate = String(format: "%.1f tok/s", t.tokensPerSecond)
+        return isLive(id) ? rate : "上次 \(rate) · \(age(t.updatedAt))"
+    }
+
+    var showNetwork: Bool { rail.network && floatingNetworkMonitor && !focusProfile.isMinimalFocus }
+    var showQuota: Bool { rail.quota || focusProfile.isMinimalFocus }
+    var showSpeed: Bool { rail.speed && !focusProfile.isMinimalFocus && !focusProfile.hidesBillingAmounts }
+    var showTasks: Bool { rail.tasks || focusProfile.isMinimalFocus }
+    func railSpeed(_ id: PulseAppID) -> ThreadTelemetry? { showSpeed ? telemetry(for: id) : nil }
+    func railQuota(_ id: PulseAppID) -> RailQuotaDisplay {
+        if showQuota && !focusProfile.isMinimalFocus { return railDisplay(for: id) }
+        return RailQuotaDisplay(outer: showQuota ? bottleneck(id) : nil, inner: nil, activeGroup: nil, availableGroups: [], isGroupPinned: false)
+    }
+    func changeRail(_ edit: (inout RailPreferences) -> Void) {
+        edit(&rail)
+        defaults.set(try? JSONEncoder().encode(rail), forKey: "haloRail")
+        refreshFocus()
+        onFloatingSettingsChange?()
+    }
+    func recordLink(_ sample: NetworkHealthSnapshot) {
+        guard let stamp = sample.updatedAt, linkReadings.first?.id != stamp else { return }
+        let live = latestSpeed.flatMap { isLive($0.app, at: stamp) ? $0 : nil }
+        linkReadings.insert(LinkReading(id: stamp, direct: sample.directPublic.latencyMs, proxy: sample.proxyChannel.latencyMs,
+                                        speed: live?.telemetry.tokensPerSecond, app: live?.app), at: 0)
+        if linkReadings.count > 120 { linkReadings.removeLast() }
+    }
+    var queue: [CompanionThread] { attention.ordered(feed.rows ?? [], favorites: favorites.ids, now: now) }
+    func snooze(_ task: CompanionThread) { attention.snoozed[task.id] = Date().addingTimeInterval(600) }
+    func resumeQueue() { attention.snoozed.removeAll() }
+
+    private func saveWatches() { defaults.set(try? JSONEncoder().encode(watches), forKey: "haloRecovery") }
+    func unwatch(_ id: String) {
+        watches.removeAll { $0.id == id }
+        saveWatches()
+    }
+    func watch(_ id: PulseAppID, _ win: QuotaWindow) {
+        guard win.remainingPercent == 0, !watches.contains(where: { $0.id == win.watchID(id) }) else { return }
+        watches.append(RecoveryWatch(id: win.watchID(id), app: id.rawValue, label: [win.group, win.label].compactMap { $0 }.joined(separator: " "), created: Date(), due: win.reset))
+        saveWatches()
+        center.requestAuthorization(options: [.alert]) { [weak self] allowed, _ in
+            if !allowed { DispatchQueue.main.async { self?.note = "系统通知未授权，恢复时仅在应用内提示。" } }
+        }
+    }
+    private func processReminders() {
+        guard !paused else { return }
+        for (id, date) in attention.snoozed where date <= now {
+            guard let task = feed[id] else { continue }
+            attention.snoozed.removeValue(forKey: id)
+            if task.state == .attention {
+                note = "待处理队列有任务仍在等你确认"
+                if alerts { notify(task) }
+            }
+        }
+        var dueApps: Set<PulseAppID> = []
+        for index in watches.indices {
+            let item = watches[index]
+            if let app = PulseAppID(rawValue: item.app), snapshot(for: app).readMode != .off, (item.due ?? item.created) <= now,
+               now.timeIntervalSince(item.attempted ?? .distantPast) >= 120 {
+                watches[index].attempted = now
+                dueApps.insert(app)
+            }
+        }
+        // Codex 走本轮 tick 的强制刷新，避免递归 tick。
+        for id in dueApps where id != .codex { multiApp.refresh(id: id) }
+        if dueApps.contains(.codex) { monitor.tick(CodexInstallation.detect(), force: true) }
+    }
+    private func confirmRecovery(_ snapshot: AppQuotaSnapshot) {
+        for item in watches.filter({ $0.app == snapshot.id.rawValue && $0.recovered(in: snapshot) }) {
+            unwatch(item.id)
+            let content = UNMutableNotificationContent()
+            content.title = "\(snapshot.id.displayName) 额度已恢复"
+            content.body = focusProfile.hidesAccountIdentifiers ? "已重新读取并确认" : item.label
+            note = content.title
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { _ in }
+        }
     }
 }

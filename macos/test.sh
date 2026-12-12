@@ -17,6 +17,6 @@ fi
   "$src/Sources/PulseApplications.swift" "$src/Sources/NetworkHealthModel.swift" \
   "$src/Sources/NetworkHistoryStore.swift" "$src/Sources/NetworkRecovery.swift" \
   "$src/Sources/UsageBillingModel.swift" "$src/Sources/UsageBillingCollector.swift" \
-  "$src/Sources/HaloPlatformModel.swift" \
+  "$src/Sources/HaloPlatformModel.swift" "$src/Sources/CompanionInsights.swift" \
   "$src/Tests/CoreTests.swift" -o "$tmp/core-tests"
 "$tmp/core-tests" "$tmp/stdio-fixture"

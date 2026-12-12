@@ -11,10 +11,8 @@ final class HaloGlobalHotKeyManager {
     private static let jumpToAttentionID: UInt32 = 3
 
     private var eventHandlerRef: EventHandlerRef?
-    private var controlCenterRef: EventHotKeyRef?
-    private var floatingRef: EventHotKeyRef?
-    private var attentionRef: EventHotKeyRef?
-
+    private var bindings: [UInt32: (shortcut: GlobalHotKeyShortcut, ref: EventHotKeyRef)] = [:]
+    var onStatus: ((String) -> Void)?
     var onToggleControlCenter: (() -> Void)?
     var onToggleFloating: (() -> Void)?
     var onJumpToAttention: (() -> Void)?
@@ -24,34 +22,46 @@ final class HaloGlobalHotKeyManager {
     }
 
     deinit {
-        if let ref = controlCenterRef { UnregisterEventHotKey(ref) }
-        if let ref = floatingRef { UnregisterEventHotKey(ref) }
-        if let ref = attentionRef { UnregisterEventHotKey(ref) }
+        for binding in bindings.values { UnregisterEventHotKey(binding.ref) }
         if let handler = eventHandlerRef { RemoveEventHandler(handler) }
     }
 
-    func apply(_ config: HaloHotKeyConfig) {
-        unregister(&controlCenterRef)
-        unregister(&floatingRef)
-        unregister(&attentionRef)
-
-        guard config.enabled else { return }
-
-        if config.toggleControlCenter.enabled {
-            controlCenterRef = register(shortcut: config.toggleControlCenter, id: Self.toggleControlCenterID)
-        }
-        if config.toggleFloating.enabled {
-            floatingRef = register(shortcut: config.toggleFloating, id: Self.toggleFloatingID)
-        }
-        if config.jumpToAttention.enabled {
-            attentionRef = register(shortcut: config.jumpToAttention, id: Self.jumpToAttentionID)
-        }
+    func stop() {
+        for binding in bindings.values { UnregisterEventHotKey(binding.ref) }
+        bindings.removeAll()
     }
 
-    func stop() {
-        unregister(&controlCenterRef)
-        unregister(&floatingRef)
-        unregister(&attentionRef)
+    func apply(_ config: HaloHotKeyConfig) {
+        guard config.enabled else { stop(); onStatus?("快捷键已关闭"); return }
+        update([1: config.toggleControlCenter, 2: config.toggleFloating, 3: config.jumpToAttention])
+    }
+
+    private func update(_ desired: [UInt32: GlobalHotKeyShortcut]) {
+        var notes: [String] = []
+        for id in desired.keys.sorted() where desired[id]?.enabled == false {
+            if let old = bindings.removeValue(forKey: id) { UnregisterEventHotKey(old.ref) }
+        }
+        for id in desired.keys.sorted() {
+            guard let key = desired[id], key.enabled else { continue }
+            let old = bindings[id]
+            if old?.shortcut == key { continue }
+            if eventHandlerRef != nil, let ref = register(shortcut: key, id: id) {
+                if let old { UnregisterEventHotKey(old.ref) }
+                bindings[id] = (key, ref)
+            } else {
+                var message = "\(key.displayLabel) 注册失败"
+                if let old { message += "，仍用 \(old.shortcut.displayLabel)" }
+                var alternative = key
+                alternative.modifiers ^= 0x1000
+                if eventHandlerRef != nil, let probe = register(shortcut: alternative, id: 99) {
+                    UnregisterEventHotKey(probe)
+                    message += "，可试 " + (key.displayLabel.hasPrefix("⌃") ? String(key.displayLabel.dropFirst()) : "⌃" + key.displayLabel)
+                }
+                notes.append(message)
+            }
+        }
+        let active = bindings.keys.sorted().compactMap { bindings[$0]?.shortcut.displayLabel }.joined(separator: "  ")
+        onStatus?((notes + [active.isEmpty ? "未注册快捷键" : "已注册 " + active]).joined(separator: " · "))
     }
 
     private func installHandlerIfNeeded() {
@@ -74,6 +84,7 @@ final class HaloGlobalHotKeyManager {
                 &hotKeyID
             )
             guard status == noErr else { return status }
+            guard hotKeyID.signature == 0x484C444B else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<HaloGlobalHotKeyManager>.fromOpaque(userData).takeUnretainedValue()
             let firedID = hotKeyID.id
             Task { @MainActor in
@@ -96,13 +107,6 @@ final class HaloGlobalHotKeyManager {
             &hotKeyRef
         )
         return status == noErr ? hotKeyRef : nil
-    }
-
-    private func unregister(_ ref: inout EventHotKeyRef?) {
-        if let existing = ref {
-            UnregisterEventHotKey(existing)
-            ref = nil
-        }
     }
 
     private func handleHotKey(id: UInt32) {

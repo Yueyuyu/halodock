@@ -52,6 +52,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, UNUserNotificati
         hotKeys.onJumpToAttention = { [weak self] in
             self?.dashboard.jumpToPriorityTaskOrOpenTasks()
         }
+        hotKeys.onStatus = { [weak self] status in self?.dashboard.registrationStatus = status }
         hotKeys.apply(dashboard.hotKeyConfig)
         self.hotKeyManager = hotKeys
         installCleanShutdownSignalHandler()

@@ -164,6 +164,7 @@ enum PulseBrandMotionKinematics {
     ) -> PulseBrandMood {
         if muted { return .offline }
         if hasAttentionTask { return .attention }
+        if quotaState == .ready, outerRemaining == 0 { return .spent }
         if isCelebrating { return .celebrating }
         if quotaState == .loading || quotaState == .authorizing { return .thinking }
         let telemetryActive: Bool
@@ -174,7 +175,6 @@ enum PulseBrandMotionKinematics {
             telemetryActive = false
         }
         if hasRunningTask || telemetryActive { return .working }
-        if quotaState == .ready, outerRemaining == 0 { return .spent }
         return .idle
     }
 
@@ -183,12 +183,14 @@ enum PulseBrandMotionKinematics {
         mood: PulseBrandMood,
         speedTps: Double?,
         time: TimeInterval,
-        motionEnabled: Bool
+        motionEnabled: Bool,
+        phase: MotionPhase? = nil
     ) -> PulseBrandMotionFrame {
         let t = max(0.0, time)
         let clampedSpeed = max(0.0, min(speedTps ?? 60.0, 260.0))
         let energy = min(2.2, 0.78 + clampedSpeed / 95.0)
 
+        let waveTime = phase?.wave ?? t * energy
         if !motionEnabled || mood == .offline {
             return PulseBrandMotionFrame(
                 offsetX: 0,
@@ -212,7 +214,7 @@ enum PulseBrandMotionKinematics {
         switch mood {
         case .attention:
             // A + 外环暖黄点：原生 macOS Dock 式克制轻跃（零图标染色）+ 外环 2 点钟暖黄呼吸点。
-            let ph = t.truncatingRemainder(dividingBy: attentionBouncePeriod) / attentionBouncePeriod
+            let ph = min(1, t / attentionBouncePeriod)
             var dy = 0.0
             var sx = 1.0
             var sy = 1.0
@@ -236,7 +238,7 @@ enum PulseBrandMotionKinematics {
                 sy = 1.0 - (1.0 - u) * settle * 0.04
                 bloom = (1.0 - u) * 0.16
             }
-            let dotPulse = 0.5 - 0.5 * cos(t * 3.1)
+            let dotPulse = ph < 0.5 ? 0.5 - 0.5 * cos(t * 3.1) : 0
             return PulseBrandMotionFrame(
                 offsetX: 0, offsetY: dy, rotationDegrees: 0, scaleX: sx, scaleY: sy,
                 opacity: 1.0, whiteBloomAlpha: bloom, thrustGlowAlpha: 0,
@@ -246,19 +248,19 @@ enum PulseBrandMotionKinematics {
             )
 
         case .celebrating:
-            let hop = abs(sin(t * 5.2))
+            let hop = sin(min(1, t / celebrationDuration) * .pi)
             let rot: Double
             if appID == .codex || appID == .claude {
-                rot = (t * 165.0).truncatingRemainder(dividingBy: 360.0)
+                rot = hop * 9.0
             } else {
-                rot = sin(t * 5.2) * 11.0
+                rot = -hop * 7.0
             }
             return PulseBrandMotionFrame(
-                offsetX: sin(t * 5.2) * 0.05,
+                offsetX: 0,
                 offsetY: -hop * 0.15,
                 rotationDegrees: rot,
-                scaleX: 1.05 - hop * 0.10,
-                scaleY: 0.95 + hop * 0.12,
+                scaleX: 1 - hop * 0.04,
+                scaleY: 1 + hop * 0.05,
                 opacity: 1.0, whiteBloomAlpha: 0.12 * hop, thrustGlowAlpha: 0,
                 showOuterAttentionDot: false, attentionDotPulse: 0,
                 showThinkingDots: false, showCelebrationStars: true,
@@ -275,7 +277,7 @@ enum PulseBrandMotionKinematics {
                 rotationDegrees: -9.5 + sin(t * 1.3) * 3.5,
                 scaleX: 0.98 + breath * 0.025,
                 scaleY: 1.02 - breath * 0.025,
-                opacity: 1.0, whiteBloomAlpha: 0, thrustGlowAlpha: 0,
+                opacity: 1.0, whiteBloomAlpha: 0.09 + 0.06 * breath, thrustGlowAlpha: 0,
                 showOuterAttentionDot: false, attentionDotPulse: 0,
                 showThinkingDots: true, showCelebrationStars: false,
                 showWorkingSparks: false, grokCometAngle: nil, energy: 1.0
@@ -285,10 +287,10 @@ enum PulseBrandMotionKinematics {
             switch appID {
             case .codex:
                 let degPerSec = 48.0 + clampedSpeed * 0.95
-                let pulse = 1.0 + sin(t * 4.6 * energy) * 0.045
+                let pulse = 1.0 + sin(waveTime * 4.6) * 0.045
                 return PulseBrandMotionFrame(
                     offsetX: 0, offsetY: 0,
-                    rotationDegrees: (t * degPerSec).truncatingRemainder(dividingBy: 360.0),
+                    rotationDegrees: (phase?.degrees ?? t * degPerSec).truncatingRemainder(dividingBy: 360.0),
                     scaleX: pulse, scaleY: pulse,
                     opacity: 1.0, whiteBloomAlpha: 0, thrustGlowAlpha: 0,
                     showOuterAttentionDot: false, attentionDotPulse: 0,
@@ -296,21 +298,21 @@ enum PulseBrandMotionKinematics {
                     showWorkingSparks: clampedSpeed >= 60.0, grokCometAngle: nil, energy: energy
                 )
             case .antigravity:
-                let sway = sin(t * 3.0 * energy)
-                let lift = -0.03 + sin(t * 4.2 * energy) * 0.065
+                let sway = sin(waveTime * 3.0)
+                let lift = -0.03 + sin(waveTime * 4.2) * 0.065
                 let glow = 0.22 + 0.14 * sin(t * 7.5)
                 return PulseBrandMotionFrame(
                     offsetX: sway * 0.045, offsetY: lift,
                     rotationDegrees: sway * 4.5,
-                    scaleX: 1.0 + cos(t * 4.2 * energy) * 0.03,
-                    scaleY: 1.0 - cos(t * 4.2 * energy) * 0.03,
+                    scaleX: 1.0 + cos(waveTime * 4.2) * 0.03,
+                    scaleY: 1.0 - cos(waveTime * 4.2) * 0.03,
                     opacity: 1.0, whiteBloomAlpha: 0, thrustGlowAlpha: glow,
                     showOuterAttentionDot: false, attentionDotPulse: 0,
                     showThinkingDots: false, showCelebrationStars: false,
                     showWorkingSparks: clampedSpeed >= 40.0, grokCometAngle: nil, energy: energy
                 )
             case .grokBot:
-                let tilt = sin(t * 3.2 * energy) * 5.2
+                let tilt = sin(waveTime * 3.2) * 5.2
                 let sc = 1.0 + sin(t * 3.2) * 0.035
                 return PulseBrandMotionFrame(
                     offsetX: 0, offsetY: 0, rotationDegrees: tilt,
@@ -319,15 +321,15 @@ enum PulseBrandMotionKinematics {
                     showOuterAttentionDot: false, attentionDotPulse: 0,
                     showThinkingDots: false, showCelebrationStars: false,
                     showWorkingSparks: false,
-                    grokCometAngle: t * (2.6 + clampedSpeed / 95.0),
+                    grokCometAngle: phase?.comet ?? t * (2.6 + clampedSpeed / 95.0),
                     energy: energy
                 )
             case .claude:
                 let degPerSec = 26.0 + clampedSpeed * 0.42
-                let sc = 1.0 + sin(t * 4.0 * energy) * 0.055
+                let sc = 1.0 + sin(waveTime * 4.0) * 0.055
                 return PulseBrandMotionFrame(
                     offsetX: 0, offsetY: 0,
-                    rotationDegrees: (t * degPerSec).truncatingRemainder(dividingBy: 360.0),
+                    rotationDegrees: (phase?.degrees ?? t * degPerSec).truncatingRemainder(dividingBy: 360.0),
                     scaleX: sc, scaleY: sc,
                     opacity: 1.0, whiteBloomAlpha: 0, thrustGlowAlpha: 0,
                     showOuterAttentionDot: false, attentionDotPulse: 0,
@@ -336,9 +338,9 @@ enum PulseBrandMotionKinematics {
                 )
             case .cursor:
                 return PulseBrandMotionFrame(
-                    offsetX: sin(t * 3.4 * energy) * 0.03,
+                    offsetX: sin(waveTime * 3.4) * 0.03,
                     offsetY: sin(t * 4.4) * 0.04,
-                    rotationDegrees: sin(t * 3.4 * energy) * 6.0,
+                    rotationDegrees: sin(waveTime * 3.4) * 6.0,
                     scaleX: 1.03, scaleY: 1.03,
                     opacity: 1.0, whiteBloomAlpha: 0, thrustGlowAlpha: 0,
                     showOuterAttentionDot: false, attentionDotPulse: 0,
@@ -346,7 +348,7 @@ enum PulseBrandMotionKinematics {
                     showWorkingSparks: true, grokCometAngle: nil, energy: energy
                 )
             case .kimi:
-                let sc = 1.0 + sin(t * 4.2 * energy) * 0.055
+                let sc = 1.0 + sin(waveTime * 4.2) * 0.055
                 return PulseBrandMotionFrame(
                     offsetX: 0, offsetY: -abs(sin(t * 3.4)) * 0.05,
                     rotationDegrees: sin(t * 3.4) * 3.5,
@@ -357,7 +359,7 @@ enum PulseBrandMotionKinematics {
                     showWorkingSparks: true, grokCometAngle: nil, energy: energy
                 )
             case .zcode, .doubaoWork, .workbuddy:
-                let wave = cos(t * 4.0 * energy)
+                let wave = cos(waveTime * 4.0)
                 return PulseBrandMotionFrame(
                     offsetX: 0, offsetY: -abs(sin(t * 3.6)) * 0.05,
                     rotationDegrees: sin(t * 3.6) * 3.5,
@@ -498,8 +500,14 @@ struct AppQuotaSnapshot: Equatable {
     let hasStoredCredential: Bool
     let updatedAt: Date?
 
+    func bottleneck(pinnedGroup: String?) -> QuotaWindow? {
+        guard quotaState == .ready else { return nil }
+        let group = railDisplay(pinnedGroup: pinnedGroup).activeGroup
+        return windows.filter { group == nil || $0.group == group }.min { $0.remainingPercent < $1.remainingPercent }
+    }
+
     var primaryWindow: QuotaWindow? {
-        railDisplay(pinnedGroup: nil).outer
+        bottleneck(pinnedGroup: nil)
     }
 
     var primaryRemaining: Int? {
@@ -527,9 +535,9 @@ struct AppQuotaSnapshot: Equatable {
             } else {
                 // 默认自动聚焦当前最低剩余比例（最活跃/最紧张）的模型组，平局保持原始顺序（如 Gemini 在前）。
                 var bestGroup = groups[0]
-                var bestMin = Int.max
+                var bestMin = Double.infinity
                 for g in groups {
-                    let groupMin = windows.filter { $0.group == g }.map(\.remaining).min() ?? Int.max
+                    let groupMin = windows.filter { $0.group == g }.map(\.remainingPercent).min() ?? Double.infinity
                     if groupMin < bestMin {
                         bestMin = groupMin
                         bestGroup = g

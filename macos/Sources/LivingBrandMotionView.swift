@@ -1,5 +1,10 @@
 import SwiftUI
 
+private final class MotionState: ObservableObject {
+    let phase = MotionPhase()
+    @Published var settled = false
+}
+
 /// 原创 MIT 活体品牌图腾视图（方案 1）：保留各家 100% 真实品牌矢量，施加按需帧率驱动的专属物理动效与外环暖黄提示点。
 struct PulseLivingBrandMarkView: View {
     let appID: PulseAppID
@@ -22,8 +27,10 @@ struct PulseLivingBrandMarkView: View {
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
+    @StateObject private var clock = MotionState()
+
     private var effectiveMotion: Bool {
-        motionEnabled && !systemReduceMotion && isWindowActive && mood != .offline
+        motionEnabled && !systemReduceMotion && isWindowActive && mood != .offline && mood != .idle && mood != .spent && !clock.settled
     }
 
     private var frameInterval: TimeInterval {
@@ -32,13 +39,14 @@ struct PulseLivingBrandMarkView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: frameInterval, paused: !effectiveMotion)) { timeline in
-            let now: TimeInterval = effectiveMotion ? timeline.date.timeIntervalSinceReferenceDate : 0.0
+            let phase = clock.phase.advance(app: appID, mood: mood, speed: speedTps, now: timeline.date.timeIntervalSinceReferenceDate, active: effectiveMotion)
+            let now = phase.elapsed
             let frame = PulseBrandMotionKinematics.sample(
                 appID: appID,
                 mood: mood,
                 speedTps: speedTps,
                 time: now,
-                motionEnabled: effectiveMotion
+                motionEnabled: effectiveMotion, phase: phase
             )
             ZStack {
                 if frame.whiteBloomAlpha > 0.01 || frame.thrustGlowAlpha > 0.01 || frame.showWorkingSparks || frame.showCelebrationStars {
@@ -86,6 +94,13 @@ struct PulseLivingBrandMarkView: View {
             }
             .frame(width: containerSize, height: containerSize)
         }
+        .task(id: mood) {
+            clock.settled = false
+            if mood == .attention {
+                try? await Task.sleep(nanoseconds: 980_000_000)
+                if !Task.isCancelled { clock.settled = true }
+            }
+        }
         .accessibilityHidden(true)
     }
 }
@@ -99,16 +114,9 @@ struct PulseOuterAttentionDot: View {
     var accentColor: Color = PulseTokens.amber
     var inkColor: Color = PulseTokens.ink
 
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-
-    private var animated: Bool {
-        motionEnabled && !systemReduceMotion && isWindowActive
-    }
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animated)) { timeline in
-            let t: Double = animated ? timeline.date.timeIntervalSinceReferenceDate : 0.0
-            let wave: Double = animated ? (0.5 - 0.5 * cos(t * 3.1)) : 0.5
+        Group {
+            let wave = 0.5
             let ringRadius: CGFloat = isDual ? 18.5 : 18.0
             let coord: CGFloat = ringRadius * 0.7071
             let dotSize: CGFloat = 5.8 + CGFloat(wave) * 0.9
