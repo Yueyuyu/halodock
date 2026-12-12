@@ -940,7 +940,7 @@ namespace CodexQuotaOverlay
             ReadCodexLogErrors(logDb, cutoffUtc, outErrs);
         }
 
-        internal static ParsedFile ParseCodexJsonlText(string text, string fileKey)
+        private static ParsedFile ParseCodexJsonlText(string text, string fileKey)
         {
             List<UsageRequestRecord> requests = new List<UsageRequestRecord>();
             List<UsageErrorRecord> errors = new List<UsageErrorRecord>();
@@ -1399,7 +1399,7 @@ namespace CodexQuotaOverlay
             }
         }
 
-        internal static ParsedFile ParseClaudeJsonlText(string text, string fileKey, string projectLabel)
+        private static ParsedFile ParseClaudeJsonlText(string text, string fileKey, string projectLabel)
         {
             Dictionary<string, UsageRequestRecord> byReq = new Dictionary<string, UsageRequestRecord>(StringComparer.Ordinal);
             List<string> order = new List<string>();

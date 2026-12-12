@@ -204,12 +204,14 @@ enum ModelPricingEngine {
         rules: [ModelPriceRule]
     ) -> Double {
         let rule = resolveRule(for: modelName, rules: rules)
-        let cost = (
-            Double(max(0, uncachedInput)) * max(0, rule.inputPerMillion) +
-            Double(max(0, cachedInput)) * max(0, rule.cachedInputPerMillion) +
-            Double(max(0, cacheWrite)) * max(0, rule.cacheWritePerMillion) +
-            Double(max(0, output)) * max(0, rule.outputPerMillion)
-        ) / 1_000_000.0
+        func subtotal(_ tokens: Int, _ pricePerMillion: Double) -> Double {
+            Double(max(0, tokens)) * max(0.0, pricePerMillion)
+        }
+        let inputCost = subtotal(uncachedInput, rule.inputPerMillion)
+        let cachedCost = subtotal(cachedInput, rule.cachedInputPerMillion)
+        let writeCost = subtotal(cacheWrite, rule.cacheWritePerMillion)
+        let outputCost = subtotal(output, rule.outputPerMillion)
+        let cost = (inputCost + cachedCost + writeCost + outputCost) / 1_000_000.0
         return cost.isFinite && cost >= 0 ? cost : 0
     }
 

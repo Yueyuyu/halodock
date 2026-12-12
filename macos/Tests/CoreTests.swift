@@ -970,6 +970,20 @@ enum CoreTests {
         let cost = codexParsed.requests[0].estimatedCostUSD(rules: rules)
         let expected = (20_000 * 2.50 + 10_000 * 0.25 + 500 * 15.0) / 1_000_000.0
         try check(abs(cost - expected) < 0.000001, "exact USD estimation for gpt-6.2-astra")
+        let sampleRule = ModelPriceRule(
+            id: "sample", displayName: "Sample", provider: "test",
+            inputPerMillion: 1, cachedInputPerMillion: 2, cacheWritePerMillion: 3, outputPerMillion: 4, isCustom: true
+        )
+        let allParts = ModelPricingEngine.estimateCostUSD(
+            modelName: "sample", uncachedInput: 1, cachedInput: 10, cacheWrite: 100, output: 1_000, rules: [sampleRule]
+        )
+        try check(abs(allParts - 0.004321) < 1e-12, "input, cache read, cache write and output each use their own rate")
+        var negativeRule = sampleRule
+        negativeRule.cacheWritePerMillion = -3
+        let clamped = ModelPricingEngine.estimateCostUSD(
+            modelName: "sample", uncachedInput: -1, cachedInput: 10, cacheWrite: 100, output: 0, rules: [negativeRule]
+        )
+        try check(abs(clamped - 0.000020) < 1e-12, "negative counts and rates cannot offset valid costs")
         let savings = codexParsed.requests[0].cacheSavingsUSD(rules: rules)
         try check(abs(savings - (10_000 * 2.25 / 1_000_000.0)) < 0.000001, "cache savings calculation")
 
