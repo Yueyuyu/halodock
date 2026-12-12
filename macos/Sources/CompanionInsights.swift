@@ -40,6 +40,25 @@ extension QuotaWindow {
         return remainingPercent == Double(remaining) ? "\(remaining)%" : String(format: "%.1f%%", remainingPercent)
     }
     var resetText: String { reset?.formatted(date: .abbreviated, time: .shortened) ?? "重置时间未知" }
+    var quotaTitle: String {
+        switch shortTag {
+        case "5h": return "5 小时额度"
+        case "周", "月", "日": return shortTag + "额度"
+        default: return shortTag.isEmpty ? label : shortTag + " 额度"
+        }
+    }
+
+    func resetDescription(now: Date, calendar: Calendar = .current) -> String {
+        guard let reset else { return remainingPercent == 100 ? "使用后开始计时" : "重置时间未知" }
+        guard reset > now else { return "重置中，待确认" }
+        let time = reset.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(reset, inSameDayAs: now) { return "今天 \(time) 重置" }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(reset, inSameDayAs: next) {
+            return "明天 \(time) 重置"
+        }
+        return resetText + " 重置"
+    }
+
     func watchID(_ app: PulseAppID) -> String { [app.rawValue, group ?? "", id].joined(separator: "/") }
 }
 

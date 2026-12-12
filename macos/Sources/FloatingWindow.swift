@@ -65,23 +65,26 @@ private struct PulseQuotaRingView: View {
             if isDual {
                 // 方案 A：双同心环（外环 = 短周期 5h / Auto，内环 = 长周期 周 / API）
                 Circle()
-                    .stroke(theme.track, lineWidth: 2.8)
+                    .stroke(remaining == 0 ? theme.spent : theme.track,
+                            style: StrokeStyle(lineWidth: 2.8, dash: remaining == 0 ? [3, 2] : []))
                     .frame(width: 37, height: 37)
                 if progress(for: remaining) > 0 {
                     Circle()
                         .trim(from: 0, to: progress(for: remaining))
-                        .stroke(theme.color(for: primaryTone), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                        .stroke(secondaryRemaining == 0 ? theme.muted : theme.color(for: primaryTone),
+                                style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 37, height: 37)
                 }
 
                 Circle()
-                    .stroke(theme.innerTrack, lineWidth: 2.2)
+                    .stroke(secondaryRemaining == 0 ? theme.spent : theme.innerTrack,
+                            style: StrokeStyle(lineWidth: secondaryRemaining == 0 ? 2.8 : 2.2, dash: secondaryRemaining == 0 ? [3, 2] : []))
                     .frame(width: 28, height: 28)
                 if progress(for: secondaryRemaining) > 0 {
                     Circle()
                         .trim(from: 0, to: progress(for: secondaryRemaining))
-                        .stroke(theme.color(for: secondaryTone), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .stroke(remaining == 0 ? theme.muted : theme.color(for: secondaryTone), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 28, height: 28)
                 }
@@ -250,6 +253,7 @@ private struct FrameObserverView: NSViewRepresentable {
 
 @MainActor
 private struct PulseDesktopDockView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Dashboard
     @ObservedObject var dock: PulseDockState
     var onTogglePin: () -> Void
@@ -315,14 +319,16 @@ private struct PulseDesktopDockView: View {
         }
     }
 
+    private var queuedIDs: Set<UUID> { Set(model.queue.prefix(2).map(\.id)) }
+
     private var watchedRows: [(UUID, CompanionThread?)] {
-        model.favorites.ids.map { ($0, model.feed[$0]) }
+        let queued = queuedIDs
+        return model.favorites.ids.filter { !queued.contains($0) }.map { ($0, model.feed[$0]) }
     }
 
     private var otherRows: [CompanionThread] {
-        guard let rows = model.feed.rows else { return [] }
-        let watched = Set(model.favorites.ids)
-        return rows.filter { !watched.contains($0.id) }
+        let shown = Set(model.favorites.ids).union(queuedIDs)
+        return (model.feed.rows ?? []).filter { !shown.contains($0.id) }
     }
 
     var body: some View {
@@ -342,7 +348,8 @@ private struct PulseDesktopDockView: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.14), value: dock.mode == .expanded)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: dock.mode == .expanded)
+        .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .environment(\.floatingTheme, theme)
         .frame(width: CGFloat(FloatingPlacement.canvasWidth),
                height: dock.canvasHeight,
@@ -498,17 +505,20 @@ private struct PulseDesktopDockView: View {
                             ? String(format: "%.0f", tel.tokensPerSecond)
                             : String(format: "%.1f", tel.tokensPerSecond)
                         HStack(alignment: .firstTextBaseline, spacing: 1) {
-                            Text(verbatim: live ? valueText : "↺" + valueText)
+                            Text(verbatim: live ? valueText : "上次 " + valueText)
                                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle((live ? theme.green : theme.muted))
-                            Text(verbatim: "tok/s")
-                                .font(.system(size: 7.5, weight: .medium, design: .rounded))
-                                .foregroundStyle((live ? theme.green : theme.muted).opacity(0.84))
+                            if live {
+                                Text(verbatim: "tok/s")
+                                    .font(.system(size: 8, weight: .medium, design: .rounded))
+                                    .foregroundStyle(theme.green)
+                            }
                         }
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(width: CGFloat(FloatingPlacement.railWidth - 8), height: 13)
+                        .help(model.speedLabel(appID, tel))
                         .padding(.top, 2)
                     }
                 }
@@ -714,10 +724,11 @@ private struct PulseDesktopDockView: View {
                     } else {
                     if model.showTasks && activeApp == .codex { AttentionList(model: model, compact: true) }
                     if model.showQuota {
-                        QuotaActions(model: model, app: activeApp, showSource: true)
-                        if !model.focusProfile.isMinimalFocus { quotaCardsSection(for: snap) }
+                        quotaCardsSection(for: snap)
+                        QuotaActions(model: model, app: activeApp, inBubble: true)
+                            .foregroundStyle(theme.muted).padding(.top, 3)
                     }
-                    if model.showSpeed && (activeApp == .codex || activeApp == .antigravity) { telemetrySection }
+                    if model.showSpeed, let telemetry = activeTelemetry { telemetrySection(telemetry) }
                     if !model.focusProfile.isMinimalFocus {
                         DisclosureGroup("浮窗设置") {
                             // 自动贴边、活体品牌图标动效 & 顶部网络监测开关
@@ -847,6 +858,7 @@ private struct PulseDesktopDockView: View {
                     }
                 )
             }
+            .id(isNetwork ? "network" : activeApp.rawValue)
             .scrollIndicators(.hidden)
             .frame(height: min(max(dock.measuredContentHeight, 48), 408))
 
@@ -891,7 +903,7 @@ private struct PulseDesktopDockView: View {
                             .buttonStyle(.plain)
                             .font(.system(size: 12, design: .rounded))
                             .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 3)
+                            .padding(.horizontal, 2)
                     }
                     Button(action: onDockToEdge) {
                         HStack(spacing: 4) {
@@ -948,8 +960,8 @@ private struct PulseDesktopDockView: View {
     private func dualQuotaLine(tag: String, remaining: Int, text: String, emphasized: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 2.5) {
             Text(verbatim: tag)
-                .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                .foregroundStyle(theme.muted)
+                .font(.system(size: 9, weight: emphasized ? .bold : .medium, design: .rounded))
+                .foregroundStyle(emphasized && remaining == 0 ? theme.spent : theme.muted)
             Text(verbatim: text)
                 .font(.system(size: emphasized ? 10.5 : 10, weight: emphasized ? .semibold : .medium, design: .rounded))
                 .monospacedDigit()
@@ -960,25 +972,18 @@ private struct PulseDesktopDockView: View {
         .frame(width: CGFloat(FloatingPlacement.railWidth - 6), height: 12.5)
     }
 
-    private func fallbackQuotaLabel(for app: PulseAppID) -> String {
-        switch app {
-        case .codex: return "周剩余额度"
-        case .grokBot: return "Grok Bot 周剩余"
-        case .cursor: return "Cursor 月度额度"
-        case .claude: return "Claude 额度"
-        case .antigravity: return "模型组剩余额度"
-        default: return "账户额度"
-        }
-    }
-
     @ViewBuilder
     private func quotaCardsSection(for snap: AppQuotaSnapshot) -> some View {
         let display = model.railDisplay(for: snap.id)
-        if snap.quotaState == .ready && !snap.windows.isEmpty {
-            if display.availableGroups.count > 1 {
+        let windows = snap.prioritizedWindows(pinnedGroup: display.activeGroup)
+        if snap.quotaState == .ready, let primary = windows.first {
+            if model.focusProfile.isMinimalFocus {
+                if let group = primary.group { Text(group).font(.caption).foregroundStyle(theme.muted) }
+                quotaBarCard(label: primary.label, window: primary)
+            } else if display.availableGroups.count > 1 {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(display.availableGroups, id: \.self) { groupName in
-                        let groupWindows = snap.windows.filter { $0.group == groupName }
+                        let groupWindows = windows.filter { $0.group == groupName }
                         let isSelected = (display.activeGroup == groupName)
                         let isPinned = (isSelected && display.isGroupPinned)
                         VStack(alignment: .leading, spacing: 8) {
@@ -1008,73 +1013,61 @@ private struct PulseDesktopDockView: View {
                                 let shortTitle = window.label.hasPrefix(groupName + " ")
                                     ? String(window.label.dropFirst(groupName.count + 1))
                                     : window.label
-                                quotaBarCard(label: shortTitle, remaining: window.statusPercent, reset: window.reset, fallbackNote: nil, exact: window)
+                                quotaBarCard(label: shortTitle, window: window)
                             }
                         }
                     }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(snap.windows) { window in
-                        quotaBarCard(label: window.label, remaining: window.statusPercent, reset: window.reset, fallbackNote: nil, exact: window)
+                    ForEach(windows) { window in
+                        quotaBarCard(label: window.label, window: window)
                     }
                 }
             }
         } else if snap.resetting.isEmpty {
-            quotaBarCard(label: fallbackQuotaLabel(for: activeApp), remaining: nil, reset: nil, fallbackNote: quotaStatusMessage(for: snap))
+            Text(verbatim: quotaStatusMessage(for: snap))
+                .font(.system(size: 12)).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func quotaBarCard(label: String, remaining: Int?, reset: Date?, fallbackNote: String?, exact: QuotaWindow? = nil) -> some View {
-        let tone = PulseQuotaTone.from(remaining: remaining)
-        let progress = (exact?.remainingPercent ?? Double(remaining ?? 0)) / 100
-        let barColor = theme.color(for: tone)
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(verbatim: label)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Text(verbatim: exact?.percentText ?? "—")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(valueColor(for: tone))
-            }
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(theme.track)
-                    if remaining != nil, progress > 0 {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(barColor)
-                            .frame(width: max(4, geo.size.width * CGFloat(progress)))
+    @ViewBuilder
+    private func quotaBarCard(label: String, window: QuotaWindow) -> some View {
+        let tone = PulseQuotaTone.from(remaining: window.statusPercent)
+        let reset = window.resetDescription(now: model.now)
+        if window.remainingPercent == 0 {
+            VStack(alignment: .leading, spacing: 5) {
+                Label(window.quotaTitle + "已用完", systemImage: "exclamationmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.spent)
+                HStack(spacing: 4) {
+                    Text(reset).foregroundStyle(theme.ink).monospacedDigit()
+                    Spacer(minLength: 2)
+                    if !model.watches.contains(where: { $0.id == window.watchID(activeApp) }) {
+                        Button("恢复时提醒我") { model.watch(activeApp, window) }
+                            .controlSize(.small).fixedSize()
                     }
                 }
+                .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(height: 6)
-            .padding(.vertical, 7)
-
-            if let fallbackNote {
-                Text(verbatim: fallbackNote)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let reset {
-                Text("重置：" + reset.formatted(date: .abbreviated, time: .shortened))
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.muted)
-            } else if remaining == 100 {
-                Text("满额，开始使用后计时")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.muted)
-            } else {
-                Text("未提供重置时间")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.muted)
-            }
+            .padding(9)
+            .background(theme.subtleFill.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(verbatim: label).foregroundStyle(theme.ink).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(verbatim: window.percentText).monospacedDigit().fontWeight(.semibold)
+                        .foregroundStyle(valueColor(for: tone))
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(theme.track)
+                        Capsule().fill(theme.color(for: tone))
+                            .frame(width: max(3, geo.size.width * CGFloat(window.remainingPercent) / 100))
+                    }
+                }.frame(height: 5)
+                Text(reset).font(.system(size: 11)).monospacedDigit().foregroundStyle(theme.muted)
+            }.font(.system(size: 12, design: .rounded))
         }
     }
 
@@ -1132,11 +1125,6 @@ private struct PulseDesktopDockView: View {
                 .padding(.top, 10)
             }
 
-            Text("任务状态、关注与完成通知暂仅支持 Codex。")
-                .font(.system(size: 12, design: .rounded))
-                .foregroundStyle(theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, activeApp.canReadQuota ? 2 : 10)
         }
     }
 
@@ -1153,7 +1141,7 @@ private struct PulseDesktopDockView: View {
         .buttonStyle(.plain)
     }
 
-    private var telemetrySection: some View {
+    private func telemetrySection(_ tel: ThreadTelemetry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Rectangle().fill(theme.line).frame(height: 1)
                 .padding(.top, 12)
@@ -1164,22 +1152,16 @@ private struct PulseDesktopDockView: View {
             } label: {
                 HStack(spacing: 6) {
                     SpeedometerGlyph(
-                        speed: activeTelemetry?.tokensPerSecond,
+                        speed: tel.tokensPerSecond,
                         size: 16,
                         fixedTint: model.isLive(activeApp) ? theme.green : theme.muted
                     )
-                    if let tel = activeTelemetry {
-                        Text(verbatim: model.speedLabel(activeApp, tel)).lineLimit(1).minimumScaleFactor(0.78)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(model.isLive(activeApp) ? theme.green : theme.muted)
-                    } else {
-                        Text("输出速率不可用")
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(theme.muted)
-                    }
+                    Text(verbatim: model.speedLabel(activeApp, tel)).lineLimit(1).minimumScaleFactor(0.80)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(model.isLive(activeApp) ? theme.green : theme.muted)
                     Spacer()
-                    if model.isLive(activeApp), let ratio = activeTelemetry?.contextUsageRatio {
+                    if model.isLive(activeApp), let ratio = tel.contextUsageRatio {
                         let percent = Int((ratio * 100).rounded())
                         Text(verbatim: "上下文 \(percent)%")
                             .font(.system(size: 12, design: .rounded))
@@ -1195,66 +1177,57 @@ private struct PulseDesktopDockView: View {
             .buttonStyle(.plain)
 
             if dock.showSpeedDetails {
-                if let tel = activeTelemetry {
-                    HStack(alignment: .top, spacing: 0) {
-                        pulseMetric("本步输出", "\(Self.formatTokens(tel.lastOutputTokens)) (\(String(format: "%.1fs", tel.lastStepDuration)))")
-                        Spacer(minLength: 8)
-                        pulseMetric("均值", String(format: "%.1f", tel.averageTokensPerSecond ?? tel.tokensPerSecond))
-                        Spacer(minLength: 8)
-                        pulseMetric("峰值", String(format: "%.1f", tel.peakTokensPerSecond ?? tel.tokensPerSecond))
-                    }
+                HStack(alignment: .top, spacing: 0) {
+                    pulseMetric("本步输出", "\(Self.formatTokens(tel.lastOutputTokens)) (\(String(format: "%.1fs", tel.lastStepDuration)))")
+                    Spacer(minLength: 8)
+                    pulseMetric("均值", String(format: "%.1f", tel.averageTokensPerSecond ?? tel.tokensPerSecond))
+                    Spacer(minLength: 8)
+                    pulseMetric("峰值", String(format: "%.1f", tel.peakTokensPerSecond ?? tel.tokensPerSecond))
+                }
 
-                    if tel.recentSpeeds.count >= 2 {
-                        PulseSpeedSparkline(values: tel.recentSpeeds)
-                    }
+                if tel.recentSpeeds.count >= 2 {
+                    PulseSpeedSparkline(values: tel.recentSpeeds)
+                }
 
-                    if let ratio = tel.contextUsageRatio,
-                       let used = tel.contextUsedTokens,
-                       let window = tel.contextWindowTokens {
-                        let ctxTone: Color = ratio >= 0.90 ? theme.red : (ratio >= 0.75 ? theme.amber : theme.green)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text("上下文占用")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Text(verbatim: "\(Self.formatTokens(used)) / \(Self.formatTokens(window))")
-                                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.ink)
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 3).fill(theme.track)
-                                    RoundedRectangle(cornerRadius: 3).fill(ctxTone)
-                                        .frame(width: max(4, geo.size.width * CGFloat(ratio)))
-                                }
-                            }
-                            .frame(height: 6)
-                        }
-                    }
-
-                    if let cacheRatio = tel.cacheHitRatio,
-                       let cached = tel.cachedInputTokens,
-                       let denom = tel.totalInputTokens ?? tel.contextUsedTokens {
+                if let ratio = tel.contextUsageRatio,
+                   let used = tel.contextUsedTokens,
+                   let window = tel.contextWindowTokens {
+                    let ctxTone: Color = ratio >= 0.90 ? theme.red : (ratio >= 0.75 ? theme.amber : theme.green)
+                    VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text("缓存命中")
+                            Text("上下文占用")
                                 .font(.system(size: 12, design: .rounded))
                                 .foregroundStyle(theme.muted)
                             Spacer()
-                            Text(verbatim: String(format: "%.1f%% (%@/%@)", cacheRatio * 100, Self.formatTokens(cached), Self.formatTokens(denom)))
+                            Text(verbatim: "\(Self.formatTokens(used)) / \(Self.formatTokens(window))")
                                 .font(.system(size: 12, weight: .medium, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.ink)
                         }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 3).fill(theme.track)
+                                RoundedRectangle(cornerRadius: 3).fill(ctxTone)
+                                    .frame(width: max(4, geo.size.width * CGFloat(ratio)))
+                            }
+                        }
+                        .frame(height: 6)
                     }
-                } else {
-                    Text(activeApp == .codex
-                         ? (model.connected ? "完成一次模型输出后显示最近一次单步 tok/s、上下文占比与缓存命中。" : "连接 Codex 后显示本地只读速率与上下文信息。")
-                         : "完成一次模型输出后显示最近一次单步 tok/s、上下文占比与缓存命中。")
-                        .font(.system(size: 12, design: .rounded))
-                        .foregroundStyle(theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let cacheRatio = tel.cacheHitRatio,
+                   let cached = tel.cachedInputTokens,
+                   let denom = tel.totalInputTokens ?? tel.contextUsedTokens {
+                    HStack {
+                        Text("缓存命中")
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(theme.muted)
+                        Spacer()
+                        Text(verbatim: String(format: "%.1f%% (%@/%@)", cacheRatio * 100, Self.formatTokens(cached), Self.formatTokens(denom)))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+                    }
                 }
             }
         }
@@ -1275,23 +1248,18 @@ private struct PulseDesktopDockView: View {
 
     private var taskSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("重点关注")
-                Spacer()
-                Text(verbatim: "\(watchedRows.count)")
-                    .monospacedDigit()
-            }
-            .font(.system(size: 12, design: .rounded))
-            .foregroundStyle(theme.muted)
-            .padding(.top, 14)
-            .padding(.bottom, 7)
+            if !watchedRows.isEmpty {
+                HStack {
+                    Text("重点关注")
+                    Spacer()
+                    Text(verbatim: "\(watchedRows.count)")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(theme.muted)
+                .padding(.top, 14)
+                .padding(.bottom, 7)
 
-            if watchedRows.isEmpty {
-                Text("点击任务旁的星标，让它留在这里。")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(theme.muted)
-                    .padding(.vertical, 2)
-            } else {
                 ForEach(watchedRows, id: \.0) { id, task in
                     pulseTaskRow(id: id, task: task, watched: true)
                 }
@@ -1299,7 +1267,7 @@ private struct PulseDesktopDockView: View {
 
             if !otherRows.isEmpty {
                 HStack {
-                    Text("其他任务")
+                    Text(watchedRows.isEmpty && queuedIDs.isEmpty ? "任务" : "其他任务")
                     Spacer()
                     Text(verbatim: "\(otherRows.count)")
                         .monospacedDigit()

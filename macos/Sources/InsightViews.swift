@@ -25,6 +25,14 @@ struct AttentionList: View {
                             }
                         }.buttonStyle(.plain)
                         Spacer()
+                        if compact {
+                            let starred = model.favorites.ids.contains(row.id)
+                            Button { model.toggleFavorite(row.id) } label: {
+                                Image(systemName: starred ? "star.fill" : "star")
+                            }
+                            .disabled(!starred && model.favorites.ids.count >= Favorites.limit)
+                            .accessibilityLabel(starred ? "取消关注" : "关注任务")
+                        }
                         Button("稍后") { model.snooze(row) }.help("10 分钟后仍需确认时重新列入队列")
                     }
                 }
@@ -38,10 +46,12 @@ struct QuotaRefreshButton: View {
     let app: PulseAppID
 
     var body: some View {
-        if let action = model.snapshot(for: app).refreshAction(paused: model.paused, at: model.now) {
-            Button(action.title) { model.refreshApp(app) }
-                .monospacedDigit().lineLimit(1)
-                .disabled(!action.enabled)
+        if let action = model.snapshot(for: app).refreshAction(paused: model.paused, at: max(model.now, Date())) {
+            if action.enabled {
+                Button(action.title) { model.refreshApp(app) }.fixedSize()
+            } else {
+                Text(action.title).font(.caption).monospacedDigit().fixedSize()
+            }
         }
     }
 }
@@ -49,18 +59,22 @@ struct QuotaRefreshButton: View {
 struct QuotaActions: View {
     @ObservedObject var model: Dashboard
     let app: PulseAppID
-    var showSource = false
+    var inBubble = false
     var showRefresh = false
     var body: some View {
         let snap = model.snapshot(for: app)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    if showSource { Text(model.safeStatus(snap.sourceLabel)).lineLimit(1) }
-                    if let date = model.lastSuccess[app] ?? snap.updatedAt {
-                        Text("上次成功 " + date.formatted(date: .abbreviated, time: .shortened)).monospacedDigit()
+                    let date = model.lastSuccess[app] ?? snap.updatedAt
+                    let time = date.map { $0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened) }
+                    if inBubble {
+                        Text(model.safeStatus(snap.sourceLabel) + (time.map { " · 上次成功 " + $0 } ?? ""))
+                            .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                    } else if let time {
+                        Text("上次成功 " + time).monospacedDigit()
                     }
-                }.foregroundStyle(.secondary)
+                }
                 Spacer()
                 if showRefresh { QuotaRefreshButton(model: model, app: app) }
             }
@@ -69,15 +83,17 @@ struct QuotaActions: View {
             }
             if let window = model.bottleneck(app) {
                 if app == .codex && !snap.resetting.contains("周") && !snap.windows.contains(where: { $0.shortTag == "周" }) {
-                    Text("周额度未知").foregroundStyle(.secondary)
+                    Text("周额度未知")
                 }
-                if window.remainingPercent > 0 && !model.focusProfile.isMinimalFocus {
-                    Text(QuotaForecast.estimate(model.usageBilling.quotaHistory, app: app, window: window, now: model.now) ?? "同周期样本不足，暂不预测")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if window.remainingPercent > 0 && !model.focusProfile.isMinimalFocus,
+                   let estimate = QuotaForecast.estimate(model.usageBilling.quotaHistory, app: app, window: window, now: model.now) {
+                    Text(estimate).fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(snap.windows.filter { $0.remainingPercent == 0 && $0.group == window.group }) { win in
-                    if !model.watches.contains(where: { $0.id == win.watchID(app) }) {
-                        Button("\(win.shortTag) 恢复时提醒我") { model.watch(app, win) }
+                if !inBubble {
+                    ForEach(snap.windows.filter { $0.remainingPercent == 0 && $0.group == window.group }) { win in
+                        if !model.watches.contains(where: { $0.id == win.watchID(app) }) {
+                            Button("\(win.shortTag)额度恢复时提醒我") { model.watch(app, win) }
+                        }
                     }
                 }
             }

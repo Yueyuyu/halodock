@@ -529,9 +529,16 @@ struct AppQuotaSnapshot: Equatable {
         if quotaState == .rateLimited {
             guard let retryAt else { return ("稍后再试", false) }
             let seconds = Int(ceil(retryAt.timeIntervalSince(now)))
+            if seconds >= 60 { return (String(format: "%d:%02d 后重试", seconds / 60, seconds % 60), false) }
             return seconds > 0 ? ("\(seconds)秒后重试", false) : ("重试", true)
         }
-        return (quotaState == .error || quotaState == .unavailable || quotaState == .signedOut ? "重试" : "刷新", true)
+        let failed = quotaState == .error || (quotaState == .unavailable && resetting.isEmpty) || quotaState == .signedOut
+        return (failed ? "重试" : "刷新", true)
+    }
+
+    func prioritizedWindows(pinnedGroup: String?) -> [QuotaWindow] {
+        guard let first = bottleneck(pinnedGroup: pinnedGroup) else { return windows }
+        return [first] + windows.filter { $0 != first }
     }
 
     func bottleneck(pinnedGroup: String?) -> QuotaWindow? {

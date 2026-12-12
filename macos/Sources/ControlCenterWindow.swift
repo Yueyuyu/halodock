@@ -111,12 +111,12 @@ enum ControlCenterSection: String, CaseIterable, Identifiable {
 
     func subtitle(language: AppLanguage) -> String {
         switch self {
-        case .overview: return HaloI18n.text("全应用额度、实时速率与链路概览", en: "AI quotas, live output speed, and network status", language: language)
+        case .overview: return HaloI18n.text("待处理任务与剩余额度", en: "Pending tasks and quotas", language: language)
         case .usage: return HaloI18n.text("多 AI 统一额度窗口、本地只读 Token 账单与事件明细", en: "Unified AI quota windows, local read-only token billing & events", language: language)
         case .tasks: return HaloI18n.text("Codex 对话状态、关注清单与一键跳转", en: "Codex conversation states, watchlist & instant jump", language: language)
         case .diagnostics: return HaloI18n.text("双链路网络监测、事件时间线与 tok/s 遥测", en: "Dual-path network health, incident timeline & tok/s telemetry", language: language)
         case .apps: return HaloI18n.text("9 款 AI 应用只读来源、授权管理与浮窗排序", en: "Read-only quota sources, opt-in authorization & rail order", language: language)
-        case .preferences: return HaloI18n.text("外观主题、全屏多屏、快捷键、配置迁移与软件更新", en: "Appearance, fullscreen/displays, hotkeys, backup & updates", language: language)
+        case .preferences: return HaloI18n.text("外观、快捷键与更新", en: "Appearance, keys & updates", language: language)
         }
     }
 
@@ -152,11 +152,11 @@ enum ControlCenterPreferencesTab: String, CaseIterable, Identifiable {
     func title(language: AppLanguage) -> String {
         switch self {
         case .appearance:
-            return HaloI18n.text("外观与浮窗", en: "Appearance & Rail", language: language)
+            return HaloI18n.text("外观与浮窗", en: "Appearance", language: language)
         case .behavior:
-            return HaloI18n.text("窗口、热键与专注", en: "Window, Hotkeys & Focus", language: language)
+            return HaloI18n.text("窗口、热键与专注", en: "Window & Keys", language: language)
         case .system:
-            return HaloI18n.text("启动、备份与更新", en: "Startup, Backup & Updates", language: language)
+            return HaloI18n.text("启动、备份与更新", en: "Backup & Updates", language: language)
         }
     }
 
@@ -267,8 +267,8 @@ struct ControlCenterPalette {
         accentButtonBg: PulseTokens.green,
         accentButtonFg: Color.black,
         inkPrimary: Color.white.opacity(0.95),
-        inkSecondary: Color.white.opacity(0.62),
-        inkMuted: Color.white.opacity(0.42),
+        inkSecondary: Color.white.opacity(0.78),
+        inkMuted: Color.white.opacity(0.65),
         ringTrack: Color.white.opacity(0.10),
         ringInnerTrack: Color.white.opacity(0.08),
         brandInk: PulseTokens.ink,
@@ -293,15 +293,15 @@ struct ControlCenterPalette {
         borderStrong: Color.black.opacity(0.15),
         cardShadow: Color.black.opacity(0.045),
         accentBlue: Color(red: 37.0 / 255.0, green: 99.0 / 255.0, blue: 235.0 / 255.0),
-        green: Color(red: 5.0 / 255.0, green: 150.0 / 255.0, blue: 105.0 / 255.0),
-        amber: Color(red: 217.0 / 255.0, green: 119.0 / 255.0, blue: 6.0 / 255.0),
-        red: Color(red: 220.0 / 255.0, green: 38.0 / 255.0, blue: 38.0 / 255.0),
-        cyan: Color(red: 2.0 / 255.0, green: 132.0 / 255.0, blue: 199.0 / 255.0),
-        accentButtonBg: Color(red: 5.0 / 255.0, green: 150.0 / 255.0, blue: 105.0 / 255.0),
+        green: Color(red: 4.0 / 255.0, green: 113.0 / 255.0, blue: 83.0 / 255.0),
+        amber: Color(red: 159.0 / 255.0, green: 79.0 / 255.0, blue: 7.0 / 255.0),
+        red: Color(red: 192.0 / 255.0, green: 34.0 / 255.0, blue: 34.0 / 255.0),
+        cyan: Color(red: 3.0 / 255.0, green: 100.0 / 255.0, blue: 153.0 / 255.0),
+        accentButtonBg: Color(red: 4.0 / 255.0, green: 113.0 / 255.0, blue: 83.0 / 255.0),
         accentButtonFg: Color.white,
         inkPrimary: Color(red: 17.0 / 255.0, green: 24.0 / 255.0, blue: 39.0 / 255.0),
         inkSecondary: Color(red: 75.0 / 255.0, green: 85.0 / 255.0, blue: 99.0 / 255.0),
-        inkMuted: Color(red: 107.0 / 255.0, green: 114.0 / 255.0, blue: 128.0 / 255.0),
+        inkMuted: Color(red: 86.0 / 255.0, green: 96.0 / 255.0, blue: 112.0 / 255.0),
         ringTrack: Color.black.opacity(0.09),
         ringInnerTrack: Color.black.opacity(0.06),
         brandInk: Color(red: 17.0 / 255.0, green: 24.0 / 255.0, blue: 39.0 / 255.0),
@@ -833,7 +833,7 @@ private struct ControlCenterRootView: View {
                     model.refreshNetworkHealth()
                 }
             } label: {
-                Label(HaloI18n.text("立即刷新", en: "Refresh", language: model.appLanguage), systemImage: "arrow.clockwise")
+                Label(HaloI18n.text("全部刷新", en: "Refresh All", language: model.appLanguage), systemImage: "arrow.clockwise")
                     .font(.system(size: 12, weight: .medium))
                     .fixedSize()
             }
@@ -860,79 +860,41 @@ private struct OverviewSectionView: View {
     @Environment(\.controlCenterContentWidth) private var contentWidth
 
     private var displayApps: [PulseAppID] {
-        ui.showAllAppsInOverview ? model.appOrder : model.visibleApps
+        if ui.showAllAppsInOverview { return model.appOrder }
+        return model.visibleApps.filter { model.snapshot(for: $0).isOpen }
     }
 
-    private var bottleneckInfo: (app: PulseAppID, window: QuotaWindow)? { model.lowest }
-    private var activeTelemetry: (app: PulseAppID, telemetry: ThreadTelemetry)? { model.latestSpeed }
-    private var live: Bool { activeTelemetry.map { model.isLive($0.app) } ?? false }
-
     var body: some View {
-        let kpiColumns = contentWidth >= 680
-            ? Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4)
-            : Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
-        let appColumns = contentWidth >= 600
-            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
-            : [GridItem(.flexible(), spacing: 12, alignment: .top)]
+        let apps = displayApps
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                            count: contentWidth >= 600 && apps.count > 1 ? 2 : 1)
+        let week = model.usageOverviewMetrics(appFilter: nil, range: .sevenDays)
+        let today = model.usageOverviewMetrics(appFilter: nil, range: .today)
+        let tasks = (model.feed.rows ?? []).filter { $0.state != .attention }
 
-        VStack(alignment: .leading, spacing: 18) {
-            // 顶部 4 张核心 KPI 卡片（宽窗 4 列，窄窗自动折为 2×2 等高顶对齐）
-            LazyVGrid(columns: kpiColumns, spacing: 12) {
-                kpiCard(
-                    title: "已检测应用",
-                    value: "\(model.detectedCount) / \(PulseAppID.allCases.count)",
-                    detail: "额度可读 \(model.visibleApps.filter { model.bottleneck($0) != nil }.count) · 任务接入 \(model.feed.rows == nil ? 0 : 1)",
-                    accent: palette.accentBlue,
-                    symbol: "square.stack.3d.up.fill"
-                )
-                kpiCard(
-                    title: "最低剩余额度",
-                    value: bottleneckInfo.map { $0.window.percentText } ?? "—",
-                    detail: bottleneckInfo.map { "\($0.app.displayName) \($0.window.shortTag) · \($0.window.resetText)" } ?? "暂无已就绪额度",
-                    accent: bottleneckInfo.map { palette.quotaColor($0.window.statusPercent) } ?? palette.inkMuted,
-                    symbol: "gauge.with.dots.needle.67percent"
-                )
-                kpiCard(
-                    title: live ? "实时输出速率" : "上次输出速率",
-                    value: activeTelemetry.map { String(format: "%.1f tok/s", $0.telemetry.tokensPerSecond) } ?? "—",
-                    detail: activeTelemetry.map { "\($0.app.displayName) · \(model.age($0.telemetry.updatedAt))" } ?? "等待模型输出",
-                    accent: live ? palette.green : palette.inkMuted,
-                    symbol: "bolt.fill"
-                )
-                Button {
-                    ui.section = .diagnostics
-                } label: {
-                    kpiCard(
-                        title: "双链路网络",
-                        value: model.floatingNetworkMonitor ? model.networkHealth.railPhysicalReadout : "已关闭",
-                        detail: model.floatingNetworkMonitor ? model.networkHealth.verdictHeadline : "可在偏好中开启监测",
-                        accent: model.floatingNetworkMonitor ? palette.layerColor(for: model.networkHealth.physicalStatus) : palette.inkMuted,
-                        symbol: "network"
-                    )
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 16) {
+            if !model.queue.isEmpty || !model.attention.snoozed.isEmpty {
+                AttentionList(model: model, compact: true)
+                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
+                    .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
             }
-
-            // 近 7 天多 AI 本地账单速览横条（点击直达「额度与账单」）
-            usageBillingOverviewStrip
-
-            DailyUsageView(model: model)
-            // 全应用额度总墙（顶部对齐 + 等高拉伸，窄窗自动降为单列）
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("应用额度与遥测总墙")
-                        .font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Toggle("显示全部 9 款应用", isOn: $ui.showAllAppsInOverview)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(palette.green)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.inkSecondary)
-                }
-
-                LazyVGrid(columns: appColumns, spacing: 12) {
-                    ForEach(displayApps) { appID in
+            overviewMetrics
+            HStack {
+                Text("应用额度").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Toggle("显示全部应用", isOn: $ui.showAllAppsInOverview)
+                    .toggleStyle(.switch).controlSize(.small).tint(palette.green)
+                    .font(.system(size: 12)).foregroundStyle(palette.inkSecondary)
+            }
+            if apps.isEmpty {
+                ControlCenterEmptyCard(symbol: "square.stack.3d.up", title: "暂无运行中的应用",
+                                       detail: "打开常用应用后，这里会显示额度和运行状态。")
+                Button("查看支持的应用") { ui.section = .apps }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(apps) { appID in
                         OverviewAppCard(model: model, appID: appID, onOpenUsage: {
                             ui.usageAppFilter = appID
                             ui.usageSubTab = .quota
@@ -941,34 +903,52 @@ private struct OverviewSectionView: View {
                     }
                 }
             }
-
-            // 重点任务速览
-            VStack(alignment: .leading, spacing: 10) {
+            if !tasks.isEmpty {
                 HStack {
-                    Text("Codex 重点任务速览")
-                        .font(.system(size: 14, weight: .semibold))
+                    Text("近期任务").font(.system(size: 14, weight: .semibold))
                     Spacer()
-                    Button("查看全部任务 →") {
-                        ui.section = .tasks
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.green)
+                    Button("查看全部任务 →") { ui.section = .tasks }
+                        .buttonStyle(.plain).foregroundStyle(palette.green)
                 }
+                ForEach(tasks.prefix(4)) { task in ControlCenterTaskRow(model: model, task: task) }
+            }
+            if !model.focusProfile.hidesBillingAmounts {
+                if week.requestCount > 0 || week.errorCount > 0 { usageBillingOverviewStrip }
+                if today.requestCount > 0 || today.errorCount > 0 { DailyUsageView(model: model) }
+            }
+        }
+    }
 
-                let topRows = Array((model.feed.rows ?? []).prefix(4))
-                if topRows.isEmpty {
-                    ControlCenterEmptyCard(
-                        symbol: "tray",
-                        title: model.connected ? "暂无活跃 Codex 任务" : "Codex 未连接",
-                        detail: model.connected ? "在 Codex 中发起对话后，状态与速率会自动同步到这里。" : model.safeStatus(model.status)
-                    )
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(topRows) { task in
-                            ControlCenterTaskRow(model: model, task: task)
-                        }
-                    }
+    @ViewBuilder private var overviewMetrics: some View {
+        let lowest = model.lowest
+        let speed = model.latestSpeed.flatMap { model.snapshot(for: $0.app).isOpen ? $0 : nil }
+        let network = model.floatingNetworkMonitor && model.networkHealth.updatedAt != nil
+        let count = (lowest == nil ? 0 : 1) + (speed == nil ? 0 : 1) + (network ? 1 : 0)
+        if count > 0 {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                                count: min(count, contentWidth >= 600 ? 3 : 2))
+            LazyVGrid(columns: columns, spacing: 12) {
+                if let (app, window) = lowest {
+                    let spent = window.remainingPercent == 0
+                    let context = [app.displayName, window.group, window.quotaTitle].compactMap { $0 }.joined(separator: " · ")
+                    kpiCard(title: context, value: spent ? "额度已用完" : "剩余 " + window.percentText,
+                            detail: window.resetDescription(now: model.now),
+                            accent: palette.quotaColor(window.statusPercent),
+                            symbol: spent ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.67percent")
+                }
+                if let (app, telemetry) = speed {
+                    let live = model.isLive(app)
+                    kpiCard(title: live ? "实时输出速率" : "上次输出速率",
+                            value: String(format: "%.1f tok/s", telemetry.tokensPerSecond),
+                            detail: "\(app.displayName) · \(model.age(telemetry.updatedAt))",
+                            accent: live ? palette.green : palette.inkMuted, symbol: "bolt.fill")
+                }
+                if network {
+                    Button { ui.section = .diagnostics } label: {
+                        kpiCard(title: "网络", value: model.networkHealth.railPhysicalReadout,
+                                detail: model.networkHealth.verdictHeadline,
+                                accent: palette.layerColor(for: model.networkHealth.physicalStatus), symbol: "network")
+                    }.buttonStyle(.plain)
                 }
             }
         }
@@ -989,7 +969,7 @@ private struct OverviewSectionView: View {
                     .frame(width: 32, height: 32)
                     .background(palette.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("多 AI 统一额度与账单（近 7 天只读统计）")
+                    Text("近 7 天用量与账单")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(palette.inkPrimary)
                     let costStr = model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(m.estimatedCostUSD))
@@ -1029,9 +1009,9 @@ private struct OverviewSectionView: View {
                     .foregroundStyle(accent)
             }
             Text(verbatim: value)
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(palette.inkPrimary)
+                .foregroundStyle(accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(verbatim: detail)
@@ -1061,7 +1041,7 @@ private struct OverviewAppCard: View {
     var body: some View {
         let snap = model.snapshot(for: appID)
         let display = model.railDisplay(for: appID)
-        let telemetry = model.telemetry(for: appID)
+        let telemetry = snap.isOpen ? model.telemetry(for: appID) : nil
         let mood = model.brandMood(for: appID)
 
         VStack(alignment: .leading, spacing: 12) {
@@ -1102,17 +1082,7 @@ private struct OverviewAppCard: View {
                         .foregroundStyle(palette.inkMuted)
                 }
                 Spacer()
-                if let outer = model.bottleneck(appID) {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(verbatim: outer.percentText)
-                            .font(.system(size: 18, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.quotaColor(outer.statusPercent))
-                        Text(verbatim: outer.shortTag.isEmpty ? "剩余" : outer.shortTag)
-                            .font(.system(size: 10))
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                } else {
+                if snap.windows.isEmpty && snap.resetting.isEmpty {
                     Text(verbatim: quotaStateLabel(snap.quotaState))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.inkMuted)
@@ -1121,7 +1091,7 @@ private struct OverviewAppCard: View {
 
             if !snap.windows.isEmpty {
                 VStack(spacing: 6) {
-                    ForEach(snap.windows.prefix(3)) { win in
+                    ForEach(snap.prioritizedWindows(pinnedGroup: display.activeGroup).prefix(3)) { win in
                         HStack(spacing: 8) {
                             Text(verbatim: win.label)
                                 .font(.system(size: 11))
@@ -1144,7 +1114,7 @@ private struct OverviewAppCard: View {
                                 Capsule().fill(palette.subtleFill)
                                 Capsule()
                                     .fill(palette.quotaColor(win.statusPercent))
-                                    .frame(width: max(2, geo.size.width * CGFloat(win.remainingPercent) / 100.0))
+                                    .frame(width: geo.size.width * CGFloat(win.remainingPercent) / 100.0)
                             }
                         }
                         .frame(height: 4)
@@ -1885,12 +1855,12 @@ private struct PreferencesSectionView: View {
             : [GridItem(.flexible(), spacing: 10, alignment: .top)]
 
         return VStack(alignment: .leading, spacing: 14) {
-            settingsGroup(title: t("控制中心与浮窗外观", "Control Center & Rail Appearance")) {
+            settingsGroup(title: t("外观", "Appearance")) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t("界面主题", "Panel Theme"))
                             .font(.system(size: 13, weight: .medium))
-                        Text(t("暗版、亮版或自动跟随浮窗底色（四层对比度与撞色自适应）", "Dark, Light, or Follow Rail with 4-layer adaptive contrast"))
+                        Text(t("选择控制中心的配色", "Control Center colors"))
                             .font(.system(size: 11))
                             .foregroundStyle(palette.inkMuted)
                             .lineLimit(1)
@@ -1929,16 +1899,16 @@ private struct PreferencesSectionView: View {
                 floatingSurfaceColorRow
             }
 
-            settingsGroup(title: t("桌面悬浮轨交互与布局", "Floating Rail Behavior & Layout")) {
+            settingsGroup(title: t("浮窗", "Rail")) {
                 LazyVGrid(columns: twoCols, alignment: .leading, spacing: 10) {
                     compactToggleTile(
-                        title: t("显示桌面悬浮轨浮窗", "Show Floating Rail"),
-                        subtitle: t("关闭后仅保留菜单栏与本控制中心", "Keep menu bar & Control Center only"),
+                        title: t("显示浮窗", "Show Rail"),
+                        subtitle: t("关闭后仍可从菜单栏打开", "Reopen from the menu bar"),
                         isOn: Binding(get: { model.floatingVisible }, set: { _ in model.toggleFloatingVisible() })
                     )
                     compactToggleTile(
                         title: t("浮窗始终置顶", "Always On Top"),
-                        subtitle: t("悬浮轨保持在常规窗口上方", "Keep rail above regular desktop windows"),
+                        subtitle: t("保持在普通窗口上方", "Above other windows"),
                         isOn: Binding(get: { model.floatingAlwaysOnTop }, set: { _ in model.toggleFloatingAlwaysOnTop() })
                     )
                     compactToggleTile(
@@ -1947,13 +1917,13 @@ private struct PreferencesSectionView: View {
                         isOn: Binding(get: { model.floatingAutoDock }, set: { _ in model.toggleFloatingAutoDock() })
                     )
                     compactToggleTile(
-                        title: t("活体品牌图腾动效", "Living Brand Motion"),
-                        subtitle: t("速率与任务驱动 6 态动效与黄点", "6-state live motion driven by speed & tasks"),
+                        title: t("图标动效", "Icon Motion"),
+                        subtitle: t("任务需处理时轻跃一次", "Bounce once for attention"),
                         isOn: Binding(get: { model.floatingLivingMotion }, set: { _ in model.toggleFloatingLivingMotion() })
                     )
                     compactToggleTile(
-                        title: t("顶部网络连通性监测环", "Top Network Health Ring"),
-                        subtitle: t("常驻物理直连 + 代理双环监测", "Pin dual-path direct + proxy ring at top"),
+                        title: t("网络监测", "Network Monitor"),
+                        subtitle: t("显示直连和代理状态", "Direct and proxy status"),
                         isOn: Binding(get: { model.floatingNetworkMonitor }, set: { _ in model.toggleFloatingNetworkMonitor() })
                     )
                     HStack(spacing: 8) {
@@ -2318,12 +2288,16 @@ private struct PreferencesSectionView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                 Text(verbatim: subtitle)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(palette.inkMuted)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
-            Toggle("", isOn: isOn)
+            Text(isOn.wrappedValue ? t("开", "On") : t("关", "Off"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isOn.wrappedValue ? palette.green : palette.inkMuted)
+                .fixedSize().accessibilityHidden(true)
+            Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -2350,7 +2324,8 @@ private struct PreferencesSectionView: View {
     private var floatingSurfaceColorRow: some View {
         let currentHex = model.floatingSurfaceHex
         let isDefaultBlack = (currentHex == FloatingRGBColor.defaultBlack.hexString)
-        let swatchCols = contentWidth >= 600
+        let custom = !FloatingColorPreset.all.contains { $0.hex == currentHex }
+        let swatchCols = contentWidth >= 650
             ? Array(repeating: GridItem(.flexible(), spacing: 6), count: 6)
             : Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
 
@@ -2359,13 +2334,17 @@ private struct PreferencesSectionView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t("浮窗底色", "Rail Surface Color"))
                         .font(.system(size: 13, weight: .medium))
-                    Text(t("预设色或自由取色，按 WCAG 实时求解明暗对比与撞色避让", "Presets or custom color with real-time WCAG contrast & collision guard"))
+                    Text(t("文字和图标会自动适应底色", "Text and icons adapt to the color"))
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkMuted)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 7) {
+                    if custom {
+                        Label(t("自定义", "Custom"), systemImage: "checkmark")
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.green).fixedSize()
+                    }
                     Text(verbatim: currentHex)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
@@ -2377,7 +2356,9 @@ private struct PreferencesSectionView: View {
                     ColorPicker("", selection: floatingColorBinding, supportsOpacity: false)
                         .labelsHidden()
                         .fixedSize()
-                        .help(t("打开系统取色器自定义任意浮窗底色", "Pick any custom rail background color"))
+                        .accessibilityLabel(t("自定义浮窗底色", "Custom rail color"))
+                        .accessibilityValue(currentHex)
+                        .help(t("选择自定义底色", "Pick a custom rail color"))
 
                     Button(t("恢复纯黑", "Reset")) {
                         model.resetFloatingSurfaceColor()
@@ -2392,6 +2373,7 @@ private struct PreferencesSectionView: View {
             LazyVGrid(columns: swatchCols, alignment: .leading, spacing: 6) {
                 ForEach(FloatingColorPreset.all) { preset in
                     let selected = (preset.hex == currentHex)
+                    let title = t(preset.name, preset.id.capitalized)
                     let swatchColor = Color(red: preset.rgb.red, green: preset.rgb.green, blue: preset.rgb.blue)
                     Button {
                         model.setFloatingSurfaceHex(preset.hex)
@@ -2400,18 +2382,18 @@ private struct PreferencesSectionView: View {
                             ZStack {
                                 Circle()
                                     .fill(swatchColor)
-                                    .frame(width: 13, height: 13)
+                                    .frame(width: 19, height: 19)
                                     .overlay(
                                         Circle()
-                                            .stroke(palette.borderStrong, lineWidth: 1)
+                                            .strokeBorder(palette.inkPrimary.opacity(0.48), lineWidth: 1)
                                     )
                                 if selected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 7, weight: .bold))
+                                        .font(.system(size: 10, weight: .bold))
                                         .foregroundStyle(preset.rgb.isLightSurface ? Color.black : Color.white)
                                 }
                             }
-                            Text(verbatim: preset.name)
+                            Text(verbatim: title)
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? palette.inkPrimary : palette.inkSecondary)
                                 .lineLimit(1)
@@ -2429,7 +2411,9 @@ private struct PreferencesSectionView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("\(preset.name)（\(preset.hex)）")
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help("\(title)（\(preset.hex)）")
                 }
             }
 
@@ -2439,9 +2423,6 @@ private struct PreferencesSectionView: View {
 
     private var floatingThemePreviewStrip: some View {
         let previewTheme = model.floatingTheme
-        let hasBackedBrand = PulseAppID.allCases.contains(where: { previewTheme.needsBrandBacking(for: $0) })
-        let hasCollisionShift = previewTheme.adaptive.hasAnyCollisionAdaptation
-
         return HStack(spacing: 12) {
             // 实时渲染横向迷你浮窗样本（网络双环 + Codex 绿环 + Antigravity 双环告警 + Claude 暖橙）
             HStack(spacing: 14) {
@@ -2454,7 +2435,7 @@ private struct PreferencesSectionView: View {
                         Circle().trim(from: 0, to: 0.72).stroke(previewTheme.amber, style: StrokeStyle(lineWidth: 1.9, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 22, height: 22)
                         Image(systemName: "wifi").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(previewTheme.ink)
                     }
-                    Text("直 45ms")
+                    Text(t("直 45ms", "45ms"))
                         .font(.system(size: 9, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(previewTheme.ink)
@@ -2492,7 +2473,7 @@ private struct PreferencesSectionView: View {
                             backingFill: previewTheme.brandBackingFill, backingStroke: previewTheme.brandBackingStroke
                         )
                     }
-                    Text("周 1%")
+                    Text(t("周 1%", "W 1%"))
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(previewTheme.red)
@@ -2527,23 +2508,9 @@ private struct PreferencesSectionView: View {
                     )
             )
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    StatusPill(text: previewTheme.isLight ? "浅底深墨" : "深底亮字", color: palette.accentBlue)
-                    if hasCollisionShift {
-                        StatusPill(text: "已避让撞色环", color: palette.green)
-                    }
-                    if hasBackedBrand {
-                        StatusPill(text: "撞色标已托底", color: palette.amber)
-                    }
-                }
-                Text(hasCollisionShift
-                     ? "检测到底色与语义环同色相，已自动切换高对比避让色。"
-                     : (hasBackedBrand ? "检测到部分彩色品牌标接近底色，已自动添加轻柔对比圆托。" : "文字、进度环、品牌标与轨道已通过对比度校准。"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(palette.inkMuted)
-                    .lineLimit(2)
-            }
+            Text(t("浮窗预览", "Rail preview"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.inkSecondary)
             Spacer(minLength: 0)
         }
         .padding(.top, 2)
@@ -2643,22 +2610,24 @@ private struct DualQuotaRingBadge: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(palette.ringTrack, lineWidth: 3)
+                .stroke(outer == 0 ? palette.red : palette.ringTrack,
+                        style: StrokeStyle(lineWidth: 3, dash: outer == 0 ? [3, 2] : []))
                 .frame(width: size, height: size)
             if let outer {
                 Circle()
                     .trim(from: 0, to: CGFloat(max(0, min(100, outer))) / 100.0)
-                    .stroke(palette.quotaColor(outer), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .stroke(inner == 0 ? palette.inkMuted : palette.quotaColor(outer), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: size, height: size)
             }
             if let inner {
                 Circle()
-                    .stroke(palette.ringInnerTrack, lineWidth: 2.2)
+                    .stroke(inner == 0 ? palette.red : palette.ringInnerTrack,
+                            style: StrokeStyle(lineWidth: 2.5, dash: inner == 0 ? [3, 2] : []))
                     .frame(width: size - 10, height: size - 10)
                 Circle()
                     .trim(from: 0, to: CGFloat(max(0, min(100, inner))) / 100.0)
-                    .stroke(palette.accentBlue, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .stroke(outer == 0 ? palette.inkMuted : palette.quotaColor(inner), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: size - 10, height: size - 10)
             }

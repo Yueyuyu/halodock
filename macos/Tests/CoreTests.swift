@@ -42,6 +42,10 @@ enum CoreTests {
         let sample = snapshot([fractional, hours, week], at: now)
         try check(sample.bottleneck(pinnedGroup: nil) == week && sample.primaryRemaining == 0, "weekly zero overrides healthy short window")
         try check(sample.bottleneck(pinnedGroup: "B") == fractional && fractional.percentText == "<1%" && fractional.statusPercent == 1, "pin isolated fractional pool")
+        try check(sample.prioritizedWindows(pinnedGroup: nil) == [week, fractional, hours] &&
+                  sample.prioritizedWindows(pinnedGroup: "B").first == fractional, "show limiting window first without changing ring order")
+        try check(week.quotaTitle == "周额度" && week.resetDescription(now: reset).contains("待确认"), "expired label")
+        try check(hours.resetDescription(now: reset.addingTimeInterval(-86400)).hasPrefix("明天"), "next-day reset")
         let recovered = QuotaWindow(id: "week", label: "周", remaining: 95, reset: reset, group: "A")
         let watch = RecoveryWatch(id: week.watchID(.codex), app: "codex", label: "周", created: now.addingTimeInterval(-120), due: now)
         try check(!watch.recovered(in: sample) && !watch.recovered(in: snapshot([recovered], at: now.addingTimeInterval(-20))), "no stale or zero recovery")
@@ -58,7 +62,8 @@ enum CoreTests {
                   current.resetting == ["A 周"], "expired week excluded at boundary, keep active and untimed quotas")
         let waiting = sample.current(at: reset)
         try check(waiting.windows.isEmpty && waiting.quotaState == .unavailable && waiting.primaryRemaining == nil &&
-                  waiting.resetNotice != nil && waiting.current(at: reset) == waiting, "all expired is unknown, not full")
+                  waiting.resetNotice != nil && waiting.refreshAction(paused: false, at: reset)?.title == "刷新" &&
+                  waiting.current(at: reset) == waiting, "all expired is unknown, not full")
         try check(!watch.recovered(in: snapshot([recovered], at: now).current(at: reset)), "expired recovery ignored")
         try check(cached.refreshAction(paused: false, at: now)?.title == "刷新" &&
                   cached.refreshAction(paused: true, at: now)?.enabled == false, "ready and paused")
@@ -66,6 +71,8 @@ enum CoreTests {
                                   windows: [], sourceLabel: "fixture", notice: nil, hasStoredCredential: true, updatedAt: nil)
         try check(cached.refreshAction(paused: false, at: now)?.title == "稍后再试" &&
                   cached.refreshAction(paused: false, at: now)?.enabled == false, "unknown cooldown")
+        cached.retryAt = now.addingTimeInterval(3600)
+        try check(cached.refreshAction(paused: false, at: now)?.title == "60:00 后重试", "bounded cooldown label")
         cached.retryAt = now.addingTimeInterval(4.5)
         try check(cached.refreshAction(paused: false, at: now)?.title == "5秒后重试" &&
                   cached.refreshAction(paused: false, at: now.addingTimeInterval(4))?.enabled == false &&
@@ -938,6 +945,14 @@ enum CoreTests {
             try check(bg.contrastRatio(with: pal.red) >= 3.5, "\(hex) red contrast >= 3.5 (got \(bg.contrastRatio(with: pal.red)))")
         }
 
+        for level in 0...255 {
+            let value = Double(level) / 255
+            let surface = FloatingRGBColor(red: value, green: value, blue: value)
+            let colors = AdaptiveFloatingPalette(surface: surface)
+            for ink in [colors.ink, colors.muted, colors.spent, colors.green, colors.amber, colors.red] {
+                try check(surface.contrastRatio(with: ink) >= 4.5, "readable labels on gray level \(level)")
+            }
+        }
         let blackPal = AdaptiveFloatingPalette(surface: FloatingRGBColor(hex: "#000000")!)
         try check(!blackPal.hasAnyCollisionAdaptation, "pure black keeps canonical semantic colors untouched")
         try check(!blackPal.needsBrandBacking(for: .antigravity) && !blackPal.needsBrandBacking(for: .codex) && !blackPal.needsBrandBacking(for: .claude), "pure black needs zero brand backing")

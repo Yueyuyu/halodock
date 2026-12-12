@@ -116,9 +116,9 @@ struct FloatingRGBColor: Equatable, Hashable {
         return sqrt(dr * dr + dg * dg + db * db)
     }
 
-    /// 按 WCAG 对比度分界（L ≈ 0.22，覆盖亮白与高明度橙/黄/薄荷自定义色）自动判定浅底 vs 深底。
+    /// 选用黑白中对比度更高的一侧，避免中灰底上的小字落在低对比区。
     var isLightSurface: Bool {
-        relativeLuminance >= 0.22
+        contrastRatio(with: .defaultBlack) >= contrastRatio(with: .pureWhite)
     }
 
     static func normalizedHex(_ raw: String?) -> String {
@@ -130,7 +130,7 @@ struct FloatingRGBColor: Equatable, Hashable {
 }
 
 /// 方案 A 四层自适应色彩引擎（纯 Foundation 可单测，与 Windows 渲染层同公式）：
-/// 1) 实时 WCAG 对比度求解（ink >= 7:1、muted >= 4.5:1、动态轨道阶梯）
+/// 1) 实时 WCAG 对比度求解（ink 与 muted >= 4.5:1、动态轨道阶梯）
 /// 2) 语义优先 + 撞色自动避让（仅在底色高彩度且色相冲突时平滑避让，经典黑白与常见暗/亮色保持原语义色）
 /// 3) 彩色品牌标智能托底检测（仅当该品牌主色与当前底色对比不足或同色相碰撞时激活轻柔对比圆托）
 struct AdaptiveFloatingPalette: Equatable {
@@ -241,7 +241,7 @@ struct AdaptiveFloatingPalette: Equatable {
             : FloatingRGBColor(red: 125.0 / 255.0, green: 211.0 / 255.0, blue: 252.0 / 255.0)// #7DD3FC
         let resolvedGreen = Self.resolveSemantic(
             bg: surface, base: canonGreen, fallback: greenFallback,
-            hueMargin: 38.0, minContrast: 4.0, preferDark: light
+            hueMargin: 38.0, minContrast: 4.5, preferDark: light
         )
         self.green = resolvedGreen.color
         self.avoidedGreenCollision = resolvedGreen.shifted
@@ -252,7 +252,7 @@ struct AdaptiveFloatingPalette: Equatable {
             : FloatingRGBColor(red: 165.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0)// #A5B4FC
         let resolvedAmber = Self.resolveSemantic(
             bg: surface, base: canonAmber, fallback: amberFallback,
-            hueMargin: 40.0, minContrast: 3.6, preferDark: light
+            hueMargin: 40.0, minContrast: 4.5, preferDark: light
         )
         self.amber = resolvedAmber.color
         self.avoidedAmberCollision = resolvedAmber.shifted
@@ -263,14 +263,14 @@ struct AdaptiveFloatingPalette: Equatable {
             : FloatingRGBColor(red: 254.0 / 255.0, green: 240.0 / 255.0, blue: 138.0 / 255.0)// #FEF08A
         let resolvedRed = Self.resolveSemantic(
             bg: surface, base: canonRed, fallback: redFallback,
-            hueMargin: 36.0, minContrast: 4.0, preferDark: light
+            hueMargin: 36.0, minContrast: 4.5, preferDark: light
         )
         self.red = resolvedRed.color
         self.avoidedRedCollision = resolvedRed.shifted
 
         let resolvedSpent = Self.resolveSemantic(
             bg: surface, base: canonSpent, fallback: redFallback,
-            hueMargin: 36.0, minContrast: 4.0, preferDark: light
+            hueMargin: 36.0, minContrast: 4.5, preferDark: light
         )
         self.spent = resolvedSpent.color
 
