@@ -22,6 +22,34 @@ extension FloatingWindowController {
     c.railOrigin = FloatingPoint(x: 500, y: 420)
     defer { for w in [sidecar, sentinel, panel] { w.orderOut(nil) } }
     let safe = NSScreen.screens[0].visibleFrame
+    // A full rail is saved at quit. At launch only the offline slot may exist
+    // until the other apps and quotas load. Replaying this must not move the top.
+    let positionSuite = "position." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: positionSuite)!
+    defer { prefs.removePersistentDomain(forName: positionSuite) }
+    prefs.set(FloatingDisplayMode.specificScreen.rawValue, forKey: "floatingDisplayMode")
+    prefs.set(false, forKey: "floatingNetworkMonitor")
+    prefs.set(true, forKey: "halodockMigratedFromPulseV1")
+    let model = Dashboard(defaults: prefs)
+    let initial = FloatingWindowController(dashboard: model, defaults: prefs)
+    let shortHeight = initial.currentRailSize().height
+    let fullHeight = shortHeight + 178
+    let saved = FloatingPoint(x: safe.midX, y: safe.midY - fullHeight / 2)
+    initial.railOrigin = saved
+    initial.lastSyncedRailHeight = fullHeight
+    initial.saveRailOrigin()
+    for _ in 0..<3 {
+        let next = FloatingWindowController(dashboard: model, defaults: prefs)
+        next.restoreOrInitPosition()
+        let top = next.railOrigin.y + shortHeight
+        precondition(abs(top - (saved.y + fullHeight)) < 0.01, "rail shifted after restart")
+        next.repositionForDisplayPolicyIfNeeded(force: true)
+        precondition(abs(next.railOrigin.y + shortHeight - top) < 0.01 && next.railOrigin.x == saved.x)
+        next.railOrigin = FloatingPoint(x: next.railOrigin.x, y: top - fullHeight)
+        next.lastSyncedRailHeight = fullHeight
+        next.saveRailOrigin()
+    }
+    print("PASS stable rail position after three cold starts")
     let point = NSPoint(x:safe.midX,y:safe.midY)
     let frame = NSRect(x:point.x-36,y:point.y-16,width:72,height:32)
     sentinel.setFrame(safe, display: false)

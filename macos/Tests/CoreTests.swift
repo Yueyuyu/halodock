@@ -324,6 +324,15 @@ enum CoreTests {
         let disconnected = FloatingPlacement.resolveRailOrigin(saved: FloatingPoint(x: 1800, y: 300), railSize: railSize, screens: [primary])
         try check(disconnected?.origin == FloatingPlacement.defaultRailOrigin(visibleFrame: primary), "falls back cleanly when monitor unplugged")
 
+        let startup = FloatingSize(width: 64, height: 219)
+        let restored = FloatingPlacement.resolveRailOrigin(saved: rail, railSize: startup, screens: [primary], savedHeight: 397)
+        try check(restored?.origin == FloatingPoint(x: rail.x, y: rail.y + 178), "warm slots restore without moving the rail top")
+        let legacy = FloatingPlacement.resolveRailOrigin(saved: rail, railSize: startup, screens: [primary], savedHeight: .nan)
+        try check(legacy?.origin == rail, "missing or invalid saved height leaves the old position intact")
+        let sliver = FloatingPoint(x: primary.maxX - 20, y: 300)
+        let pinned = FloatingPlacement.resolveRailOrigin(saved: sliver, railSize: startup, screens: [primary], savedHeight: 96)
+        try check(pinned?.origin.y == 300 + (96 - 219) / 2.0, "pinning a right sliver preserves the centre")
+
         // 方案 A 多应用侧轨高度与环心定位（底端项含速率时增加 4pt 底部圆弧留白）
         let singleSpeed = FloatingPlacement.multiAppLayout(hasSpeeds: [true], attached: false)
         try check(singleSpeed.railHeight == 120 && singleSpeed.slots[0].ringCenterY == 40, "single app Option A height=120 (with 4pt bottom speed cushion), ringCenter=40")

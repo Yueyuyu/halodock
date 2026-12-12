@@ -438,14 +438,21 @@ enum FloatingPlacement {
         return FloatingRect(x: x, y: y, width: panelWidth, height: clampedH)
     }
 
-    static func resolveRailOrigin(saved: FloatingPoint?, railSize: FloatingSize, screens: [FloatingRect]) -> (origin: FloatingPoint, screen: FloatingRect)? {
+    static func resolveRailOrigin(saved: FloatingPoint?, railSize: FloatingSize, screens: [FloatingRect],
+                                  savedHeight: Double = 0) -> (origin: FloatingPoint, screen: FloatingRect)? {
         guard let primary = screens.first else { return nil }
         guard let saved, saved.x.isFinite, saved.y.isFinite else {
             return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
         }
-        let center = FloatingPoint(x: saved.x + railSize.width / 2.0, y: saved.y + railSize.height / 2.0)
+        // 启动时通常只有离线占位槽。先按保存时的尺寸选屏，再把新高度对齐到原顶边。
+        // 贴边窄条与完整侧轨之间按中心展开。旧配置没有高度，仍直接使用原坐标。
+        let height = savedHeight.isFinite && savedHeight > 0 ? savedHeight : railSize.height
+        let width = height == sliverHeight ? sliverHitWidth : railWidth
+        let center = FloatingPoint(x: saved.x + width / 2, y: saved.y + height / 2)
         if let containing = screens.first(where: { $0.contains(center) }) {
-            return (clampRailOrigin(saved, railSize: railSize, visibleFrame: containing), containing)
+            let anchor = height == sliverHeight || railSize.height == sliverHeight ? 0.5 : 1.0
+            let adjusted = FloatingPoint(x: saved.x, y: saved.y + (height - railSize.height) * anchor)
+            return (clampRailOrigin(adjusted, railSize: railSize, visibleFrame: containing), containing)
         }
         return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
     }

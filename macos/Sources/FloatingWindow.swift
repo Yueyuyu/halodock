@@ -1581,6 +1581,7 @@ final class FloatingWindowController: NSObject {
 
     private static let railXKey = "pulseRailOriginX"
     private static let railYKey = "pulseRailOriginY"
+    private static let railHeightKey = "pulseRailHeight"
     private static let sideKey = "pulseDockSide"
     private static let attachedKey = "pulseDockAttached"
     private static let pinnedKey = "pulseDockPinned"
@@ -1783,6 +1784,7 @@ final class FloatingWindowController: NSObject {
     func resetPosition() {
         defaults.removeObject(forKey: Self.railXKey)
         defaults.removeObject(forKey: Self.railYKey)
+        defaults.removeObject(forKey: Self.railHeightKey)
         dockState.attached = false
         dockState.side = .right
         dockState.mode = dockState.pinned ? .expanded : .compact
@@ -2575,7 +2577,10 @@ final class FloatingWindowController: NSObject {
         let screens = orderedVisibleFrames()
         let size = currentRailSize()
         lastSyncedRailHeight = size.height
-        if let resolved = FloatingPlacement.resolveRailOrigin(saved: savedRailOrigin(), railSize: size, screens: screens) {
+        if let resolved = FloatingPlacement.resolveRailOrigin(
+            saved: savedRailOrigin(), railSize: size, screens: screens,
+            savedHeight: defaults.double(forKey: Self.railHeightKey)
+        ) {
             if dockState.attached {
                 railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: resolved.origin.y, railSize: size, visibleFrame: resolved.screen)
             } else {
@@ -2740,12 +2745,12 @@ final class FloatingWindowController: NSObject {
             alreadyOnTarget = false
         }
         activeDisplayID = targetID
-        if alreadyOnTarget && !force { return }
-        if alreadyOnTarget && dashboard.floatingDisplayMode == .primaryScreen { return }
+        // 重新应用策略时，同屏保留拖动位置。跨屏用侧轨实际可移动的高度换算。
+        if alreadyOnTarget { return }
 
         let relativeY: Double
-        if let cur = screenContainingRail(currentScreens), cur.height > 1 {
-            relativeY = min(1.0, max(0.0, (railOrigin.y - cur.minY) / cur.height))
+        if let cur = screenContainingRail(currentScreens), cur.height > size.height {
+            relativeY = min(1.0, max(0.0, (railOrigin.y - cur.minY) / (cur.height - size.height)))
         } else {
             relativeY = 0.5
         }
@@ -2928,6 +2933,7 @@ final class FloatingWindowController: NSObject {
     private func saveRailOrigin() {
         defaults.set(railOrigin.x, forKey: Self.railXKey)
         defaults.set(railOrigin.y, forKey: Self.railYKey)
+        defaults.set(lastSyncedRailHeight, forKey: Self.railHeightKey)
     }
 
     private func saveDockFlags() {
