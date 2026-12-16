@@ -1,0 +1,383 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-16T00:00:00Z",
+  "rules": [
+    {
+      "id": "gpt-6.3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "provider": "OpenAI",
+      "inputPerMillion": 8.0,
+      "cachedInputPerMillion": 0.4,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 40.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "displayName": "GPT-6.2 Astra",
+      "provider": "OpenAI",
+      "inputPerMillion": 8.0,
+      "cachedInputPerMillion": 0.4,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 40.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "displayName": "GPT-6.2 Sol",
+      "provider": "OpenAI",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 10.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "provider": "OpenAI",
+      "inputPerMillion": 1.0,
+      "cachedInputPerMillion": 0.05,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 5.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "displayName": "GPT-6.1 Sol",
+      "provider": "OpenAI",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 10.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6-astra",
+      "displayName": "GPT-6 Astra",
+      "provider": "OpenAI",
+      "inputPerMillion": 10.0,
+      "cachedInputPerMillion": 1.0,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 50.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-6-sol",
+      "displayName": "GPT-6 Sol",
+      "provider": "OpenAI",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 10.0
+    },
+    {
+      "id": "gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "provider": "OpenAI",
+      "inputPerMillion": 0.1,
+      "cachedInputPerMillion": 0.01,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 0.5
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "displayName": "GPT-5.4 Pro",
+      "provider": "OpenAI",
+      "inputPerMillion": 30.0,
+      "cachedInputPerMillion": 3.0,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 180.0
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "displayName": "GPT-5.4 Mini",
+      "provider": "OpenAI",
+      "inputPerMillion": 0.75,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 4.5
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "displayName": "GPT-5.4 Nano",
+      "provider": "OpenAI",
+      "inputPerMillion": 0.2,
+      "cachedInputPerMillion": 0.02,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 1.25
+    },
+    {
+      "id": "gpt-5.4",
+      "displayName": "GPT-5.4",
+      "provider": "OpenAI",
+      "inputPerMillion": 2.5,
+      "cachedInputPerMillion": 0.25,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 15.0,
+      "longContextThreshold": 272000,
+      "longContextInputMultiplier": 2.0,
+      "longContextOutputMultiplier": 1.5
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "displayName": "GPT-5.3 Codex",
+      "provider": "OpenAI",
+      "inputPerMillion": 1.75,
+      "cachedInputPerMillion": 0.175,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 14.0
+    },
+    {
+      "id": "gpt-5-mini",
+      "displayName": "GPT-5 Mini",
+      "provider": "OpenAI",
+      "inputPerMillion": 0.25,
+      "cachedInputPerMillion": 0.025,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 2.0
+    },
+    {
+      "id": "gpt-5",
+      "displayName": "GPT-5 系列",
+      "provider": "OpenAI",
+      "inputPerMillion": 1.25,
+      "cachedInputPerMillion": 0.125,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 10.0
+    },
+    {
+      "id": "o3",
+      "displayName": "OpenAI o3",
+      "provider": "OpenAI",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 8.0
+    },
+    {
+      "id": "gpt-oss-120b",
+      "displayName": "GPT-OSS 120B",
+      "provider": "OpenAI",
+      "inputPerMillion": 0.15,
+      "cachedInputPerMillion": 0.04,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 0.6
+    },
+    {
+      "id": "gemini-4-carbon",
+      "displayName": "Gemini 4 Carbon",
+      "provider": "Google",
+      "inputPerMillion": 4.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 20.0
+    },
+    {
+      "id": "gemini-4-argon",
+      "displayName": "Gemini 4 Argon",
+      "provider": "Google",
+      "inputPerMillion": 4.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 20.0
+    },
+    {
+      "id": "gemini-4-neon",
+      "displayName": "Gemini 4 Neon",
+      "provider": "Google",
+      "inputPerMillion": 3.0,
+      "cachedInputPerMillion": 0.15,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 15.0
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "displayName": "Gemini 4 Hydrogen",
+      "provider": "Google",
+      "inputPerMillion": 1.5,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 7.5
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "displayName": "Gemini 3.8 Flash",
+      "provider": "Google",
+      "inputPerMillion": 0.825,
+      "cachedInputPerMillion": 0.0825,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 4.125
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "displayName": "Gemini 3.7 Flash",
+      "provider": "Google",
+      "inputPerMillion": 0.75,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 3.75
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "displayName": "Gemini 3.6 Flash",
+      "provider": "Google",
+      "inputPerMillion": 0.75,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 3.75
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "displayName": "Gemini 3.5 Flash",
+      "provider": "Google",
+      "inputPerMillion": 1.5,
+      "cachedInputPerMillion": 0.15,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 9.0
+    },
+    {
+      "id": "gemini-3.1-pro",
+      "displayName": "Gemini 3.1 Pro",
+      "provider": "Google",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 12.0
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "displayName": "Gemini 2.5 Pro",
+      "provider": "Google",
+      "inputPerMillion": 1.25,
+      "cachedInputPerMillion": 0.125,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 10.0
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "displayName": "Gemini 2.5 Flash",
+      "provider": "Google",
+      "inputPerMillion": 0.3,
+      "cachedInputPerMillion": 0.03,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 2.5
+    },
+    {
+      "id": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "provider": "Anthropic",
+      "inputPerMillion": 4.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 5.0,
+      "outputPerMillion": 20.0
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "provider": "Anthropic",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5,
+      "outputPerMillion": 10.0
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5",
+      "provider": "Anthropic",
+      "inputPerMillion": 0.1,
+      "cachedInputPerMillion": 0.01,
+      "cacheWritePerMillion": 0.125,
+      "outputPerMillion": 0.5
+    },
+    {
+      "id": "claude-opus-5",
+      "displayName": "Claude Opus 5",
+      "provider": "Anthropic",
+      "inputPerMillion": 5.0,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25,
+      "outputPerMillion": 25.0
+    },
+    {
+      "id": "claude-sonnet-5",
+      "displayName": "Claude Sonnet 5",
+      "provider": "Anthropic",
+      "inputPerMillion": 2.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 2.5,
+      "outputPerMillion": 10.0
+    },
+    {
+      "id": "claude-opus-4",
+      "displayName": "Claude Opus 4.x",
+      "provider": "Anthropic",
+      "inputPerMillion": 5.0,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25,
+      "outputPerMillion": 25.0
+    },
+    {
+      "id": "claude-sonnet-4",
+      "displayName": "Claude Sonnet 4.x",
+      "provider": "Anthropic",
+      "inputPerMillion": 3.0,
+      "cachedInputPerMillion": 0.3,
+      "cacheWritePerMillion": 3.75,
+      "outputPerMillion": 15.0
+    },
+    {
+      "id": "claude-haiku-4",
+      "displayName": "Claude Haiku 4.x",
+      "provider": "Anthropic",
+      "inputPerMillion": 1.0,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 1.25,
+      "outputPerMillion": 5.0
+    }
+  ],
+  "agyModelEnums": {
+    "342": "GPT-OSS 120B",
+    "1016": "Gemini 3.1 Pro (High)",
+    "1026": "Claude Opus 4.6 (Thinking)",
+    "1035": "Claude Sonnet 4.6 (Thinking)",
+    "1071": "Gemini 3.6 Flash (High)",
+    "1132": "Gemini 3.5 Flash (High)",
+    "1298": "Gemini 3.7 Flash",
+    "1318": "Gemini 3.8 Flash (High)",
+    "1319": "Gemini 3.8 Flash (Medium)",
+    "1320": "Gemini 3.8 Flash",
+    "1401": "Claude Opus 5.5 (Medium)",
+    "1402": "Claude Opus 5.5 (High)",
+    "1417": "Gemini 4 Argon (High)",
+    "1418": "Gemini 4 Argon (Medium)",
+    "1419": "Gemini 4 Argon (Low)",
+    "1427": "Gemini 4 Carbon (High)",
+    "1437": "Gemini 4 Carbon (Medium)",
+    "1525": "Gemini 4 Hydrogen (High)",
+    "1526": "Gemini 4 Hydrogen (Medium)",
+    "1527": "Gemini 4 Hydrogen (Low)",
+    "1528": "Gemini 4 Hydrogen (XHigh)",
+    "1530": "Gemini 4 Hydrogen (High)",
+    "1531": "Gemini 4 Hydrogen (XHigh)",
+    "1532": "Gemini 4 Neon (High)",
+    "1533": "Gemini 4 Neon (Medium)",
+    "1535": "Gemini 4 Neon (XHigh)",
+    "1537": "Orchestrator (Neon)",
+    "1667": "Orchestrator (Carbon)",
+    "1668": "Orchestrator (Argon)",
+    "1669": "Gemini 4 Hydrogen (Orchestrator)"
+  }
+}

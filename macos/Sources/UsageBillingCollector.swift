@@ -45,6 +45,7 @@ enum UsageSanitizer {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else { return nil }
         switch raw {
         case "pro": return "ChatGPT Pro"
+        case "prolite", "pro_lite", "pro-lite": return "ChatGPT Pro Lite"
         case "plus": return "ChatGPT Plus"
         case "team", "business": return "ChatGPT Team"
         case "enterprise": return "ChatGPT Enterprise"
@@ -96,6 +97,7 @@ enum UsageLogParsers {
         var requests: [UsageRequestEvent] = []
         var errors: [UsageErrorEvent] = []
         var currentModel = "codex"
+        var currentServiceTier: String? = nil
         var projectLabel: String? = nil
         var detectedPlan: String? = nil
         var stepStart: Date? = nil
@@ -124,6 +126,14 @@ enum UsageLogParsers {
             case "turn_context":
                 if let model = payload?["model"] as? String, !model.isEmpty {
                     currentModel = model
+                } else if let cm = payload?["collaboration_mode"] as? [String: Any],
+                          let settings = cm["settings"] as? [String: Any],
+                          let model = settings["model"] as? String, !model.isEmpty {
+                    currentModel = model
+                }
+                if let tier = payload?["service_tier"] as? String {
+                    let normTier = tier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    currentServiceTier = (normTier.isEmpty || normTier == "default") ? nil : normTier
                 }
                 if projectLabel == nil, let cwd = payload?["cwd"] as? String {
                     projectLabel = UsageSanitizer.projectBasename(from: cwd)
@@ -156,7 +166,8 @@ enum UsageLogParsers {
                         tokensPerSecond: tps,
                         status: .success,
                         retries: 0,
-                        errorSummary: nil
+                        errorSummary: nil,
+                        serviceTier: currentServiceTier
                     ))
                 }
                 sawTokenUsageRecord = true
@@ -205,7 +216,8 @@ enum UsageLogParsers {
                                     tokensPerSecond: tps,
                                     status: .success,
                                     retries: 0,
-                                    errorSummary: nil
+                                    errorSummary: nil,
+                                    serviceTier: currentServiceTier
                                 ))
                             }
                         }
@@ -469,7 +481,7 @@ enum UsageLogParsers {
         let retryErrors: [String]
     }
 
-    static func decodeAntigravityGeneration(_ data: Data) -> AntigravityDetailedGeneration? {
+    static func decodeAntigravityGeneration(_ data: Data, extraModelEnums: [Int: String] = [:]) -> AntigravityDetailedGeneration? {
         guard !data.isEmpty, data.count <= 262_144,
               let root = decodeProtoFields(data) else { return nil }
         let chat = firstProtoBytes(root, 1).flatMap(decodeProtoFields) ?? [:]
@@ -496,6 +508,7 @@ enum UsageLogParsers {
         let modelEnum = firstProtoInt(chat, 3) ?? 0
         let modelName = firstProtoString(chat, 21)
             ?? firstProtoString(chat, 19)
+            ?? extraModelEnums[modelEnum]
             ?? knownAgyModelEnums[modelEnum]
             ?? (modelEnum > 0 ? "Antigravity Model #\(modelEnum)" : "")
 
@@ -546,13 +559,26 @@ enum UsageLogParsers {
     }
 }
 
-// MARK: - 持久化存储（定价表 + 本地被动额度历史）
+// MARK: - 持久化存储（三层定价表 + 远端公开目录缓存 + 本地被动额度历史）
+
+enum PricingSyncState: Equatable, Sendable {
+    case idle
+    case syncing
+    case synced(ruleCount: Int, sources: [String], at: Date)
+    case failed(String)
+}
 
 final class UsagePricingStore {
     let fileURL: URL
+    let remoteCacheURL: URL
 
-    init(fileURL: URL = UsagePricingStore.defaultFileURL()) {
+    init(
+        fileURL: URL = UsagePricingStore.defaultFileURL(),
+        remoteCacheURL: URL? = nil
+    ) {
         self.fileURL = fileURL
+        self.remoteCacheURL = remoteCacheURL
+            ?? fileURL.deletingLastPathComponent().appendingPathComponent("usage-pricing-remote.json", isDirectory: false)
     }
 
     static func defaultFileURL() -> URL {
@@ -561,49 +587,91 @@ final class UsagePricingStore {
         return base.appendingPathComponent("HaloDock/usage-pricing.json", isDirectory: false)
     }
 
-    func load() -> [ModelPriceRule] {
+    func loadRemoteCache() -> RemotePricingCatalogCache? {
+        guard let data = try? Data(contentsOf: remoteCacheURL),
+              let cache = try? JSONDecoder().decode(RemotePricingCatalogCache.self, from: data) else {
+            return nil
+        }
+        return cache
+    }
+
+    @discardableResult
+    func saveRemoteCache(_ cache: RemotePricingCatalogCache) -> Bool {
+        writeAtomicJSON(cache, to: remoteCacheURL)
+    }
+
+    func loadUserOverrides() -> [ModelPriceRule] {
         guard let data = try? Data(contentsOf: fileURL),
               let saved = try? JSONDecoder().decode([ModelPriceRule].self, from: data),
               !saved.isEmpty else {
-            return ModelPriceRule.defaultRules
+            return []
         }
-        // 合并默认新增规则（保留用户已修改项）
-        var byID: [String: ModelPriceRule] = [:]
-        var ordered: [ModelPriceRule] = []
-        for rule in saved {
-            byID[rule.id] = rule
-            ordered.append(rule)
-        }
-        for def in ModelPriceRule.defaultRules where byID[def.id] == nil {
-            ordered.append(def)
-        }
-        return ordered
+        return PricingCatalogParser.extractUserOverrides(from: saved, currentDefaults: ModelPriceRule.defaultRules)
+    }
+
+    func load() -> [ModelPriceRule] {
+        let remoteRules = loadRemoteCache()?.rules ?? []
+        let userOverrides = loadUserOverrides()
+        return PricingCatalogParser.mergeAllLayers(
+            builtin: ModelPriceRule.defaultRules,
+            remote: remoteRules,
+            userOverrides: userOverrides
+        )
     }
 
     @discardableResult
     func save(_ rules: [ModelPriceRule]) -> Bool {
+        // 仅持久化用户新增（isCustom）与手动修改过（isUserOverride 或偏离内置+远端基线）的规则，
+        // 避免未改动的内置/远端规则被历史文件锁死而无法随新版或公开同步更新。
+        let baseRules = PricingCatalogParser.mergeAllLayers(
+            builtin: ModelPriceRule.defaultRules,
+            remote: loadRemoteCache()?.rules ?? [],
+            userOverrides: []
+        )
+        let baseByID = Dictionary(uniqueKeysWithValues: baseRules.map { ($0.id.lowercased(), $0) })
+        var overrides: [ModelPriceRule] = []
+        for rule in rules {
+            let k = rule.id.lowercased()
+            if rule.isCustom {
+                var item = rule
+                item.source = .custom
+                overrides.append(item)
+            } else if rule.isUserOverride {
+                overrides.append(rule)
+            } else if let base = baseByID[k] {
+                if !rule.matchesPrices((base.inputPerMillion, base.cachedInputPerMillion, base.cacheWritePerMillion, base.outputPerMillion)) {
+                    var edited = rule
+                    edited.isUserOverride = true
+                    overrides.append(edited)
+                }
+            }
+        }
+        return writeAtomicJSON(overrides, to: fileURL)
+    }
+
+    @discardableResult
+    func resetToDefaults() -> [ModelPriceRule] {
+        _ = writeAtomicJSON([ModelPriceRule](), to: fileURL)
+        return load()
+    }
+
+    private func writeAtomicJSON<T: Encodable>(_ value: T, to url: URL) -> Bool {
         do {
-            let dir = fileURL.deletingLastPathComponent()
+            let dir = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(rules)
-            let tmp = dir.appendingPathComponent(fileURL.lastPathComponent + ".tmp")
+            let data = try encoder.encode(value)
+            let tmp = dir.appendingPathComponent(url.lastPathComponent + ".tmp")
             try data.write(to: tmp, options: .atomic)
-            _ = try? FileManager.default.replaceItemAt(fileURL, withItemAt: tmp)
-            if !FileManager.default.fileExists(atPath: fileURL.path) {
-                try FileManager.default.moveItem(at: tmp, to: fileURL)
+            _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.moveItem(at: tmp, to: url)
             }
             return true
         } catch {
             return false
         }
-    }
-
-    @discardableResult
-    func resetToDefaults() -> [ModelPriceRule] {
-        _ = save(ModelPriceRule.defaultRules)
-        return ModelPriceRule.defaultRules
     }
 }
 
@@ -742,7 +810,9 @@ final class UsageBillingCollector: @unchecked Sendable {
     private var fileCache: [String: FileCacheEntry] = [:]
     private var codexLogCache: (stamp: String, errors: [UsageErrorEvent]) = ("", [])
     private var rules: [ModelPriceRule]
+    private var remoteCache: RemotePricingCatalogCache?
     private var scanning = false
+    private var syncingRemote = false
     private let onUpdate: @Sendable (UsageBillingSnapshot) -> Void
 
     init(
@@ -754,6 +824,7 @@ final class UsageBillingCollector: @unchecked Sendable {
         self.home = home
         self.pricingStore = pricingStore
         self.historyStore = historyStore
+        self.remoteCache = pricingStore.loadRemoteCache()
         self.rules = pricingStore.load()
         self.onUpdate = onUpdate
     }
@@ -764,11 +835,28 @@ final class UsageBillingCollector: @unchecked Sendable {
         return rules
     }
 
-    func updatePricingRules(_ next: [ModelPriceRule], quotaSnapshots: [PulseAppID: AppQuotaSnapshot] = [:]) {
+    func currentRemoteCache() -> RemotePricingCatalogCache? {
         lock.lock()
-        rules = next
-        lock.unlock()
+        defer { lock.unlock() }
+        return remoteCache
+    }
+
+    func updatePricingRules(_ next: [ModelPriceRule], quotaSnapshots: [PulseAppID: AppQuotaSnapshot] = [:]) {
         _ = pricingStore.save(next)
+        let merged = pricingStore.load()
+        lock.lock()
+        rules = merged
+        lock.unlock()
+        refreshAsync(quotaSnapshots: quotaSnapshots, force: true)
+    }
+
+    func revertPricingRuleOverride(id: String, quotaSnapshots: [PulseAppID: AppQuotaSnapshot] = [:]) {
+        let filtered = pricingStore.loadUserOverrides().filter { $0.id.lowercased() != id.lowercased() }
+        _ = pricingStore.save(filtered)
+        let merged = pricingStore.load()
+        lock.lock()
+        rules = merged
+        lock.unlock()
         refreshAsync(quotaSnapshots: quotaSnapshots, force: true)
     }
 
@@ -778,6 +866,141 @@ final class UsageBillingCollector: @unchecked Sendable {
         rules = defaults
         lock.unlock()
         refreshAsync(quotaSnapshots: quotaSnapshots, force: true)
+    }
+
+    /// 拉取公开只读价目目录（HaloDock 仓库 pricing-catalog.json + OpenRouter 公开 /api/v1/models），绝不上传本地数据。
+    func syncPublicPricingCatalog(
+        quotaSnapshots: [PulseAppID: AppQuotaSnapshot] = [:],
+        completion: @escaping @Sendable (PricingSyncState) -> Void
+    ) {
+        lock.lock()
+        if syncingRemote {
+            lock.unlock()
+            return
+        }
+        syncingRemote = true
+        lock.unlock()
+
+        completion(.syncing)
+
+        final class SyncAccumulator: @unchecked Sendable {
+            private let boxLock = NSLock()
+            private(set) var curatedRules: [ModelPriceRule] = []
+            private(set) var curatedEnums: [Int: String] = [:]
+            private(set) var openRouterRules: [ModelPriceRule] = []
+            private(set) var sources: [String] = []
+            private(set) var errors: [String] = []
+
+            func setCurated(_ rules: [ModelPriceRule], enums: [Int: String]) {
+                boxLock.lock()
+                curatedRules = rules
+                curatedEnums = enums
+                sources.append("HaloDock 公开价目")
+                boxLock.unlock()
+            }
+
+            func setOpenRouter(_ rules: [ModelPriceRule]) {
+                boxLock.lock()
+                openRouterRules = rules
+                sources.append("OpenRouter 公开目录")
+                boxLock.unlock()
+            }
+
+            func appendError(_ msg: String) {
+                boxLock.lock()
+                errors.append(msg)
+                boxLock.unlock()
+            }
+
+            func snapshot() -> (curated: [ModelPriceRule], enums: [Int: String], openRouter: [ModelPriceRule], sources: [String], errors: [String]) {
+                boxLock.lock()
+                defer { boxLock.unlock() }
+                return (curatedRules, curatedEnums, openRouterRules, sources, errors)
+            }
+        }
+
+        let group = DispatchGroup()
+        let acc = SyncAccumulator()
+
+        func fetchURL(_ url: URL, timeout: TimeInterval, handle: @escaping @Sendable (Data) -> Void, onError: @escaping @Sendable (String) -> Void) {
+            group.enter()
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+            req.setValue("HaloDock/pricing-sync", forHTTPHeaderField: "User-Agent")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            URLSession.shared.dataTask(with: req) { data, response, err in
+                defer { group.leave() }
+                if let err {
+                    onError(err.localizedDescription)
+                    return
+                }
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    onError("HTTP \(http.statusCode)")
+                    return
+                }
+                guard let data, !data.isEmpty else {
+                    onError("空响应")
+                    return
+                }
+                handle(data)
+            }.resume()
+        }
+
+        fetchURL(PricingCatalogParser.curatedCatalogURL, timeout: 10) { data in
+            if let parsed = PricingCatalogParser.parseCuratedCatalog(data) {
+                acc.setCurated(parsed.rules, enums: parsed.agyEnums)
+            } else {
+                acc.appendError("HaloDock 目录解析失败")
+            }
+        } onError: { msg in
+            acc.appendError("HaloDock: \(msg)")
+        }
+
+        fetchURL(PricingCatalogParser.openRouterModelsURL, timeout: 12) { data in
+            if let parsed = PricingCatalogParser.parseOpenRouterModels(data) {
+                acc.setOpenRouter(parsed)
+            } else {
+                acc.appendError("OpenRouter 目录解析失败")
+            }
+        } onError: { msg in
+            acc.appendError("OpenRouter: \(msg)")
+        }
+
+        group.notify(queue: queue) { [weak self] in
+            guard let self else { return }
+            let result = acc.snapshot()
+            let mergedRemote = PricingCatalogParser.mergeRemoteCatalogs(curated: result.curated, openRouter: result.openRouter)
+            if mergedRemote.isEmpty {
+                self.lock.lock()
+                self.syncingRemote = false
+                self.lock.unlock()
+                let reason = result.errors.first ?? "无法连接公开价目源，已继续使用本地价目"
+                completion(.failed(reason))
+                return
+            }
+
+            let now = Date()
+            let cache = RemotePricingCatalogCache(
+                syncedAtMs: Int64((now.timeIntervalSince1970 * 1000.0).rounded()),
+                sources: result.sources,
+                rules: mergedRemote,
+                agyModelEnums: result.enums
+            )
+            _ = self.pricingStore.saveRemoteCache(cache)
+            let mergedActive = self.pricingStore.load()
+
+            self.lock.lock()
+            let enumsChanged = self.remoteCache?.agyModelEnums != result.enums
+            self.remoteCache = cache
+            self.rules = mergedActive
+            if enumsChanged {
+                self.fileCache.removeAll(keepingCapacity: true)
+            }
+            self.syncingRemote = false
+            self.lock.unlock()
+
+            completion(.synced(ruleCount: mergedRemote.count, sources: result.sources, at: now))
+            self.refreshAsync(quotaSnapshots: quotaSnapshots, force: true)
+        }
     }
 
     func recordQuotaSnapshots(_ snapshots: [PulseAppID: AppQuotaSnapshot]) {
@@ -846,6 +1069,7 @@ final class UsageBillingCollector: @unchecked Sendable {
         if allRequests.count > 60_000 { allRequests = Array(allRequests.prefix(60_000)) }
         if allErrors.count > 600 { allErrors = Array(allErrors.prefix(600)) }
 
+        let cacheSnap = currentRemoteCache()
         return UsageBillingAggregator.precomputeSnapshot(
             requests: allRequests,
             errors: allErrors,
@@ -853,6 +1077,9 @@ final class UsageBillingCollector: @unchecked Sendable {
             detectedPlans: detectedPlans,
             pricingRules: activeRules,
             quotaSnapshots: quotaSnapshots,
+            remoteSyncedAt: cacheSnap?.syncedAt,
+            remoteRuleCount: cacheSnap?.rules.count ?? 0,
+            remoteSources: cacheSnap?.sources ?? [],
             now: now
         )
     }
@@ -1094,7 +1321,8 @@ final class UsageBillingCollector: @unchecked Sendable {
                 let len = Int(sqlite3_column_bytes(genStmt, 1))
                 guard len > 0 && len <= 262_144 else { continue }
                 let blob = Data(bytes: ptr, count: len)
-                guard let g = UsageLogParsers.decodeAntigravityGeneration(blob) else { continue }
+                let extraEnums = currentRemoteCache()?.agyModelEnums ?? [:]
+                guard let g = UsageLogParsers.decodeAntigravityGeneration(blob, extraModelEnums: extraEnums) else { continue }
 
                 var resolvedDate = fallbackDate
                 for stepIdx in g.stepIndices.reversed() {

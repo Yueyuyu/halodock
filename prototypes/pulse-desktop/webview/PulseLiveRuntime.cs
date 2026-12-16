@@ -42,6 +42,8 @@ namespace CodexCompanion.PulseWebPreview {
     bool disposed,ready;
     bool autoHiddenByFullscreen;
     string updateState="idle",updateMessage="",updateLatestVersion="",updateReleaseUrl="https://github.com/Yueyuyu/halodock/releases";
+    string pricingSyncState="idle",pricingSyncMessage="";
+    bool pricingSyncInProgress;
     string configTransferNotice="";
     HwndSource hotKeySource;
     IntPtr hotKeyHwnd=IntPtr.Zero;
@@ -213,6 +215,50 @@ namespace CodexCompanion.PulseWebPreview {
         widget.Dispatcher.BeginInvoke(new Action(delegate {
           usageScanning=false;
           if(built!=null)cachedUsageDto=built;
+          if(!disposed) {
+            MaybeAutoSyncPricingCatalog();
+            Publish();
+          }
+        }));
+      });
+    }
+
+    void MaybeAutoSyncPricingCatalog() {
+      if(disposed||verification||usageBilling==null||!preferences.PricingAutoSync||pricingSyncInProgress)return;
+      if(!usageBilling.HasUncataloguedModels())return;
+      long nowMs=(long)Math.Round((DateTimeOffset.UtcNow-new DateTimeOffset(1970,1,1,0,0,0,TimeSpan.Zero)).TotalMilliseconds);
+      if(preferences.PricingAutoSyncLastAttemptMs>0&&(nowMs-preferences.PricingAutoSyncLastAttemptMs)<86400000L)return;
+      preferences.PricingAutoSyncLastAttemptMs=nowMs;
+      preferences.Save();
+      SyncPublicPricingCatalogAsync(false);
+    }
+
+    void SyncPublicPricingCatalogAsync(bool manual) {
+      if(disposed||verification||usageBilling==null||pricingSyncInProgress)return;
+      pricingSyncInProgress=true;
+      pricingSyncState="syncing";
+      pricingSyncMessage="正在同步公开价目…";
+      Publish();
+      var liveMap=CollectLiveQuotaMap();
+      var order=PulseWindowSettings.NormalizeAppOrder(preferences.AppOrder);
+      Task.Run(delegate {
+        string msg="";
+        int count=0;
+        string[] sources=new string[0];
+        bool ok=false;
+        object rebuilt=null;
+        try {
+          ok=usageBilling.SyncPublicPricingCatalog(out msg,out count,out sources);
+          if(ok)rebuilt=usageBilling.BuildControlCenterDto(liveMap,order);
+        } catch(Exception ex) {
+          ok=false;
+          msg=ex.Message;
+        }
+        widget.Dispatcher.BeginInvoke(new Action(delegate {
+          pricingSyncInProgress=false;
+          pricingSyncState=ok?"synced":"failed";
+          pricingSyncMessage=msg??"";
+          if(rebuilt!=null)cachedUsageDto=rebuilt;
           if(!disposed)Publish();
         }));
       });
@@ -587,6 +633,28 @@ namespace CodexCompanion.PulseWebPreview {
         }
         return;
       }
+      if(type=="revert-price-rule") {
+        if(usageBilling!=null) {
+          usageBilling.RevertUserOverride(GetStr(message,"id"));
+          cachedUsageDto=usageBilling.BuildControlCenterDto(CollectLiveQuotaMap(),PulseWindowSettings.NormalizeAppOrder(preferences.AppOrder));
+          Publish();
+        }
+        return;
+      }
+      if(type=="sync-pricing-catalog") {
+        SyncPublicPricingCatalogAsync(true);
+        return;
+      }
+      if(type=="set-pricing-auto-sync") {
+        object val;
+        if(message.TryGetValue("value",out val)&&val is bool) {
+          preferences.PricingAutoSync=(bool)val;
+          if(!verification)preferences.Save();
+          if(preferences.PricingAutoSync)MaybeAutoSyncPricingCatalog();
+          Publish();
+        }
+        return;
+      }
       if(type=="reset-price-rules") {
         if(usageBilling!=null) {
           usageBilling.ResetPricingRules();
@@ -903,6 +971,9 @@ namespace CodexCompanion.PulseWebPreview {
             updateState=updateState,
             updateMessage=updateMessage,
             updateLatestVersion=updateLatestVersion,
+            pricingAutoSync=preferences.PricingAutoSync,
+            pricingSyncState=pricingSyncState,
+            pricingSyncMessage=pricingSyncMessage,
             controlCenterTheme=preferences.ControlCenterTheme
           },
           network=networkMonitor!=null?networkMonitor.Snapshot:null,

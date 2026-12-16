@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -18,6 +19,11 @@ namespace CodexQuotaOverlay
         public double cacheWritePerMillion;
         public double outputPerMillion;
         public bool isCustom;
+        public bool isUserOverride;
+        public string source; // "builtin" | "remote" | "custom"
+        public int? longContextThreshold;
+        public double? longContextInputMultiplier;
+        public double? longContextOutputMultiplier;
 
         internal UsagePriceRule Clone()
         {
@@ -30,9 +36,41 @@ namespace CodexQuotaOverlay
                 cachedInputPerMillion = cachedInputPerMillion,
                 cacheWritePerMillion = cacheWritePerMillion,
                 outputPerMillion = outputPerMillion,
-                isCustom = isCustom
+                isCustom = isCustom,
+                isUserOverride = isUserOverride,
+                source = string.IsNullOrEmpty(source) ? (isCustom ? "custom" : "builtin") : source,
+                longContextThreshold = longContextThreshold,
+                longContextInputMultiplier = longContextInputMultiplier,
+                longContextOutputMultiplier = longContextOutputMultiplier
             };
         }
+
+        internal bool MatchesPrices(double inp, double cac, double cw, double outp)
+        {
+            return Math.Abs(inputPerMillion - inp) < 1e-6 &&
+                   Math.Abs(cachedInputPerMillion - cac) < 1e-6 &&
+                   Math.Abs(cacheWritePerMillion - cw) < 1e-6 &&
+                   Math.Abs(outputPerMillion - outp) < 1e-6;
+        }
+    }
+
+    internal sealed class UsagePriceResolution
+    {
+        public UsagePriceRule Rule;
+        public string MatchKind; // "exact" | "prefix" | "tierFallback" | "familyFallback" | "defaultFallback"
+
+        public bool IsFallback
+        {
+            get { return MatchKind != "exact" && MatchKind != "prefix"; }
+        }
+    }
+
+    internal sealed class UsageRemotePricingCache
+    {
+        public long syncedAtMs;
+        public string[] sources;
+        public List<UsagePriceRule> rules;
+        public Dictionary<string, string> agyModelEnums;
     }
 
     internal sealed class UsageRequestRecord
@@ -52,10 +90,16 @@ namespace CodexQuotaOverlay
         public string Status; // "success" | "error" | "aborted"
         public int Retries;
         public string ErrorSummary;
+        public string ServiceTier;
+
+        public int TotalInputTokens
+        {
+            get { return Math.Max(0, UncachedInputTokens) + Math.Max(0, CachedInputTokens) + Math.Max(0, CacheWriteTokens); }
+        }
 
         public int TotalTokens
         {
-            get { return Math.Max(0, UncachedInputTokens) + Math.Max(0, CachedInputTokens) + Math.Max(0, CacheWriteTokens) + Math.Max(0, OutputTokens); }
+            get { return TotalInputTokens + Math.Max(0, OutputTokens); }
         }
     }
 
@@ -104,12 +148,55 @@ namespace CodexQuotaOverlay
 
     internal static class UsagePricingCatalog
     {
+        internal const string CuratedCatalogUrl = "https://raw.githubusercontent.com/Yueyuyu/halodock/main/assets/pricing-catalog.json";
+        internal const string OpenRouterModelsUrl = "https://openrouter.ai/api/v1/models";
+
+        private static readonly Dictionary<string, double[]> LegacyBuiltinSignatures = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "gpt-6.2", new double[] { 2.50, 0.25, 0, 15.00 } },
+            { "gpt-5.4", new double[] { 2.00, 0.20, 0, 14.00 } },
+            { "gpt-5.3-codex", new double[] { 1.75, 0.175, 0, 14.00 } },
+            { "gpt-5-mini", new double[] { 0.25, 0.025, 0, 2.00 } },
+            { "gpt-5", new double[] { 1.25, 0.125, 0, 10.00 } },
+            { "o3", new double[] { 2.00, 0.50, 0, 8.00 } },
+            { "gpt-oss-120b", new double[] { 0.15, 0.04, 0, 0.60 } },
+            { "gemini-4-carbon", new double[] { 4.00, 0.20, 0, 20.00 } },
+            { "gemini-4-argon", new double[] { 4.00, 0.20, 0, 20.00 } },
+            { "gemini-4-neon", new double[] { 3.00, 0.15, 0, 15.00 } },
+            { "gemini-4-hydrogen", new double[] { 1.50, 0.075, 0, 7.50 } },
+            { "gemini-3.8-flash", new double[] { 0.75, 0.075, 0, 3.75 } },
+            { "gemini-3.6-flash", new double[] { 0.75, 0.075, 0, 3.75 } },
+            { "gemini-3.5-flash", new double[] { 0.30, 0.03, 0, 2.50 } },
+            { "gemini-3.1-pro", new double[] { 2.00, 0.20, 0, 12.00 } },
+            { "gemini-2.5-pro", new double[] { 1.25, 0.125, 0, 10.00 } },
+            { "gemini-2.5-flash", new double[] { 0.30, 0.03, 0, 2.50 } },
+            { "claude-opus-5-5", new double[] { 4.00, 0.20, 5.00, 20.00 } },
+            { "claude-sonnet-5-5", new double[] { 2.00, 0.10, 2.50, 10.00 } },
+            { "claude-haiku-5-5", new double[] { 0.10, 0.01, 0.125, 0.50 } },
+            { "claude-opus-5", new double[] { 5.00, 0.50, 6.25, 25.00 } },
+            { "claude-sonnet-5", new double[] { 2.00, 0.20, 2.50, 10.00 } },
+            { "claude-opus-4", new double[] { 5.00, 0.50, 6.25, 25.00 } },
+            { "claude-sonnet-4", new double[] { 3.00, 0.30, 3.75, 15.00 } },
+            { "claude-haiku-4", new double[] { 1.00, 0.10, 1.25, 5.00 } },
+            { "default", new double[] { 2.00, 0.20, 0, 10.00 } }
+        };
+
         internal static List<UsagePriceRule> CreateDefaults()
         {
             return new List<UsagePriceRule>
             {
-                Rule("gpt-6.2", "GPT-6.2 / Astra", "OpenAI", 2.50, 0.25, 0, 15.00),
-                Rule("gpt-5.4", "GPT-5.4", "OpenAI", 2.00, 0.20, 0, 14.00),
+                Rule("gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI", 8.00, 0.40, 0, 40.00, 272000, 2.0, 1.5),
+                Rule("gpt-6.2-astra", "GPT-6.2 Astra", "OpenAI", 8.00, 0.40, 0, 40.00, 272000, 2.0, 1.5),
+                Rule("gpt-6.2-sol", "GPT-6.2 Sol", "OpenAI", 2.00, 0.10, 0, 10.00, 272000, 2.0, 1.5),
+                Rule("gpt-6.1-terra", "GPT-6.1 Terra", "OpenAI", 1.00, 0.05, 0, 5.00, 272000, 2.0, 1.5),
+                Rule("gpt-6.1-sol", "GPT-6.1 Sol", "OpenAI", 2.00, 0.10, 0, 10.00, 272000, 2.0, 1.5),
+                Rule("gpt-6-astra", "GPT-6 Astra", "OpenAI", 10.00, 1.00, 0, 50.00, 272000, 2.0, 1.5),
+                Rule("gpt-6-sol", "GPT-6 Sol", "OpenAI", 2.00, 0.20, 0, 10.00),
+                Rule("gpt-6-luna", "GPT-6 Luna", "OpenAI", 0.10, 0.01, 0, 0.50),
+                Rule("gpt-5.4-pro", "GPT-5.4 Pro", "OpenAI", 30.00, 3.00, 0, 180.00),
+                Rule("gpt-5.4-mini", "GPT-5.4 Mini", "OpenAI", 0.75, 0.075, 0, 4.50),
+                Rule("gpt-5.4-nano", "GPT-5.4 Nano", "OpenAI", 0.20, 0.02, 0, 1.25),
+                Rule("gpt-5.4", "GPT-5.4", "OpenAI", 2.50, 0.25, 0, 15.00, 272000, 2.0, 1.5),
                 Rule("gpt-5.3-codex", "GPT-5.3 Codex", "OpenAI", 1.75, 0.175, 0, 14.00),
                 Rule("gpt-5-mini", "GPT-5 Mini", "OpenAI", 0.25, 0.025, 0, 2.00),
                 Rule("gpt-5", "GPT-5 系列", "OpenAI", 1.25, 0.125, 0, 10.00),
@@ -119,9 +206,10 @@ namespace CodexQuotaOverlay
                 Rule("gemini-4-argon", "Gemini 4 Argon", "Google", 4.00, 0.20, 0, 20.00),
                 Rule("gemini-4-neon", "Gemini 4 Neon", "Google", 3.00, 0.15, 0, 15.00),
                 Rule("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Google", 1.50, 0.075, 0, 7.50),
-                Rule("gemini-3.8-flash", "Gemini 3.8 Flash", "Google", 0.75, 0.075, 0, 3.75),
+                Rule("gemini-3.8-flash", "Gemini 3.8 Flash", "Google", 0.825, 0.0825, 0, 4.125),
+                Rule("gemini-3.7-flash", "Gemini 3.7 Flash", "Google", 0.75, 0.075, 0, 3.75),
                 Rule("gemini-3.6-flash", "Gemini 3.6 Flash", "Google", 0.75, 0.075, 0, 3.75),
-                Rule("gemini-3.5-flash", "Gemini 3.5 Flash", "Google", 0.30, 0.03, 0, 2.50),
+                Rule("gemini-3.5-flash", "Gemini 3.5 Flash", "Google", 1.50, 0.15, 0, 9.00),
                 Rule("gemini-3.1-pro", "Gemini 3.1 Pro", "Google", 2.00, 0.20, 0, 12.00),
                 Rule("gemini-2.5-pro", "Gemini 2.5 Pro", "Google", 1.25, 0.125, 0, 10.00),
                 Rule("gemini-2.5-flash", "Gemini 2.5 Flash", "Google", 0.30, 0.03, 0, 2.50),
@@ -137,7 +225,7 @@ namespace CodexQuotaOverlay
             };
         }
 
-        private static UsagePriceRule Rule(string id, string name, string provider, double inp, double cache, double cw, double outp)
+        private static UsagePriceRule Rule(string id, string name, string provider, double inp, double cache, double cw, double outp, int? longCtxThreshold = null, double? longCtxInMult = null, double? longCtxOutMult = null)
         {
             return new UsagePriceRule
             {
@@ -148,7 +236,12 @@ namespace CodexQuotaOverlay
                 cachedInputPerMillion = cache,
                 cacheWritePerMillion = cw,
                 outputPerMillion = outp,
-                isCustom = false
+                isCustom = false,
+                isUserOverride = false,
+                source = "builtin",
+                longContextThreshold = longCtxThreshold,
+                longContextInputMultiplier = longCtxInMult,
+                longContextOutputMultiplier = longCtxOutMult
             };
         }
 
@@ -159,6 +252,10 @@ namespace CodexQuotaOverlay
                 return "";
             }
             string lower = rawModel.Trim().ToLowerInvariant();
+            if (lower.StartsWith("openai/", StringComparison.Ordinal)) lower = lower.Substring(7);
+            else if (lower.StartsWith("anthropic/", StringComparison.Ordinal)) lower = lower.Substring(10);
+            else if (lower.StartsWith("google/", StringComparison.Ordinal)) lower = lower.Substring(7);
+
             if (lower.IndexOf("orchestrator", StringComparison.Ordinal) >= 0)
             {
                 if (lower.IndexOf("hydrogen", StringComparison.Ordinal) >= 0) return "gemini-4-hydrogen";
@@ -185,7 +282,148 @@ namespace CodexQuotaOverlay
             return joined;
         }
 
-        internal static UsagePriceRule ResolveRule(string rawModel, IList<UsagePriceRule> rules)
+        internal static bool IsGenericPlaceholderModel(string rawModel)
+        {
+            if (string.IsNullOrWhiteSpace(rawModel)) return true;
+            string s = rawModel.Trim().ToLowerInvariant();
+            if (s == "codex" || s == "claude" || s == "未知模型" || s == "gemini / antigravity") return true;
+            if (s.StartsWith("antigravity model #", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        internal static string InferProvider(string rawModel)
+        {
+            string fam = InferFamily(NormalizeKey(rawModel));
+            if (fam == "openai") return "OpenAI";
+            if (fam == "anthropic") return "Anthropic";
+            if (fam == "google") return "Google";
+            return "自定义";
+        }
+
+        private static string InferFamily(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return "";
+            if (key.IndexOf("gemini", StringComparison.Ordinal) >= 0 || key.IndexOf("orchestrator", StringComparison.Ordinal) >= 0) return "google";
+            if (key.IndexOf("claude", StringComparison.Ordinal) >= 0) return "anthropic";
+            if (key.IndexOf("gpt", StringComparison.Ordinal) >= 0 || key.IndexOf("codex", StringComparison.Ordinal) >= 0 ||
+                key.StartsWith("o1", StringComparison.Ordinal) || key.StartsWith("o3", StringComparison.Ordinal) ||
+                key.StartsWith("o4", StringComparison.Ordinal) || key.IndexOf("astra", StringComparison.Ordinal) >= 0 ||
+                key.IndexOf("chatgpt", StringComparison.Ordinal) >= 0)
+            {
+                return "openai";
+            }
+            return "";
+        }
+
+        private static bool HasToken(string key, string token)
+        {
+            if (key == token) return true;
+            string[] parts = key.Split('-');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i] == token) return true;
+            }
+            return false;
+        }
+
+        private static string DetectTier(string key, string family)
+        {
+            if (family == "openai")
+            {
+                string[] tiers = new string[] { "astra", "sol", "terra", "luna", "nano", "mini", "codex", "oss", "pro" };
+                for (int i = 0; i < tiers.Length; i++)
+                {
+                    if (HasToken(key, tiers[i])) return tiers[i];
+                }
+                if (key.StartsWith("o3", StringComparison.Ordinal) || key.StartsWith("o4", StringComparison.Ordinal) || key.StartsWith("o1", StringComparison.Ordinal)) return "o3";
+                return null;
+            }
+            if (family == "anthropic")
+            {
+                string[] tiers = new string[] { "opus", "sonnet", "haiku" };
+                for (int i = 0; i < tiers.Length; i++)
+                {
+                    if (HasToken(key, tiers[i])) return tiers[i];
+                }
+                return null;
+            }
+            if (family == "google")
+            {
+                if (key.IndexOf("flash-lite", StringComparison.Ordinal) >= 0) return "flash-lite";
+                string[] tiers = new string[] { "carbon", "argon", "neon", "hydrogen", "flash", "pro" };
+                for (int i = 0; i < tiers.Length; i++)
+                {
+                    if (HasToken(key, tiers[i])) return tiers[i];
+                }
+                return null;
+            }
+            return null;
+        }
+
+        private static List<int> ExtractVersionTuple(string id)
+        {
+            List<int> nums = new List<int>();
+            if (string.IsNullOrEmpty(id)) return nums;
+            StringBuilder buf = new StringBuilder();
+            for (int i = 0; i < id.Length; i++)
+            {
+                char ch = id[i];
+                if (ch >= '0' && ch <= '9')
+                {
+                    buf.Append(ch);
+                }
+                else if (buf.Length > 0)
+                {
+                    int n;
+                    if (int.TryParse(buf.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n < 1900) nums.Add(n);
+                    buf.Length = 0;
+                }
+            }
+            if (buf.Length > 0)
+            {
+                int n;
+                if (int.TryParse(buf.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n < 1900) nums.Add(n);
+            }
+            return nums;
+        }
+
+        private static int CompareVersion(List<int> a, List<int> b)
+        {
+            int count = Math.Max(a.Count, b.Count);
+            for (int i = 0; i < count; i++)
+            {
+                int va = i < a.Count ? a[i] : 0;
+                int vb = i < b.Count ? b[i] : 0;
+                if (va != vb) return va < vb ? -1 : 1;
+            }
+            return 0;
+        }
+
+        private static UsagePriceRule PickLatestRule(List<UsagePriceRule> candidates)
+        {
+            UsagePriceRule best = null;
+            List<int> bestVer = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                UsagePriceRule c = candidates[i];
+                List<int> ver = ExtractVersionTuple(c.id);
+                if (best == null)
+                {
+                    best = c;
+                    bestVer = ver;
+                    continue;
+                }
+                int cmp = CompareVersion(ver, bestVer);
+                if (cmp > 0 || (cmp == 0 && (c.inputPerMillion > best.inputPerMillion + 1e-6 || (Math.Abs(c.inputPerMillion - best.inputPerMillion) <= 1e-6 && string.Compare(c.id, best.id, StringComparison.Ordinal) > 0))))
+                {
+                    best = c;
+                    bestVer = ver;
+                }
+            }
+            return best;
+        }
+
+        internal static UsagePriceResolution Resolve(string rawModel, IList<UsagePriceRule> rules)
         {
             IList<UsagePriceRule> list = (rules != null && rules.Count > 0) ? rules : CreateDefaults();
             string key = NormalizeKey(rawModel);
@@ -195,7 +433,7 @@ namespace CodexQuotaOverlay
                 {
                     if (string.Equals(list[i].id, key, StringComparison.OrdinalIgnoreCase))
                     {
-                        return list[i];
+                        return new UsagePriceResolution { Rule = list[i], MatchKind = "exact" };
                     }
                 }
                 UsagePriceRule best = null;
@@ -207,7 +445,7 @@ namespace CodexQuotaOverlay
                         continue;
                     }
                     string rid = r.id.ToLowerInvariant();
-                    if (key == rid || key.StartsWith(rid + "-", StringComparison.Ordinal) || key.StartsWith(rid + ".", StringComparison.Ordinal) || key.StartsWith(rid, StringComparison.Ordinal))
+                    if (key == rid || key.StartsWith(rid + "-", StringComparison.Ordinal) || key.StartsWith(rid + ".", StringComparison.Ordinal) || key.StartsWith(rid + "_", StringComparison.Ordinal))
                     {
                         if (best == null || rid.Length > best.id.Length)
                         {
@@ -215,28 +453,46 @@ namespace CodexQuotaOverlay
                         }
                     }
                 }
-                if (best != null) return best;
+                if (best != null) return new UsagePriceResolution { Rule = best, MatchKind = "prefix" };
 
-                if (key.IndexOf("gemini", StringComparison.Ordinal) >= 0)
+                string family = InferFamily(key);
+                if (!string.IsNullOrEmpty(family))
                 {
-                    string target = key.IndexOf("flash", StringComparison.Ordinal) >= 0 ? "gemini-3.5-flash" : "gemini-4-neon";
-                    UsagePriceRule fam = FindById(list, target);
-                    if (fam != null) return fam;
-                }
-                else if (key.IndexOf("claude", StringComparison.Ordinal) >= 0)
-                {
-                    string target = key.IndexOf("opus", StringComparison.Ordinal) >= 0 ? "claude-opus-4" : (key.IndexOf("haiku", StringComparison.Ordinal) >= 0 ? "claude-haiku-4" : "claude-sonnet-4");
-                    UsagePriceRule fam = FindById(list, target);
-                    if (fam != null) return fam;
-                }
-                else if (key.IndexOf("gpt", StringComparison.Ordinal) >= 0 || key.IndexOf("codex", StringComparison.Ordinal) >= 0 || key.StartsWith("o3", StringComparison.Ordinal))
-                {
-                    UsagePriceRule fam = FindById(list, "gpt-5");
-                    if (fam != null) return fam;
+                    List<UsagePriceRule> famRules = new List<UsagePriceRule>();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        UsagePriceRule r = list[i];
+                        if (string.IsNullOrEmpty(r.id) || string.Equals(r.id, "default", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (InferFamily(r.id.ToLowerInvariant()) == family) famRules.Add(r);
+                    }
+                    string tier = DetectTier(key, family);
+                    if (!string.IsNullOrEmpty(tier))
+                    {
+                        List<UsagePriceRule> tierRules = new List<UsagePriceRule>();
+                        for (int i = 0; i < famRules.Count; i++)
+                        {
+                            if (DetectTier(famRules[i].id.ToLowerInvariant(), family) == tier) tierRules.Add(famRules[i]);
+                        }
+                        UsagePriceRule bestTier = PickLatestRule(tierRules);
+                        if (bestTier != null) return new UsagePriceResolution { Rule = bestTier, MatchKind = "tierFallback" };
+                    }
+                    List<UsagePriceRule> mainRules = new List<UsagePriceRule>();
+                    for (int i = 0; i < famRules.Count; i++)
+                    {
+                        string t = DetectTier(famRules[i].id.ToLowerInvariant(), family);
+                        if (t != "nano" && t != "mini" && t != "luna" && t != "oss" && t != "haiku" && t != "flash-lite") mainRules.Add(famRules[i]);
+                    }
+                    UsagePriceRule bestFam = PickLatestRule(mainRules.Count > 0 ? mainRules : famRules);
+                    if (bestFam != null) return new UsagePriceResolution { Rule = bestFam, MatchKind = "familyFallback" };
                 }
             }
-            UsagePriceRule def = FindById(list, "default");
-            return def ?? CreateDefaults().Last();
+            UsagePriceRule def = FindById(list, "default") ?? CreateDefaults().Last();
+            return new UsagePriceResolution { Rule = def, MatchKind = "defaultFallback" };
+        }
+
+        internal static UsagePriceRule ResolveRule(string rawModel, IList<UsagePriceRule> rules)
+        {
+            return Resolve(rawModel, rules).Rule;
         }
 
         private static UsagePriceRule FindById(IList<UsagePriceRule> list, string id)
@@ -251,25 +507,426 @@ namespace CodexQuotaOverlay
             return null;
         }
 
-        internal static double EstimateCostUSD(string model, int uncachedIn, int cachedIn, int cacheWrite, int output, IList<UsagePriceRule> rules)
+        internal static double EstimateCostUSD(string model, int uncachedIn, int cachedIn, int cacheWrite, int output, IList<UsagePriceRule> rules, string serviceTier = null)
         {
-            UsagePriceRule r = ResolveRule(model, rules);
+            UsagePriceRule r = Resolve(model, rules).Rule;
+            int u = Math.Max(0, uncachedIn);
+            int c = Math.Max(0, cachedIn);
+            int w = Math.Max(0, cacheWrite);
+            int o = Math.Max(0, output);
+            int promptTotal = u + c + w;
+
+            double inMult = 1.0;
+            double outMult = 1.0;
+            if (r.longContextThreshold.HasValue && r.longContextThreshold.Value > 0 && promptTotal > r.longContextThreshold.Value)
+            {
+                inMult *= Math.Max(1.0, r.longContextInputMultiplier ?? 1.0);
+                outMult *= Math.Max(1.0, r.longContextOutputMultiplier ?? 1.0);
+            }
+            if (!string.IsNullOrWhiteSpace(serviceTier))
+            {
+                string st = serviceTier.Trim().ToLowerInvariant();
+                if (st == "priority" || st == "fast")
+                {
+                    inMult *= 2.0;
+                    outMult *= 2.0;
+                }
+            }
+
             double cost = (
-                Math.Max(0, uncachedIn) * Math.Max(0, r.inputPerMillion) +
-                Math.Max(0, cachedIn) * Math.Max(0, r.cachedInputPerMillion) +
-                Math.Max(0, cacheWrite) * Math.Max(0, r.cacheWritePerMillion) +
-                Math.Max(0, output) * Math.Max(0, r.outputPerMillion)
+                u * Math.Max(0, r.inputPerMillion) * inMult +
+                c * Math.Max(0, r.cachedInputPerMillion) * inMult +
+                w * Math.Max(0, r.cacheWritePerMillion) * inMult +
+                o * Math.Max(0, r.outputPerMillion) * outMult
             ) / 1000000.0;
             return (!double.IsNaN(cost) && !double.IsInfinity(cost) && cost >= 0) ? cost : 0;
         }
 
-        internal static double EstimateCacheSavingsUSD(string model, int cachedIn, IList<UsagePriceRule> rules)
+        internal static double EstimateCacheSavingsUSD(string model, int cachedIn, IList<UsagePriceRule> rules, int totalPromptTokens = 0, string serviceTier = null)
         {
             if (cachedIn <= 0) return 0;
-            UsagePriceRule r = ResolveRule(model, rules);
+            UsagePriceRule r = Resolve(model, rules).Rule;
+            double inMult = 1.0;
+            if (r.longContextThreshold.HasValue && r.longContextThreshold.Value > 0 && totalPromptTokens > r.longContextThreshold.Value)
+            {
+                inMult *= Math.Max(1.0, r.longContextInputMultiplier ?? 1.0);
+            }
+            if (!string.IsNullOrWhiteSpace(serviceTier))
+            {
+                string st = serviceTier.Trim().ToLowerInvariant();
+                if (st == "priority" || st == "fast") inMult *= 2.0;
+            }
             double delta = Math.Max(0, r.inputPerMillion - r.cachedInputPerMillion);
-            double saved = cachedIn * delta / 1000000.0;
+            double saved = cachedIn * delta * inMult / 1000000.0;
             return (!double.IsNaN(saved) && !double.IsInfinity(saved) && saved >= 0) ? saved : 0;
+        }
+
+        private static bool IsSanePrice(double v)
+        {
+            return !double.IsNaN(v) && !double.IsInfinity(v) && v >= 0 && v <= 500.0;
+        }
+
+        private static double RoundPrice(double v)
+        {
+            return Math.Round(v, 4);
+        }
+
+        private static bool TryParseDouble(object raw, out double val)
+        {
+            val = 0;
+            if (raw == null || raw is bool) return false;
+            if (raw is double || raw is float || raw is decimal || raw is int || raw is long)
+            {
+                val = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                return !double.IsNaN(val) && !double.IsInfinity(val);
+            }
+            string s = raw as string;
+            if (!string.IsNullOrWhiteSpace(s) && double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+            {
+                return !double.IsNaN(val) && !double.IsInfinity(val);
+            }
+            return false;
+        }
+
+        internal static List<UsagePriceRule> ParseCuratedCatalogJson(string jsonText, out Dictionary<string, string> agyEnums)
+        {
+            agyEnums = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (string.IsNullOrWhiteSpace(jsonText) || jsonText.Length > 4 * 1024 * 1024) return null;
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+                Dictionary<string, object> root = ser.DeserializeObject(jsonText) as Dictionary<string, object>;
+                if (root == null) return null;
+                object rawRulesObj;
+                if (!root.TryGetValue("rules", out rawRulesObj)) return null;
+                object[] arr = rawRulesObj as object[];
+                if (arr == null || arr.Length == 0) return null;
+
+                List<UsagePriceRule> list = new List<UsagePriceRule>();
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    Dictionary<string, object> item = arr[i] as Dictionary<string, object>;
+                    if (item == null) continue;
+                    object v;
+                    string rawId = item.TryGetValue("id", out v) ? (v as string) : null;
+                    string norm = NormalizeKey(rawId);
+                    if (string.IsNullOrEmpty(norm) || string.Equals(norm, "default", StringComparison.OrdinalIgnoreCase) || !seen.Add(norm)) continue;
+                    double inp, cac, cw, outp;
+                    if (!item.TryGetValue("inputPerMillion", out v) || !TryParseDouble(v, out inp)) continue;
+                    if (!item.TryGetValue("outputPerMillion", out v) || !TryParseDouble(v, out outp)) continue;
+                    if (!item.TryGetValue("cachedInputPerMillion", out v) || !TryParseDouble(v, out cac)) cac = RoundPrice(inp * 0.1);
+                    if (!item.TryGetValue("cacheWritePerMillion", out v) || !TryParseDouble(v, out cw)) cw = 0;
+                    if (!IsSanePrice(inp) || !IsSanePrice(cac) || !IsSanePrice(cw) || !IsSanePrice(outp) || (inp <= 0 && outp <= 0)) continue;
+
+                    string dn = item.TryGetValue("displayName", out v) ? (v as string) : null;
+                    string prov = item.TryGetValue("provider", out v) ? (v as string) : null;
+                    int? th = null;
+                    double? inM = null;
+                    double? outM = null;
+                    double tmpD;
+                    if (item.TryGetValue("longContextThreshold", out v) && TryParseDouble(v, out tmpD) && tmpD > 0) th = (int)Math.Round(tmpD);
+                    if (item.TryGetValue("longContextInputMultiplier", out v) && TryParseDouble(v, out tmpD) && tmpD >= 1.0) inM = tmpD;
+                    if (item.TryGetValue("longContextOutputMultiplier", out v) && TryParseDouble(v, out tmpD) && tmpD >= 1.0) outM = tmpD;
+
+                    list.Add(new UsagePriceRule
+                    {
+                        id = norm,
+                        displayName = string.IsNullOrWhiteSpace(dn) ? norm : dn.Trim(),
+                        provider = string.IsNullOrWhiteSpace(prov) ? InferProvider(norm) : prov.Trim(),
+                        inputPerMillion = inp,
+                        cachedInputPerMillion = cac,
+                        cacheWritePerMillion = cw,
+                        outputPerMillion = outp,
+                        isCustom = false,
+                        isUserOverride = false,
+                        source = "remote",
+                        longContextThreshold = th,
+                        longContextInputMultiplier = inM,
+                        longContextOutputMultiplier = outM
+                    });
+                }
+
+                object rawEnumsObj;
+                if (root.TryGetValue("agyModelEnums", out rawEnumsObj))
+                {
+                    Dictionary<string, object> enumDict = rawEnumsObj as Dictionary<string, object>;
+                    if (enumDict != null)
+                    {
+                        foreach (KeyValuePair<string, object> kv in enumDict)
+                        {
+                            int code;
+                            string label = kv.Value as string;
+                            if (int.TryParse(kv.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out code) && code > 0 && !string.IsNullOrWhiteSpace(label) && label.Length <= 80)
+                            {
+                                agyEnums[kv.Key] = label.Trim();
+                            }
+                        }
+                    }
+                }
+                return list.Count > 0 ? list : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static List<UsagePriceRule> ParseOpenRouterModelsJson(string jsonText)
+        {
+            if (string.IsNullOrWhiteSpace(jsonText) || jsonText.Length > 8 * 1024 * 1024) return null;
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                Dictionary<string, object> root = ser.DeserializeObject(jsonText) as Dictionary<string, object>;
+                if (root == null) return null;
+                object dataObj;
+                if (!root.TryGetValue("data", out dataObj)) return null;
+                object[] items = dataObj as object[];
+                if (items == null) return null;
+
+                string[] excluded = new string[] { "-image", "dall-e", "whisper", "tts", "embedding", "audio", "moderation", "realtime", "search-preview", "safeguard", "guard" };
+                List<UsagePriceRule> list = new List<UsagePriceRule>();
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                for (int i = 0; i < items.Length; i++)
+                {
+                    Dictionary<string, object> item = items[i] as Dictionary<string, object>;
+                    if (item == null) continue;
+                    object v;
+                    string fullId = item.TryGetValue("id", out v) ? (v as string) : null;
+                    if (string.IsNullOrWhiteSpace(fullId) || fullId.IndexOf(':') >= 0) continue;
+                    string lowerId = fullId.ToLowerInvariant();
+                    string provider, rawPart;
+                    if (lowerId.StartsWith("openai/", StringComparison.Ordinal)) { provider = "OpenAI"; rawPart = fullId.Substring(7); }
+                    else if (lowerId.StartsWith("anthropic/", StringComparison.Ordinal)) { provider = "Anthropic"; rawPart = fullId.Substring(10); }
+                    else if (lowerId.StartsWith("google/", StringComparison.Ordinal)) { provider = "Google"; rawPart = fullId.Substring(7); }
+                    else continue;
+
+                    string lowerPart = rawPart.ToLowerInvariant();
+                    bool skip = false;
+                    for (int e = 0; e < excluded.Length; e++)
+                    {
+                        if (lowerPart.IndexOf(excluded[e], StringComparison.Ordinal) >= 0) { skip = true; break; }
+                    }
+                    if (skip) continue;
+
+                    string norm = NormalizeKey(rawPart);
+                    if (string.IsNullOrEmpty(norm) || string.Equals(norm, "default", StringComparison.OrdinalIgnoreCase) || !seen.Add(norm)) continue;
+
+                    Dictionary<string, object> pricing = item.TryGetValue("pricing", out v) ? (v as Dictionary<string, object>) : null;
+                    if (pricing == null) continue;
+                    double pTok, cTok;
+                    if (!pricing.TryGetValue("prompt", out v) || !TryParseDouble(v, out pTok)) continue;
+                    if (!pricing.TryGetValue("completion", out v) || !TryParseDouble(v, out cTok)) continue;
+                    double inp = RoundPrice(pTok * 1000000.0);
+                    double outp = RoundPrice(cTok * 1000000.0);
+                    if (!IsSanePrice(inp) || !IsSanePrice(outp) || (inp <= 0 && outp <= 0)) continue;
+
+                    double cac;
+                    double crTok;
+                    if (pricing.TryGetValue("input_cache_read", out v) && TryParseDouble(v, out crTok) && IsSanePrice(RoundPrice(crTok * 1000000.0)))
+                    {
+                        cac = RoundPrice(crTok * 1000000.0);
+                    }
+                    else
+                    {
+                        cac = RoundPrice(inp * 0.1);
+                    }
+
+                    double cw = 0;
+                    double cwTok;
+                    if (provider == "Anthropic" && pricing.TryGetValue("input_cache_write", out v) && TryParseDouble(v, out cwTok))
+                    {
+                        double cwVal = RoundPrice(cwTok * 1000000.0);
+                        if (IsSanePrice(cwVal) && cwVal >= inp * 0.5) cw = cwVal;
+                    }
+
+                    string name = item.TryGetValue("name", out v) ? (v as string) : null;
+                    string display = string.IsNullOrWhiteSpace(name) ? norm : name.Trim();
+                    if (display.StartsWith("OpenAI: ", StringComparison.Ordinal)) display = display.Substring(8);
+                    else if (display.StartsWith("Anthropic: ", StringComparison.Ordinal)) display = display.Substring(11);
+                    else if (display.StartsWith("Google: ", StringComparison.Ordinal)) display = display.Substring(8);
+                    if (string.IsNullOrWhiteSpace(display)) display = norm;
+
+                    bool hasLongCtx = provider == "OpenAI" && (norm.StartsWith("gpt-6", StringComparison.Ordinal) || norm == "gpt-5.4");
+                    list.Add(new UsagePriceRule
+                    {
+                        id = norm,
+                        displayName = display,
+                        provider = provider,
+                        inputPerMillion = inp,
+                        cachedInputPerMillion = cac,
+                        cacheWritePerMillion = cw,
+                        outputPerMillion = outp,
+                        isCustom = false,
+                        isUserOverride = false,
+                        source = "remote",
+                        longContextThreshold = hasLongCtx ? (int?)272000 : null,
+                        longContextInputMultiplier = hasLongCtx ? (double?)2.0 : null,
+                        longContextOutputMultiplier = hasLongCtx ? (double?)1.5 : null
+                    });
+                }
+                return list.Count > 0 ? list : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static List<UsagePriceRule> MergeRemoteCatalogs(IList<UsagePriceRule> curated, IList<UsagePriceRule> openRouter)
+        {
+            Dictionary<string, UsagePriceRule> map = new Dictionary<string, UsagePriceRule>(StringComparer.OrdinalIgnoreCase);
+            List<string> order = new List<string>();
+            if (curated != null)
+            {
+                for (int i = 0; i < curated.Count; i++)
+                {
+                    UsagePriceRule r = curated[i];
+                    if (r == null || string.IsNullOrWhiteSpace(r.id)) continue;
+                    if (!map.ContainsKey(r.id)) order.Add(r.id);
+                    map[r.id] = r.Clone();
+                }
+            }
+            if (openRouter != null)
+            {
+                for (int i = 0; i < openRouter.Count; i++)
+                {
+                    UsagePriceRule r = openRouter[i];
+                    if (r == null || string.IsNullOrWhiteSpace(r.id)) continue;
+                    if (!map.ContainsKey(r.id))
+                    {
+                        order.Add(r.id);
+                        map[r.id] = r.Clone();
+                    }
+                }
+            }
+            List<UsagePriceRule> res = new List<UsagePriceRule>(order.Count);
+            for (int i = 0; i < order.Count; i++) res.Add(map[order[i]]);
+            return res;
+        }
+
+        internal static List<UsagePriceRule> MergeAllLayers(IList<UsagePriceRule> builtin, IList<UsagePriceRule> remote, IList<UsagePriceRule> userOverrides)
+        {
+            Dictionary<string, UsagePriceRule> map = new Dictionary<string, UsagePriceRule>(StringComparer.OrdinalIgnoreCase);
+            List<string> order = new List<string>();
+
+            Action<UsagePriceRule, bool> upsert = delegate(UsagePriceRule item, bool beforeDefault)
+            {
+                if (!map.ContainsKey(item.id))
+                {
+                    if (beforeDefault)
+                    {
+                        int defIdx = order.FindIndex(delegate(string x) { return string.Equals(x, "default", StringComparison.OrdinalIgnoreCase); });
+                        if (defIdx >= 0) order.Insert(defIdx, item.id);
+                        else order.Add(item.id);
+                    }
+                    else
+                    {
+                        order.Add(item.id);
+                    }
+                }
+                map[item.id] = item;
+            };
+
+            IList<UsagePriceRule> defs = builtin ?? CreateDefaults();
+            for (int i = 0; i < defs.Count; i++)
+            {
+                UsagePriceRule r = defs[i].Clone();
+                r.source = "builtin";
+                r.isUserOverride = false;
+                upsert(r, false);
+            }
+
+            if (remote != null)
+            {
+                for (int i = 0; i < remote.Count; i++)
+                {
+                    UsagePriceRule raw = remote[i];
+                    if (raw == null || string.IsNullOrWhiteSpace(raw.id) || string.Equals(raw.id, "default", StringComparison.OrdinalIgnoreCase)) continue;
+                    UsagePriceRule r = raw.Clone();
+                    r.isCustom = false;
+                    r.isUserOverride = false;
+                    r.source = "remote";
+                    UsagePriceRule existing;
+                    if (map.TryGetValue(r.id, out existing))
+                    {
+                        if (!r.longContextThreshold.HasValue)
+                        {
+                            r.longContextThreshold = existing.longContextThreshold;
+                            r.longContextInputMultiplier = existing.longContextInputMultiplier;
+                            r.longContextOutputMultiplier = existing.longContextOutputMultiplier;
+                        }
+                        r.displayName = existing.displayName;
+                    }
+                    upsert(r, true);
+                }
+            }
+
+            if (userOverrides != null)
+            {
+                for (int i = 0; i < userOverrides.Count; i++)
+                {
+                    UsagePriceRule raw = userOverrides[i];
+                    if (raw == null || string.IsNullOrWhiteSpace(raw.id)) continue;
+                    UsagePriceRule r = raw.Clone();
+                    UsagePriceRule baseRule;
+                    if (map.TryGetValue(r.id, out baseRule) && !r.isCustom)
+                    {
+                        r.isUserOverride = true;
+                        if (!r.longContextThreshold.HasValue)
+                        {
+                            r.longContextThreshold = baseRule.longContextThreshold;
+                            r.longContextInputMultiplier = baseRule.longContextInputMultiplier;
+                            r.longContextOutputMultiplier = baseRule.longContextOutputMultiplier;
+                        }
+                    }
+                    else if (r.isCustom)
+                    {
+                        r.source = "custom";
+                    }
+                    upsert(r, !string.Equals(r.id, "default", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            List<UsagePriceRule> res = new List<UsagePriceRule>(order.Count);
+            for (int i = 0; i < order.Count; i++) res.Add(map[order[i]]);
+            return res;
+        }
+
+        internal static List<UsagePriceRule> ExtractUserOverrides(IList<UsagePriceRule> saved, IList<UsagePriceRule> currentDefaults)
+        {
+            List<UsagePriceRule> overrides = new List<UsagePriceRule>();
+            if (saved == null || saved.Count == 0) return overrides;
+            Dictionary<string, UsagePriceRule> defById = new Dictionary<string, UsagePriceRule>(StringComparer.OrdinalIgnoreCase);
+            IList<UsagePriceRule> defs = currentDefaults ?? CreateDefaults();
+            for (int i = 0; i < defs.Count; i++) defById[defs[i].id] = defs[i];
+
+            for (int i = 0; i < saved.Count; i++)
+            {
+                UsagePriceRule r = saved[i];
+                if (r == null || string.IsNullOrWhiteSpace(r.id)) continue;
+                if (r.isCustom || r.isUserOverride)
+                {
+                    overrides.Add(r.Clone());
+                    continue;
+                }
+                double[] legacy;
+                if (LegacyBuiltinSignatures.TryGetValue(r.id, out legacy) && r.MatchesPrices(legacy[0], legacy[1], legacy[2], legacy[3]))
+                {
+                    continue;
+                }
+                UsagePriceRule cur;
+                if (defById.TryGetValue(r.id, out cur) && r.MatchesPrices(cur.inputPerMillion, cur.cachedInputPerMillion, cur.cacheWritePerMillion, cur.outputPerMillion))
+                {
+                    continue;
+                }
+                UsagePriceRule migrated = r.Clone();
+                migrated.isUserOverride = true;
+                overrides.Add(migrated);
+            }
+            return overrides;
         }
     }
 
@@ -326,6 +983,7 @@ namespace CodexQuotaOverlay
             if (string.IsNullOrWhiteSpace(raw)) return null;
             string s = raw.Trim().ToLowerInvariant();
             if (s == "pro") return "ChatGPT Pro";
+            if (s == "prolite" || s == "pro_lite" || s == "pro-lite") return "ChatGPT Pro Lite";
             if (s == "plus") return "ChatGPT Plus";
             if (s == "team" || s == "business") return "ChatGPT Team";
             if (s == "enterprise") return "ChatGPT Enterprise";
@@ -381,6 +1039,7 @@ namespace CodexQuotaOverlay
         private readonly Dictionary<string, ParsedFile> fileCache = new Dictionary<string, ParsedFile>(StringComparer.OrdinalIgnoreCase);
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
         private List<UsagePriceRule> rules;
+        private UsageRemotePricingCache remoteCache;
         private List<UsageQuotaHistoryPoint> quotaHistory = new List<UsageQuotaHistoryPoint>();
         private bool historyLoaded;
         private string codexLogStamp = "";
@@ -398,10 +1057,12 @@ namespace CodexQuotaOverlay
             this.storageDirectory = string.IsNullOrWhiteSpace(storageDirectory)
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexQuotaOverlay")
                 : storageDirectory;
+            this.remoteCache = LoadRemoteCache();
             this.rules = LoadPricingRules();
         }
 
         private string PricingFilePath { get { return Path.Combine(storageDirectory, "usage-pricing.json"); } }
+        private string RemotePricingFilePath { get { return Path.Combine(storageDirectory, "usage-pricing-remote.json"); } }
         private string HistoryFilePath { get { return Path.Combine(storageDirectory, "quota-history.jsonl"); } }
 
         internal List<UsagePriceRule> GetPricingRules()
@@ -436,6 +1097,7 @@ namespace CodexQuotaOverlay
                     existing.cachedInputPerMillion = Math.Max(0, rule.cachedInputPerMillion);
                     existing.cacheWritePerMillion = Math.Max(0, rule.cacheWritePerMillion);
                     existing.outputPerMillion = Math.Max(0, rule.outputPerMillion);
+                    if (!existing.isCustom) existing.isUserOverride = true;
                 }
                 else
                 {
@@ -443,15 +1105,18 @@ namespace CodexQuotaOverlay
                     {
                         id = normId,
                         displayName = string.IsNullOrWhiteSpace(rule.displayName) ? normId : rule.displayName.Trim(),
-                        provider = string.IsNullOrWhiteSpace(rule.provider) ? "自定义" : rule.provider.Trim(),
+                        provider = string.IsNullOrWhiteSpace(rule.provider) ? UsagePricingCatalog.InferProvider(normId) : rule.provider.Trim(),
                         inputPerMillion = Math.Max(0, rule.inputPerMillion),
                         cachedInputPerMillion = Math.Max(0, rule.cachedInputPerMillion),
                         cacheWritePerMillion = Math.Max(0, rule.cacheWritePerMillion),
                         outputPerMillion = Math.Max(0, rule.outputPerMillion),
-                        isCustom = true
+                        isCustom = true,
+                        isUserOverride = false,
+                        source = "custom"
                     });
                 }
                 SavePricingRulesLocked();
+                rules = LoadPricingRulesLocked();
             }
         }
 
@@ -462,6 +1127,19 @@ namespace CodexQuotaOverlay
             {
                 rules.RemoveAll(delegate(UsagePriceRule r) { return r.isCustom && string.Equals(r.id, id, StringComparison.OrdinalIgnoreCase); });
                 SavePricingRulesLocked();
+                rules = LoadPricingRulesLocked();
+            }
+        }
+
+        internal void RevertUserOverride(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return;
+            lock (syncLock)
+            {
+                List<UsagePriceRule> overrides = LoadUserOverridesLocked();
+                overrides.RemoveAll(delegate(UsagePriceRule r) { return string.Equals(r.id, id, StringComparison.OrdinalIgnoreCase); });
+                WriteOverridesLocked(overrides);
+                rules = LoadPricingRulesLocked();
             }
         }
 
@@ -469,12 +1147,176 @@ namespace CodexQuotaOverlay
         {
             lock (syncLock)
             {
-                rules = UsagePricingCatalog.CreateDefaults();
-                SavePricingRulesLocked();
+                WriteOverridesLocked(new List<UsagePriceRule>());
+                rules = LoadPricingRulesLocked();
             }
         }
 
-        private List<UsagePriceRule> LoadPricingRules()
+        internal bool HasUncataloguedModels()
+        {
+            lock (syncLock)
+            {
+                for (int i = 0; i < lastRequests.Count; i++)
+                {
+                    string m = lastRequests[i].ModelName;
+                    if (UsagePricingCatalog.IsGenericPlaceholderModel(m)) continue;
+                    if (UsagePricingCatalog.Resolve(m, rules).IsFallback) return true;
+                }
+                return false;
+            }
+        }
+
+        /// 纯只读 GET 拉取公开价目目录（HaloDock 仓内目录 + OpenRouter 公开接口），绝不上传本地日志或凭据。
+        internal bool SyncPublicPricingCatalog(out string statusMessage, out int syncedRuleCount, out string[] syncedSources)
+        {
+            statusMessage = "";
+            syncedRuleCount = 0;
+            syncedSources = new string[0];
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            }
+            catch
+            {
+            }
+
+            List<UsagePriceRule> curated = null;
+            Dictionary<string, string> agyEnums = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<UsagePriceRule> openRouter = null;
+            List<string> sources = new List<string>();
+            List<string> errors = new List<string>();
+
+            string curatedJson, curatedErr;
+            if (TryHttpGetText(UsagePricingCatalog.CuratedCatalogUrl, 10000, out curatedJson, out curatedErr))
+            {
+                Dictionary<string, string> parsedEnums;
+                curated = UsagePricingCatalog.ParseCuratedCatalogJson(curatedJson, out parsedEnums);
+                if (curated != null && curated.Count > 0)
+                {
+                    agyEnums = parsedEnums;
+                    sources.Add("HaloDock 公开价目");
+                }
+                else
+                {
+                    errors.Add("HaloDock 目录解析失败");
+                }
+            }
+            else if (!string.IsNullOrEmpty(curatedErr))
+            {
+                errors.Add("HaloDock: " + curatedErr);
+            }
+
+            string orJson, orErr;
+            if (TryHttpGetText(UsagePricingCatalog.OpenRouterModelsUrl, 12000, out orJson, out orErr))
+            {
+                openRouter = UsagePricingCatalog.ParseOpenRouterModelsJson(orJson);
+                if (openRouter != null && openRouter.Count > 0)
+                {
+                    sources.Add("OpenRouter 公开目录");
+                }
+                else
+                {
+                    errors.Add("OpenRouter 目录解析失败");
+                }
+            }
+            else if (!string.IsNullOrEmpty(orErr))
+            {
+                errors.Add("OpenRouter: " + orErr);
+            }
+
+            List<UsagePriceRule> mergedRemote = UsagePricingCatalog.MergeRemoteCatalogs(curated, openRouter);
+            if (mergedRemote == null || mergedRemote.Count == 0)
+            {
+                statusMessage = errors.Count > 0 ? errors[0] : "无法连接公开价目源，已继续使用本地价目";
+                return false;
+            }
+
+            UsageRemotePricingCache nextCache = new UsageRemotePricingCache
+            {
+                syncedAtMs = ToUnixMs(DateTimeOffset.UtcNow),
+                sources = sources.ToArray(),
+                rules = mergedRemote,
+                agyModelEnums = agyEnums
+            };
+            lock (syncLock)
+            {
+                remoteCache = nextCache;
+                SaveRemoteCacheLocked(nextCache);
+                rules = LoadPricingRulesLocked();
+            }
+            syncedRuleCount = mergedRemote.Count;
+            syncedSources = nextCache.sources;
+            statusMessage = "已同步 " + syncedRuleCount.ToString(CultureInfo.InvariantCulture) + " 条公开单价（" + string.Join(" + ", syncedSources) + "）";
+            return true;
+        }
+
+        private static bool TryHttpGetText(string url, int timeoutMs, out string body, out string error)
+        {
+            body = null;
+            error = null;
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "GET";
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.UserAgent = "HaloDock/pricing-sync";
+                req.Accept = "application/json";
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    int code = (int)resp.StatusCode;
+                    if (code < 200 || code >= 300)
+                    {
+                        error = "HTTP " + code.ToString(CultureInfo.InvariantCulture);
+                        return false;
+                    }
+                    using (Stream stream = resp.GetResponseStream())
+                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        body = reader.ReadToEnd();
+                        return !string.IsNullOrEmpty(body);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        private UsageRemotePricingCache LoadRemoteCache()
+        {
+            try
+            {
+                if (File.Exists(RemotePricingFilePath))
+                {
+                    return json.Deserialize<UsageRemotePricingCache>(File.ReadAllText(RemotePricingFilePath, Encoding.UTF8));
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        private void SaveRemoteCacheLocked(UsageRemotePricingCache cache)
+        {
+            try
+            {
+                Directory.CreateDirectory(storageDirectory);
+                string tmp = RemotePricingFilePath + ".tmp";
+                File.WriteAllText(tmp, json.Serialize(cache), new UTF8Encoding(false));
+                if (File.Exists(RemotePricingFilePath)) File.Replace(tmp, RemotePricingFilePath, null);
+                else File.Move(tmp, RemotePricingFilePath);
+            }
+            catch
+            {
+            }
+        }
+
+        private List<UsagePriceRule> LoadUserOverridesLocked()
         {
             try
             {
@@ -483,37 +1325,74 @@ namespace CodexQuotaOverlay
                     List<UsagePriceRule> saved = json.Deserialize<List<UsagePriceRule>>(File.ReadAllText(PricingFilePath, Encoding.UTF8));
                     if (saved != null && saved.Count > 0)
                     {
-                        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        List<UsagePriceRule> merged = new List<UsagePriceRule>();
-                        for (int i = 0; i < saved.Count; i++)
-                        {
-                            if (saved[i] != null && !string.IsNullOrWhiteSpace(saved[i].id) && seen.Add(saved[i].id))
-                            {
-                                merged.Add(saved[i]);
-                            }
-                        }
-                        List<UsagePriceRule> defs = UsagePricingCatalog.CreateDefaults();
-                        for (int i = 0; i < defs.Count; i++)
-                        {
-                            if (seen.Add(defs[i].id)) merged.Add(defs[i]);
-                        }
-                        return merged;
+                        return UsagePricingCatalog.ExtractUserOverrides(saved, UsagePricingCatalog.CreateDefaults());
                     }
                 }
             }
             catch
             {
             }
-            return UsagePricingCatalog.CreateDefaults();
+            return new List<UsagePriceRule>();
+        }
+
+        private List<UsagePriceRule> LoadPricingRules()
+        {
+            lock (syncLock)
+            {
+                return LoadPricingRulesLocked();
+            }
+        }
+
+        private List<UsagePriceRule> LoadPricingRulesLocked()
+        {
+            IList<UsagePriceRule> remoteRules = (remoteCache != null && remoteCache.rules != null) ? remoteCache.rules : null;
+            List<UsagePriceRule> userOverrides = LoadUserOverridesLocked();
+            return UsagePricingCatalog.MergeAllLayers(UsagePricingCatalog.CreateDefaults(), remoteRules, userOverrides);
         }
 
         private void SavePricingRulesLocked()
+        {
+            IList<UsagePriceRule> remoteRules = (remoteCache != null && remoteCache.rules != null) ? remoteCache.rules : null;
+            List<UsagePriceRule> baseRules = UsagePricingCatalog.MergeAllLayers(UsagePricingCatalog.CreateDefaults(), remoteRules, null);
+            Dictionary<string, UsagePriceRule> baseById = new Dictionary<string, UsagePriceRule>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < baseRules.Count; i++) baseById[baseRules[i].id] = baseRules[i];
+
+            List<UsagePriceRule> overrides = new List<UsagePriceRule>();
+            for (int i = 0; i < rules.Count; i++)
+            {
+                UsagePriceRule r = rules[i];
+                if (r == null || string.IsNullOrWhiteSpace(r.id)) continue;
+                if (r.isCustom)
+                {
+                    UsagePriceRule item = r.Clone();
+                    item.source = "custom";
+                    overrides.Add(item);
+                }
+                else if (r.isUserOverride)
+                {
+                    overrides.Add(r.Clone());
+                }
+                else
+                {
+                    UsagePriceRule baseRule;
+                    if (baseById.TryGetValue(r.id, out baseRule) && !r.MatchesPrices(baseRule.inputPerMillion, baseRule.cachedInputPerMillion, baseRule.cacheWritePerMillion, baseRule.outputPerMillion))
+                    {
+                        UsagePriceRule edited = r.Clone();
+                        edited.isUserOverride = true;
+                        overrides.Add(edited);
+                    }
+                }
+            }
+            WriteOverridesLocked(overrides);
+        }
+
+        private void WriteOverridesLocked(List<UsagePriceRule> overrides)
         {
             try
             {
                 Directory.CreateDirectory(storageDirectory);
                 string tmp = PricingFilePath + ".tmp";
-                File.WriteAllText(tmp, json.Serialize(rules), new UTF8Encoding(false));
+                File.WriteAllText(tmp, json.Serialize(overrides), new UTF8Encoding(false));
                 if (File.Exists(PricingFilePath)) File.Replace(tmp, PricingFilePath, null);
                 else File.Move(tmp, PricingFilePath);
             }
@@ -682,6 +1561,7 @@ namespace CodexQuotaOverlay
             List<UsagePriceRule> activeRules;
             List<UsageQuotaHistoryPoint> history;
             DateTimeOffset? updatedAt;
+            UsageRemotePricingCache remoteSnap;
 
             lock (syncLock)
             {
@@ -692,6 +1572,7 @@ namespace CodexQuotaOverlay
                 activeRules = rules.Select(delegate(UsagePriceRule r) { return r.Clone(); }).ToList();
                 history = new List<UsageQuotaHistoryPoint>(quotaHistory);
                 updatedAt = lastUpdatedAtUtc;
+                remoteSnap = remoteCache;
             }
 
             List<object> appSummaries = new List<object>();
@@ -728,6 +1609,7 @@ namespace CodexQuotaOverlay
                         long wTokens = 0;
                         double wCost = 0;
                         int wCount = 0;
+                        HashSet<string> wFallbacks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         if (hasLocal && !isFullUnticking)
                         {
                             for (int k = 0; k < appReqs.Count; k++)
@@ -736,8 +1618,12 @@ namespace CodexQuotaOverlay
                                 if (r.TimestampMs < winStartMs || r.TimestampMs > nowMs + 60000L) continue;
                                 if (!MatchesModelGroup(r.ModelName, group)) continue;
                                 wTokens += r.TotalTokens;
-                                wCost += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules);
+                                wCost += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
                                 wCount++;
+                                if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                                {
+                                    wFallbacks.Add(r.ModelName);
+                                }
                             }
                         }
                         string friendlyTitle = FriendlyWindowTitle(win.Label, durMs, group);
@@ -784,6 +1670,7 @@ namespace CodexQuotaOverlay
                         row["requestCount"] = wCount;
                         row["hasLocalTokenData"] = hasLocal;
                         row["isUnthrottledCompanion"] = false;
+                        row["fallbackModels"] = wFallbacks.OrderBy(delegate(string x) { return x; }, StringComparer.OrdinalIgnoreCase).ToArray();
                         winAttrs.Add(row);
                     }
                     // 同模型组内周限额在左、5 小时限额在右
@@ -799,13 +1686,18 @@ namespace CodexQuotaOverlay
                     {
                         long start5h = nowMs - 5L * 3600L * 1000L;
                         long t5 = 0; double c5 = 0; int cnt5 = 0;
+                        HashSet<string> fb5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         for (int k = 0; k < appReqs.Count; k++)
                         {
                             UsageRequestRecord r = appReqs[k];
                             if (r.TimestampMs < start5h || r.TimestampMs > nowMs + 60000L) continue;
                             t5 += r.TotalTokens;
-                            c5 += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules);
+                            c5 += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
                             cnt5++;
+                            if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                            {
+                                fb5.Add(r.ModelName);
+                            }
                         }
                         var comp = new Dictionary<string, object>();
                         comp["id"] = "codex:companion-5h";
@@ -826,6 +1718,7 @@ namespace CodexQuotaOverlay
                         comp["requestCount"] = cnt5;
                         comp["hasLocalTokenData"] = hasLocal;
                         comp["isUnthrottledCompanion"] = true;
+                        comp["fallbackModels"] = fb5.OrderBy(delegate(string x) { return x; }, StringComparer.OrdinalIgnoreCase).ToArray();
                         winAttrs.Add(comp);
                     }
                 }
@@ -855,14 +1748,50 @@ namespace CodexQuotaOverlay
                 });
             }
 
+            // 汇总本机日志中尚未收录精确单价的模型
+            Dictionary<string, Dictionary<string, object>> uncatMap = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < reqs.Count; i++)
+            {
+                UsageRequestRecord r = reqs[i];
+                if (UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName)) continue;
+                string norm = UsagePricingCatalog.NormalizeKey(r.ModelName);
+                if (string.IsNullOrEmpty(norm)) continue;
+                UsagePriceResolution res = UsagePricingCatalog.Resolve(r.ModelName, activeRules);
+                if (!res.IsFallback) continue;
+                Dictionary<string, object> acc;
+                if (!uncatMap.TryGetValue(norm, out acc))
+                {
+                    acc = new Dictionary<string, object>();
+                    acc["id"] = norm;
+                    acc["rawModelName"] = r.ModelName;
+                    acc["appId"] = r.AppId;
+                    acc["inferredProvider"] = UsagePricingCatalog.InferProvider(norm);
+                    acc["requestCount"] = 0;
+                    acc["totalTokens"] = 0L;
+                    acc["matchKind"] = res.MatchKind;
+                    acc["fallbackRule"] = res.Rule;
+                    uncatMap[norm] = acc;
+                }
+                acc["requestCount"] = (int)acc["requestCount"] + 1;
+                acc["totalTokens"] = (long)acc["totalTokens"] + r.TotalTokens;
+            }
+            List<Dictionary<string, object>> uncatList = uncatMap.Values.ToList();
+            uncatList.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                int cmp = ((long)b["totalTokens"]).CompareTo((long)a["totalTokens"]);
+                return cmp != 0 ? cmp : string.Compare((string)a["id"], (string)b["id"], StringComparison.OrdinalIgnoreCase);
+            });
+
             // 输出最多 3000 条请求事件（前端支持按应用/时间/搜索实时筛选）与 300 条错误事件
             List<object> reqDtos = new List<object>();
             int reqLimit = Math.Min(reqs.Count, 3000);
             for (int i = 0; i < reqLimit; i++)
             {
                 UsageRequestRecord r = reqs[i];
-                double cost = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules);
-                double saved = UsagePricingCatalog.EstimateCacheSavingsUSD(r.ModelName, r.CachedInputTokens, activeRules);
+                UsagePriceResolution res = UsagePricingCatalog.Resolve(r.ModelName, activeRules);
+                bool isGeneric = UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName);
+                double cost = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
+                double saved = UsagePricingCatalog.EstimateCacheSavingsUSD(r.ModelName, r.CachedInputTokens, activeRules, r.TotalInputTokens, r.ServiceTier);
                 reqDtos.Add(new
                 {
                     id = r.Id,
@@ -880,6 +1809,8 @@ namespace CodexQuotaOverlay
                     tokensPerSecond = r.TokensPerSecond.HasValue ? (object)Math.Round(r.TokensPerSecond.Value, 1) : null,
                     estimatedCostUSD = Math.Round(cost, 6),
                     cacheSavingsUSD = Math.Round(saved, 6),
+                    matchKind = isGeneric ? "exact" : res.MatchKind,
+                    matchedRuleName = res.Rule.displayName,
                     status = r.Status,
                     retries = r.Retries,
                     errorSummary = r.ErrorSummary
@@ -910,7 +1841,11 @@ namespace CodexQuotaOverlay
                 appSummaries = appSummaries.ToArray(),
                 requests = reqDtos.ToArray(),
                 errors = errDtos.ToArray(),
-                pricingRules = activeRules.ToArray()
+                pricingRules = activeRules.ToArray(),
+                uncataloguedModels = uncatList.ToArray(),
+                remoteSyncedAtMs = (remoteSnap != null && remoteSnap.syncedAtMs > 0) ? (object)remoteSnap.syncedAtMs : null,
+                remoteRuleCount = (remoteSnap != null && remoteSnap.rules != null) ? remoteSnap.rules.Count : 0,
+                remoteSources = (remoteSnap != null && remoteSnap.sources != null) ? remoteSnap.sources : new string[0]
             };
         }
 
@@ -946,6 +1881,7 @@ namespace CodexQuotaOverlay
             List<UsageErrorRecord> errors = new List<UsageErrorRecord>();
             string detectedPlan = null;
             string currentModel = "codex";
+            string currentServiceTier = null;
             string projectLabel = null;
             long? stepStartMs = null;
             bool sawTokenUsageRecord = false;
@@ -991,7 +1927,19 @@ namespace CodexQuotaOverlay
                     if (payload != null)
                     {
                         string m = Str(payload, "model");
+                        if (string.IsNullOrEmpty(m))
+                        {
+                            Dictionary<string, object> cm = Dict(payload, "collaboration_mode");
+                            Dictionary<string, object> settings = cm != null ? Dict(cm, "settings") : null;
+                            if (settings != null) m = Str(settings, "model");
+                        }
                         if (!string.IsNullOrEmpty(m)) currentModel = m;
+                        string tier = Str(payload, "service_tier");
+                        if (tier != null)
+                        {
+                            string normTier = tier.Trim().ToLowerInvariant();
+                            currentServiceTier = (normTier.Length == 0 || normTier == "default") ? null : normTier;
+                        }
                         if (projectLabel == null) projectLabel = UsageBillingSanitizer.ProjectBasename(Str(payload, "cwd"));
                     }
                     if (tsMs.HasValue) stepStartMs = tsMs;
@@ -1026,7 +1974,8 @@ namespace CodexQuotaOverlay
                                 ReasoningTokens = reas,
                                 DurationSeconds = dur,
                                 TokensPerSecond = tps,
-                                Status = "success"
+                                Status = "success",
+                                ServiceTier = currentServiceTier
                             });
                         }
                     }
@@ -1085,7 +2034,8 @@ namespace CodexQuotaOverlay
                                             ReasoningTokens = reas,
                                             DurationSeconds = dur,
                                             TokensPerSecond = tps,
-                                            Status = "success"
+                                            Status = "success",
+                                            ServiceTier = currentServiceTier
                                         });
                                     }
                                 }
@@ -1644,13 +2594,49 @@ namespace CodexQuotaOverlay
                 throw new Exception("UsageBillingEngine Codex 去重/解析自测失败");
             }
 
-            // 2. 验证模型定价匹配与费用估算
+            // 2. 验证模型定价匹配、新模型同档位降级、长上下文/Fast 倍率与三层合并
             List<UsagePriceRule> defaults = UsagePricingCatalog.CreateDefaults();
             double cost = UsagePricingCatalog.EstimateCostUSD("gpt-6.2-astra", 20000, 10000, 0, 500, defaults);
-            double expected = (20000 * 2.50 + 10000 * 0.25 + 500 * 15.0) / 1000000.0;
+            double expected = (20000 * 8.00 + 10000 * 0.40 + 500 * 40.0) / 1000000.0;
             if (Math.Abs(cost - expected) > 0.000001)
             {
-                throw new Exception("UsageBillingEngine 费用计算自测失败");
+                throw new Exception("UsageBillingEngine gpt-6.2-astra 费用计算自测失败");
+            }
+            UsagePriceResolution r63 = UsagePricingCatalog.Resolve("gpt-6.3-astra", defaults);
+            if (r63.MatchKind != "exact" || Math.Abs(r63.Rule.inputPerMillion - 8.00) > 1e-6)
+            {
+                throw new Exception("UsageBillingEngine gpt-6.3-astra 精确匹配自测失败");
+            }
+            UsagePriceResolution rFuture = UsagePricingCatalog.Resolve("gpt-6.4-astra", defaults);
+            if (rFuture.MatchKind != "tierFallback" || rFuture.Rule.id != "gpt-6.3-astra")
+            {
+                throw new Exception("UsageBillingEngine 未来模型同档位最新代降级自测失败");
+            }
+            double longCtxCost = UsagePricingCatalog.EstimateCostUSD("gpt-6.3-astra", 100000, 200000, 0, 1000, defaults);
+            double longCtxExp = (100000 * 16.00 + 200000 * 0.80 + 1000 * 60.0) / 1000000.0;
+            if (Math.Abs(longCtxCost - longCtxExp) > 0.000001)
+            {
+                throw new Exception("UsageBillingEngine 长上下文阶梯价自测失败");
+            }
+            if (UsageBillingSanitizer.FormatCodexPlan("prolite") != "ChatGPT Pro Lite")
+            {
+                throw new Exception("UsageBillingEngine prolite 计划名格式化自测失败");
+            }
+            string sampleOR = "{\"data\":[{\"id\":\"openai/gpt-6.4-astra\",\"name\":\"OpenAI: GPT-6.4 Astra\",\"pricing\":{\"prompt\":\"0.000009\",\"completion\":\"0.000045\",\"input_cache_read\":\"0.00000045\"}},{\"id\":\"openai/gpt-6.4-astra:batch\",\"name\":\"Batch\",\"pricing\":{\"prompt\":\"0.000004\",\"completion\":\"0.00002\"}}]}";
+            List<UsagePriceRule> parsedOR = UsagePricingCatalog.ParseOpenRouterModelsJson(sampleOR);
+            if (parsedOR == null || parsedOR.Count != 1 || parsedOR[0].id != "gpt-6.4-astra" || Math.Abs(parsedOR[0].inputPerMillion - 9.0) > 1e-6)
+            {
+                throw new Exception("UsageBillingEngine OpenRouter 公开价目解析自测失败");
+            }
+            List<UsagePriceRule> legacySaved = new List<UsagePriceRule>
+            {
+                new UsagePriceRule { id = "gpt-5.4", displayName = "GPT-5.4", provider = "OpenAI", inputPerMillion = 2.00, cachedInputPerMillion = 0.20, cacheWritePerMillion = 0, outputPerMillion = 14.00, isCustom = false },
+                new UsagePriceRule { id = "gpt-5", displayName = "GPT-5", provider = "OpenAI", inputPerMillion = 3.33, cachedInputPerMillion = 0.33, cacheWritePerMillion = 0, outputPerMillion = 11.00, isCustom = false }
+            };
+            List<UsagePriceRule> extracted = UsagePricingCatalog.ExtractUserOverrides(legacySaved, defaults);
+            if (extracted.Count != 1 || extracted[0].id != "gpt-5" || !extracted[0].isUserOverride)
+            {
+                throw new Exception("UsageBillingEngine 旧版 usage-pricing.json 迁移自测失败");
             }
 
             // 3. 验证 Claude 本地 JSONL 去重

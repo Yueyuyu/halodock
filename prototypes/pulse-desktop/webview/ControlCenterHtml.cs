@@ -534,7 +534,7 @@ namespace CodexCompanion.PulseWebPreview {
     else if (state.usageTab === 'quota') html += renderUsageQuota(summaries);
     else if (state.usageTab === 'requests') html += renderUsageRequests(reqs);
     else if (state.usageTab === 'errors') html += renderUsageErrors(errs);
-    else html += renderUsagePricing(u.pricingRules || []);
+    else html += renderUsagePricing(u);
     return html;
   }
 
@@ -613,7 +613,7 @@ namespace CodexCompanion.PulseWebPreview {
     reqs.forEach(function(r){
       var key = r.appId + '::' + (r.modelName || '未知模型');
       if (!mMap[key]) {
-        mMap[key] = { appId:r.appId, model:r.modelName || '未知模型', cnt:0, unc:0, cac:0, out:0, tok:0, cost:0 };
+        mMap[key] = { appId:r.appId, model:r.modelName || '未知模型', cnt:0, unc:0, cac:0, out:0, tok:0, cost:0, matchKind:r.matchKind || 'exact', matchedRuleName:r.matchedRuleName || '' };
         mList.push(mMap[key]);
       }
       var m = mMap[key];
@@ -627,7 +627,9 @@ namespace CodexCompanion.PulseWebPreview {
       html += '<div style=""display:flex;flex-direction:column;gap:6px"">';
       mList.slice(0, 20).forEach(function(m){
         var hit = (m.unc + m.cac) > 0 ? Math.round(m.cac * 100 / (m.unc + m.cac)) + '%' : '—';
-        html += '<div class=""row-card""><div class=""row-left""><div style=""min-width:0""><div class=""row-title"">' + esc(m.model) + ' <span class=""pill"">' + esc(APP_NAMES[m.appId] || m.appId) + '</span></div><div class=""row-meta mono""><span>' + m.cnt + ' 次请求</span><span>输入 ' + fmtTok(m.unc) + '</span><span>缓存 ' + fmtTok(m.cac) + '</span><span>输出 ' + fmtTok(m.out) + '</span><span>命中 ' + hit + '</span></div></div></div><div style=""text-align:right"" class=""mono""><div style=""font-weight:700;color:var(--green)"">' + fmtUsd(m.cost) + '</div><div style=""font-size:11px;color:var(--ink-2)"">' + fmtTok(m.tok) + ' tok</div></div></div>';
+        var isFb = m.matchKind && m.matchKind !== 'exact' && m.matchKind !== 'prefix';
+        var fbTag = m.matchKind === 'tierFallback' ? '同档估算' : (m.matchKind === 'familyFallback' ? '同系估算' : '兜底估算');
+        html += '<div class=""row-card""><div class=""row-left""><div style=""min-width:0""><div class=""row-title"">' + esc(m.model) + ' <span class=""pill"">' + esc(APP_NAMES[m.appId] || m.appId) + '</span>' + (isFb ? ' <span class=""pill amber"">' + esc(fbTag + (m.matchedRuleName ? ' · ' + m.matchedRuleName : '')) + '</span>' : '') + '</div><div class=""row-meta mono""><span>' + m.cnt + ' 次请求</span><span>输入 ' + fmtTok(m.unc) + '</span><span>缓存 ' + fmtTok(m.cac) + '</span><span>输出 ' + fmtTok(m.out) + '</span><span>命中 ' + hit + '</span></div></div></div><div style=""text-align:right"" class=""mono""><div style=""font-weight:700;color:var(--green)"">' + fmtUsd(m.cost) + '</div><div style=""font-size:11px;color:var(--ink-2)"">' + fmtTok(m.tok) + ' tok</div></div></div>';
       });
       html += '</div>';
     }
@@ -678,10 +680,13 @@ namespace CodexCompanion.PulseWebPreview {
             var isFull = !isComp && pct >= 99.95 && !w.resetsAtMs;
             var barColor = isComp ? 'var(--blue)' : (pct <= 5 ? 'var(--red)' : (pct <= 20 ? 'var(--amber)' : 'var(--blue)'));
             var hasEst = !isComp && w.estimatedFullTokens != null && w.estimatedFullCostUSD != null;
+            var fbModels = Array.isArray(w.fallbackModels) ? w.fallbackModels : [];
+            var hasFb = fbModels.length > 0;
             var estTip = hasEst
-              ? ('按本周期已用 ' + usedPct.toFixed(1) + '%（' + fmtTok(w.totalTokens) + ' / ' + fmtUsd(w.estimatedCostUSD) + '）反推 100% 满额：约 ' + fmtTok(w.estimatedFullTokens) + ' Token / ' + fmtUsd(w.estimatedFullCostUSD) + (w.estimatedRemainingCostUSD != null ? '；按当前剩余约 ' + fmtTok(w.estimatedRemainingTokens) + ' / ' + fmtUsd(w.estimatedRemainingCostUSD) : ''))
+              ? ('按本周期已用 ' + usedPct.toFixed(1) + '%（' + fmtTok(w.totalTokens) + ' / ' + fmtUsd(w.estimatedCostUSD) + '）反推 100% 满额：约 ' + fmtTok(w.estimatedFullTokens) + ' Token / ' + fmtUsd(w.estimatedFullCostUSD) + (w.estimatedRemainingCostUSD != null ? '；按当前剩余约 ' + fmtTok(w.estimatedRemainingTokens) + ' / ' + fmtUsd(w.estimatedRemainingCostUSD) : '') + (hasFb ? '。注意：' + fbModels.join('、') + ' 尚未收录精确单价，当前按同档位/兜底规则估算，可点击前往同步公开价目。' : '（仅按本机日志反推；若同期有网页端/生图等共享消耗，满额估值会略偏低）。'))
               : '按本周期已用反推 100% 满额（本周期消耗满 1% 且至少 3 次请求后显示）';
-            html += '<div class=""card-el""><div style=""display:flex;justify-content:space-between;align-items:center""><span style=""font-size:12px;color:var(--ink-2)"">' + esc(w.windowLabel) + '</span>' + (isComp ? '<span class=""pill green"">Pro 无限流</span>' : '<strong class=""mono"" style=""font-size:15px;color:' + (pct <= 5 ? 'var(--red)' : 'var(--ink)') + '"">' + pct.toFixed(1) + '%</strong>') + '</div>';
+            var fbPill = hasFb ? '<button class=""pill amber"" data-utab=""pricing"" title=""' + esc('部分模型尚未收录精确单价（' + fbModels.join('、') + '），点击前往同步公开价目或调整单价') + '"" style=""border:none;cursor:pointer;font-size:9.5px"">含估算单价</button>' : '';
+            html += '<div class=""card-el""><div style=""display:flex;justify-content:space-between;align-items:center;gap:6px""><span style=""display:inline-flex;align-items:center;gap:6px;min-width:0""><span style=""font-size:12px;color:var(--ink-2)"">' + esc(w.windowLabel) + '</span>' + fbPill + '</span>' + (isComp ? '<span class=""pill green"">Pro 无限流</span>' : '<strong class=""mono"" style=""font-size:15px;color:' + (pct <= 5 ? 'var(--red)' : 'var(--ink)') + '"">' + pct.toFixed(1) + '%</strong>') + '</div>';
             html += '<div class=""bar-track"" style=""height:6px;margin:8px 0""><div class=""bar-fill"" style=""width:' + Math.max(3, Math.min(100, pct)) + '%;background:' + barColor + '""></div></div>';
             var leftMeta = '';
             if (isComp) {
@@ -691,7 +696,7 @@ namespace CodexCompanion.PulseWebPreview {
             } else if (isFull) {
               leftMeta = '<span style=""color:var(--ink-3)"">-  -</span>';
             } else if (hasEst) {
-              leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:6px""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:var(--subtle);color:var(--ink-3)"">预估满额</span><strong style=""color:var(--ink);font-weight:600"">' + fmtTok(w.estimatedFullTokens) + '</strong><strong style=""color:var(--ink);font-weight:600"">' + fmtUsd(w.estimatedFullCostUSD) + '</strong></span>';
+              leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:6px;white-space:nowrap""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:var(--subtle);color:var(--ink-3)"">预估满额</span><strong style=""color:var(--ink);font-weight:600"">' + fmtTok(w.estimatedFullTokens) + '</strong><strong style=""color:' + (hasFb ? 'var(--amber)' : 'var(--ink)') + ';font-weight:600"">' + fmtUsd(w.estimatedFullCostUSD) + '</strong></span>';
             } else {
               leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:5px;color:var(--ink-3)""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:var(--subtle)"">预估满额</span><span>—</span></span>';
             }
@@ -792,25 +797,55 @@ namespace CodexCompanion.PulseWebPreview {
     return html;
   }
 
-  function renderUsagePricing(rules) {
+  function renderUsagePricing(u) {
+    var rules = (u && u.pricingRules) || [];
+    var uncat = (u && u.uncataloguedModels) || [];
+    var prefs = (state.payload && state.payload.preferences) || {};
+    var autoSync = prefs.pricingAutoSync !== false;
+    var syncState = prefs.pricingSyncState || 'idle';
+    var syncMsg = prefs.pricingSyncMessage || '';
+    var isSyncing = syncState === 'syncing';
     var q = state.priceQuery.trim().toLowerCase();
     var list = rules.filter(function(r){
       if (!q) return true;
       return (r.id + ' ' + r.displayName + ' ' + r.provider).toLowerCase().indexOf(q) >= 0;
     });
-    var html = '<div class=""row-card""><div style=""font-size:11.5px;color:var(--ink-2)"">价格单位为 USD / 百万 Token（输出含思考 Token）。全部折合费用为本地离线估算，仅供参考，不代表任何厂商官方账单。</div><div style=""display:flex;gap:8px""><button class=""btn accent sm"" id=""toggleAddPrice"">' + (state.showAddPrice ? '收起新增' : '新增自定义模型') + '</button><button class=""btn sm"" id=""resetPriceBtn"">恢复默认价目</button></div></div>';
+
+    var syncStatusText = '';
+    if (isSyncing) syncStatusText = '<span style=""color:var(--blue)"">正在同步公开价目…</span>';
+    else if (syncState === 'failed' && syncMsg) syncStatusText = '<span style=""color:var(--amber)"">同步未完成：' + esc(syncMsg) + '</span>';
+    else if (syncState === 'synced' && syncMsg) syncStatusText = '<span style=""color:var(--green)"">' + esc(syncMsg) + '</span>';
+    else if (u && u.remoteSyncedAtMs && u.remoteRuleCount > 0) syncStatusText = '<span style=""color:var(--ink-3)"">已缓存公开目录 ' + u.remoteRuleCount + ' 条 · ' + fmtDateTime(u.remoteSyncedAtMs) + '</span>';
+    else syncStatusText = '<span style=""color:var(--ink-3)"">当前使用内置价目表（含同档位自动降级）</span>';
+
+    var html = '<div class=""card"" style=""padding:12px;display:flex;flex-direction:column;gap:10px"">';
+    html += '<div style=""display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap""><div style=""font-size:11.5px;color:var(--ink-2);flex:1;min-width:220px"">价格单位为 USD / 百万 Token（输出含思考 Token，自动叠加 >272K 长上下文与 Fast 阶梯）。全部折合费用为本地离线估算，仅供参考。</div><div style=""display:flex;gap:8px;flex-wrap:wrap""><button class=""btn sm"" id=""syncPricingBtn""' + (isSyncing ? ' disabled' : '') + '>' + (isSyncing ? '同步中…' : '同步公开价目') + '</button><button class=""btn accent sm"" id=""toggleAddPrice"">' + (state.showAddPrice ? '收起新增' : '新增自定义模型') + '</button><button class=""btn sm"" id=""resetPriceBtn"">恢复默认价目</button></div></div>';
+    html += '<div style=""display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px""><label style=""display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);cursor:pointer""><input type=""checkbox"" id=""autoSyncPricingChk""' + (autoSync ? ' checked' : '') + '/>发现未收录新模型时自动静默同步公开价目（24h 冷却，纯只读 GET）</label><span>' + syncStatusText + '</span></div></div>';
+
+    if (uncat.length) {
+      html += '<div class=""card-el"" style=""border-color:var(--amber);display:flex;flex-direction:column;gap:8px""><div style=""display:flex;justify-content:space-between;align-items:center;gap:8px""><strong style=""font-size:12px;color:var(--amber)"">检测到 ' + uncat.length + ' 个尚未收录精确单价的新模型（当前按同档位最新规则估算）</strong><button class=""btn accent sm"" id=""syncPricingBannerBtn""' + (isSyncing ? ' disabled' : '') + '>' + (isSyncing ? '同步中…' : '一键同步公开价目') + '</button></div>';
+      uncat.forEach(function(item){
+        var fb = item.fallbackRule || {};
+        var tag = item.matchKind === 'tierFallback' ? '同档估算' : (item.matchKind === 'familyFallback' ? '同系估算' : '兜底估算');
+        html += '<div class=""row-card"" style=""padding:8px 10px""><div class=""row-left""><div style=""min-width:0""><div class=""row-title mono"">' + esc(item.rawModelName) + ' <span class=""pill"">' + esc(APP_NAMES[item.appId] || item.appId) + '</span> <span class=""pill amber"">' + esc(tag + ' → ' + (fb.displayName || fb.id || '默认')) + '</span></div><div class=""row-meta mono""><span>' + item.requestCount + ' 次请求</span><span>' + fmtTok(item.totalTokens) + ' tok</span><span>暂按 $' + (fb.inputPerMillion || 0) + ' / $' + (fb.cachedInputPerMillion || 0) + ' / $' + (fb.outputPerMillion || 0) + '</span></div></div></div><button class=""btn sm"" data-prefill-id=""' + esc(item.id) + '"" data-prefill-name=""' + esc(item.rawModelName) + '"" data-prefill-prov=""' + esc(item.inferredProvider || '自定义') + '"" data-prefill-in=""' + (fb.inputPerMillion || 2) + '"" data-prefill-cache=""' + (fb.cachedInputPerMillion || 0.2) + '"" data-prefill-cw=""' + (fb.cacheWritePerMillion || 0) + '"" data-prefill-out=""' + (fb.outputPerMillion || 10) + '"">快速建规</button></div>';
+      });
+      html += '</div>';
+    }
 
     if (state.showAddPrice) {
+      var pf = state.prefillPrice || {};
       html += '<div class=""card-el"" style=""border-color:var(--green)""><div style=""font-size:12.5px;font-weight:600;margin-bottom:8px"">添加自定义模型匹配规则</div>';
-      html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px""><input class=""inp"" id=""newPriceId"" placeholder=""匹配前缀 (如 gpt-6.2)""/><input class=""inp"" id=""newPriceName"" placeholder=""展示名称""/><input class=""inp"" id=""newPriceProv"" value=""OpenAI"" placeholder=""厂商""/></div>';
-      html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;align-items:center""><input class=""inp inp-sm"" id=""newPriceIn"" value=""2.0"" placeholder=""输入""/><input class=""inp inp-sm"" id=""newPriceCache"" value=""0.2"" placeholder=""缓存读""/><input class=""inp inp-sm"" id=""newPriceCW"" value=""0"" placeholder=""缓存写""/><input class=""inp inp-sm"" id=""newPriceOut"" value=""10.0"" placeholder=""输出""/><button class=""btn accent sm"" id=""saveNewPriceBtn"">保存规则</button></div></div>';
+      html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px""><input class=""inp"" id=""newPriceId"" value=""' + esc(pf.id || '') + '"" placeholder=""匹配前缀 (如 gpt-6.4-astra)""/><input class=""inp"" id=""newPriceName"" value=""' + esc(pf.name || '') + '"" placeholder=""展示名称""/><input class=""inp"" id=""newPriceProv"" value=""' + esc(pf.prov || 'OpenAI') + '"" placeholder=""厂商""/></div>';
+      html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;align-items:center""><input class=""inp inp-sm"" id=""newPriceIn"" value=""' + esc(pf.inp != null ? String(pf.inp) : '2.0') + '"" placeholder=""输入""/><input class=""inp inp-sm"" id=""newPriceCache"" value=""' + esc(pf.cac != null ? String(pf.cac) : '0.2') + '"" placeholder=""缓存读""/><input class=""inp inp-sm"" id=""newPriceCW"" value=""' + esc(pf.cw != null ? String(pf.cw) : '0') + '"" placeholder=""缓存写""/><input class=""inp inp-sm"" id=""newPriceOut"" value=""' + esc(pf.outp != null ? String(pf.outp) : '10.0') + '"" placeholder=""输出""/><button class=""btn accent sm"" id=""saveNewPriceBtn"">保存规则</button></div></div>';
     }
 
     html += '<div class=""filters""><input class=""search"" id=""priceSearch"" style=""width:270px"" placeholder=""搜索模型或厂商（OpenAI / Google / Anthropic）…"" value=""' + esc(state.priceQuery) + '""/><span style=""font-size:11px;color:var(--ink-3)"">共 ' + list.length + ' 条单价规则</span></div>';
     html += '<div style=""display:flex;flex-direction:column;gap:6px"">';
     list.forEach(function(r){
       var editing = state.editingPriceId === r.id;
-      html += '<div class=""card"" style=""padding:10px 12px""><div style=""display:flex;justify-content:space-between;align-items:center;gap:10px""><div><div style=""font-weight:600;font-size:12.5px"">' + esc(r.displayName) + ' <span class=""pill blue"">' + esc(r.provider) + '</span>' + (r.isCustom ? ' <span class=""pill green"">自定义</span>' : '') + '</div><div class=""mono"" style=""font-size:10.5px;color:var(--ink-3);margin-top:2px"">匹配键：' + esc(r.id) + '</div></div>';
+      var srcBadge = r.isCustom ? ' <span class=""pill green"">自定义</span>' : (r.isUserOverride ? ' <span class=""pill amber"">已手改</span>' : (r.source === 'remote' ? ' <span class=""pill blue"">公开同步</span>' : ''));
+      var lcNote = (r.longContextThreshold && r.longContextThreshold > 0) ? (' · >' + Math.round(r.longContextThreshold / 1000) + 'K 上下文 ' + (r.longContextInputMultiplier || 1) + '×/' + (r.longContextOutputMultiplier || 1) + '×') : '';
+      html += '<div class=""card"" style=""padding:10px 12px""><div style=""display:flex;justify-content:space-between;align-items:center;gap:10px""><div><div style=""font-weight:600;font-size:12.5px"">' + esc(r.displayName) + ' <span class=""pill blue"">' + esc(r.provider) + '</span>' + srcBadge + '</div><div class=""mono"" style=""font-size:10.5px;color:var(--ink-3);margin-top:2px"">匹配键：' + esc(r.id) + esc(lcNote) + '</div></div>';
       html += '<div style=""display:flex;align-items:center;gap:12px"" class=""mono"">';
       html += '<div style=""text-align:right""><div style=""font-size:10px;color:var(--ink-3)"">输入</div><div>$' + r.inputPerMillion + '</div></div>';
       html += '<div style=""text-align:right""><div style=""font-size:10px;color:var(--ink-3)"">缓存读</div><div>$' + r.cachedInputPerMillion + '</div></div>';
@@ -818,6 +853,7 @@ namespace CodexCompanion.PulseWebPreview {
       html += '<div style=""text-align:right""><div style=""font-size:10px;color:var(--ink-3)"">输出</div><div>$' + r.outputPerMillion + '</div></div>';
       html += '<button class=""btn sm"" data-edit-price=""' + esc(r.id) + '"">' + (editing ? '取消' : '编辑') + '</button>';
       if (r.isCustom && r.id !== 'default') html += '<button class=""btn sm"" data-del-price=""' + esc(r.id) + '"">删除</button>';
+      else if (r.isUserOverride) html += '<button class=""btn sm"" data-revert-price=""' + esc(r.id) + '"">还原</button>';
       html += '</div></div>';
       if (editing) {
         html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding-top:8px;border-top:1px solid var(--border)"">';
@@ -1158,8 +1194,29 @@ namespace CodexCompanion.PulseWebPreview {
       b.onclick = function(){ state.errSeverity = b.getAttribute('data-esev'); render(); };
     });
 
+    var syncPricingBtn = document.getElementById('syncPricingBtn');
+    if (syncPricingBtn) syncPricingBtn.onclick = function(){ post({ type:'sync-pricing-catalog' }); };
+    var syncPricingBannerBtn = document.getElementById('syncPricingBannerBtn');
+    if (syncPricingBannerBtn) syncPricingBannerBtn.onclick = function(){ post({ type:'sync-pricing-catalog' }); };
+    var autoSyncChk = document.getElementById('autoSyncPricingChk');
+    if (autoSyncChk) autoSyncChk.onchange = function(){ post({ type:'set-pricing-auto-sync', value: !!autoSyncChk.checked }); };
+    document.querySelectorAll('[data-prefill-id]').forEach(function(b){
+      b.onclick = function(){
+        state.prefillPrice = {
+          id: b.getAttribute('data-prefill-id') || '',
+          name: b.getAttribute('data-prefill-name') || '',
+          prov: b.getAttribute('data-prefill-prov') || '自定义',
+          inp: b.getAttribute('data-prefill-in') || '2.0',
+          cac: b.getAttribute('data-prefill-cache') || '0.2',
+          cw: b.getAttribute('data-prefill-cw') || '0',
+          outp: b.getAttribute('data-prefill-out') || '10.0'
+        };
+        state.showAddPrice = true;
+        render();
+      };
+    });
     var toggleAddPrice = document.getElementById('toggleAddPrice');
-    if (toggleAddPrice) toggleAddPrice.onclick = function(){ state.showAddPrice = !state.showAddPrice; render(); };
+    if (toggleAddPrice) toggleAddPrice.onclick = function(){ state.showAddPrice = !state.showAddPrice; if (!state.showAddPrice) state.prefillPrice = null; render(); };
     var resetPriceBtn = document.getElementById('resetPriceBtn');
     if (resetPriceBtn) resetPriceBtn.onclick = function(){ state.editingPriceId = null; post({ type:'reset-price-rules' }); };
     var saveNewPrice = document.getElementById('saveNewPriceBtn');
@@ -1177,6 +1234,7 @@ namespace CodexCompanion.PulseWebPreview {
         outputPerMillion: parseFloat(document.getElementById('newPriceOut').value) || 0
       });
       state.showAddPrice = false;
+      state.prefillPrice = null;
       render();
     };
     document.querySelectorAll('[data-edit-price]').forEach(function(b){
@@ -1188,6 +1246,9 @@ namespace CodexCompanion.PulseWebPreview {
     });
     document.querySelectorAll('[data-del-price]').forEach(function(b){
       b.onclick = function(){ post({ type:'delete-price-rule', id:b.getAttribute('data-del-price') }); };
+    });
+    document.querySelectorAll('[data-revert-price]').forEach(function(b){
+      b.onclick = function(){ post({ type:'revert-price-rule', id:b.getAttribute('data-revert-price') }); };
     });
     var applyEdit = document.getElementById('applyPriceEdit');
     if (applyEdit) applyEdit.onclick = function(){

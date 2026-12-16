@@ -27,6 +27,8 @@ namespace CodexCompanion.PulseWebPreview {
     public string FocusProfile = "standard";
     public string AppLanguage = "system";
     public int OnboardingCompletedVersion = 0;
+    public bool PricingAutoSync = true;
+    public long PricingAutoSyncLastAttemptMs = 0;
     public string[] AppOrder;
 
     internal static readonly string FilePath = Path.Combine(
@@ -136,6 +138,7 @@ namespace CodexCompanion.PulseWebPreview {
       payload["silentLoginLaunch"] = SilentLoginLaunch;
       payload["hotKeysEnabled"] = HotKeysEnabled;
       payload["focusProfile"] = NormalizeFocusProfile(FocusProfile);
+      payload["pricingAutoSync"] = PricingAutoSync;
       payload["appOrder"] = NormalizeAppOrder(AppOrder);
       return new JavaScriptSerializer().Serialize(payload);
     }
@@ -164,6 +167,7 @@ namespace CodexCompanion.PulseWebPreview {
         if (dict.TryGetValue("silentLoginLaunch", out v) && v is bool) SilentLoginLaunch = (bool)v;
         if (dict.TryGetValue("hotKeysEnabled", out v) && v is bool) HotKeysEnabled = (bool)v;
         if (dict.TryGetValue("focusProfile", out v) && v is string) FocusProfile = NormalizeFocusProfile((string)v);
+        if (dict.TryGetValue("pricingAutoSync", out v) && v is bool) PricingAutoSync = (bool)v;
         if (dict.TryGetValue("appOrder", out v)) {
           var arr = v as System.Collections.ArrayList;
           if (arr != null) {

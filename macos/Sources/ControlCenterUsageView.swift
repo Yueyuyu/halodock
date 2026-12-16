@@ -479,6 +479,23 @@ struct UsageBillingSectionView: View {
         return raw
     }
 
+    private func fallbackPricingPill(for win: WindowUsageAttribution) -> some View {
+        Button {
+            ui.usageSubTab = .pricing
+        } label: {
+            Text("含估算单价")
+                .font(.system(size: 9.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(palette.amber.opacity(0.16), in: Capsule())
+                .foregroundStyle(palette.amber)
+        }
+        .buttonStyle(.plain)
+        .help("部分模型尚未收录精确单价（\(win.fallbackModels.joined(separator: "、"))），点击前往同步公开价目或调整单价")
+    }
+
     private func quotaWindowCard(_ win: WindowUsageAttribution) -> some View {
         let barColor: Color = win.isUnthrottledCompanion
             ? palette.accentBlue.opacity(0.75)
@@ -493,18 +510,26 @@ struct UsageBillingSectionView: View {
                 if let remUsd = win.estimatedRemainingCostUSD, let remTok = win.estimatedRemainingTokens {
                     tip += "；按当前剩余约 \(UsageBillingAggregator.formatTokenCount(remTok)) / \(UsageBillingAggregator.formatUSD(remUsd))"
                 }
+                if win.hasFallbackPricing {
+                    tip += "。注意：\(win.fallbackModels.joined(separator: "、")) 尚未收录精确单价，当前按同档位/兜底规则估算，可点「含估算单价」前往同步公开价目。"
+                } else {
+                    tip += "（仅按本机日志反推；若同期有网页端/生图等共享额度消耗，满额估值会略偏低）。"
+                }
                 return tip
             }
             return "按本周期已用反推 100% 满额（本周期消耗满 1% 且至少 3 次请求后显示）"
         }()
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(verbatim: win.windowLabel)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
-                Spacer()
+                if win.hasFallbackPricing && !model.focusProfile.hidesBillingAmounts {
+                    fallbackPricingPill(for: win)
+                }
+                Spacer(minLength: 4)
                 if win.isUnthrottledCompanion {
                     StatusPill(text: "Pro 无限流", color: palette.green)
                 } else {
@@ -541,17 +566,23 @@ struct UsageBillingSectionView: View {
                             Text("预估满额")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(palette.subtleFill, in: Capsule())
                             Label(model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(fullTok)), systemImage: "cube")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(palette.inkPrimary)
                             Label(model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(fullUsd)), systemImage: "dollarsign.square")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(win.hasFallbackPricing ? palette.amber : palette.inkPrimary)
                         }
                         .help(estimateTooltip)
                     } else {
@@ -559,6 +590,8 @@ struct UsageBillingSectionView: View {
                             Text("预估满额")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(palette.subtleFill, in: Capsule())
@@ -740,6 +773,12 @@ struct UsageBillingSectionView: View {
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .lineLimit(1)
                                         StatusPill(text: row.appID.displayName, color: palette.inkSecondary)
+                                        if row.matchKind.isFallback {
+                                            StatusPill(
+                                                text: "\(row.matchKind.badgeLabel ?? "估算") · \(row.matchedRuleName)",
+                                                color: palette.amber
+                                            )
+                                        }
                                     }
                                     Text(verbatim: "\(row.requestCount) 次请求 · 输入 \(UsageBillingAggregator.formatTokenCount(row.uncachedInputTokens)) · 缓存 \(UsageBillingAggregator.formatTokenCount(row.cachedInputTokens)) · 输出 \(UsageBillingAggregator.formatTokenCount(row.outputTokens))\(row.cacheHitRatio.map { " · 命中 \(Int(($0 * 100).rounded()))%" } ?? "")")
                                         .font(.system(size: 11))
@@ -1149,29 +1188,64 @@ struct UsageBillingSectionView: View {
                 || r.displayName.lowercased().contains(q)
                 || r.provider.lowercased().contains(q)
         }
+        let uncatalogued = model.usageBilling.uncataloguedModels
+        let isSyncing = model.pricingSyncState == .syncing
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(palette.accentBlue)
-                Text("价格单位为 USD / 百万 Token（输出含思考 Token）。全部折合费用为本地离线估算，仅供参考，不代表厂商官方账单。")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(palette.accentBlue)
+                    Text("价格单位为 USD / 百万 Token（输出含思考 Token，自动叠加 >272K 长上下文与 Fast 阶梯）。全部折合费用为本地离线估算，仅供参考，不代表厂商官方账单。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Button {
+                        model.syncPublicPricingCatalog(manual: true)
+                    } label: {
+                        Label(isSyncing ? "同步中…" : "同步公开价目", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+                    .disabled(isSyncing)
+                    .help("向 HaloDock 公开目录与 OpenRouter 公开接口发起纯只读 GET，不上传任何本地日志或账号信息")
+
+                    Button(ui.usageShowAddPriceForm ? "收起新增" : "新增自定义模型") {
+                        ui.usageShowAddPriceForm.toggle()
+                    }
+                    .buttonStyle(ControlCenterAccentButtonStyle())
+
+                    Button("恢复默认价目") {
+                        ui.usageEditingRuleID = nil
+                        model.resetPricingRules()
+                    }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+                }
+
+                HStack(spacing: 10) {
+                    Toggle(
+                        "发现未收录新模型时自动静默同步公开价目（24 小时冷却，仅只读 GET）",
+                        isOn: Binding(
+                            get: { model.pricingAutoSyncEnabled },
+                            set: { model.setPricingAutoSyncEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
                     .font(.system(size: 11.5))
                     .foregroundStyle(palette.inkSecondary)
-                Spacer()
-                Button(ui.usageShowAddPriceForm ? "收起新增" : "新增自定义模型") {
-                    ui.usageShowAddPriceForm.toggle()
-                }
-                .buttonStyle(ControlCenterAccentButtonStyle())
 
-                Button("恢复默认价目") {
-                    ui.usageEditingRuleID = nil
-                    model.resetPricingRules()
+                    Spacer()
+
+                    pricingSyncStatusLabel
                 }
-                .buttonStyle(ControlCenterGhostButtonStyle())
             }
             .padding(12)
             .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.border, lineWidth: 1))
+
+            if !uncatalogued.isEmpty {
+                uncataloguedModelsCard(uncatalogued, isSyncing: isSyncing)
+            }
 
             if ui.usageShowAddPriceForm {
                 addCustomPriceCard
@@ -1205,12 +1279,100 @@ struct UsageBillingSectionView: View {
         }
     }
 
+    @ViewBuilder
+    private var pricingSyncStatusLabel: some View {
+        switch model.pricingSyncState {
+        case .syncing:
+            Text("正在同步公开价目…")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.accentBlue)
+        case .failed(let msg):
+            Text(verbatim: "同步未完成：\(msg)")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.amber)
+                .lineLimit(1)
+        case .synced(let count, let sources, let at):
+            Text(verbatim: "已同步 \(count) 条（\(sources.joined(separator: " + ")) · \(Self.eventDateTimeFormatter.string(from: at))）")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.green)
+                .lineLimit(1)
+        case .idle:
+            if let syncedAt = model.usageBilling.remoteSyncedAt, model.usageBilling.remoteRuleCount > 0 {
+                Text(verbatim: "已缓存公开目录 \(model.usageBilling.remoteRuleCount) 条 · \(Self.eventDateTimeFormatter.string(from: syncedAt))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            } else {
+                Text("当前使用内置价目表（含最新旗舰与同档位自动降级）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func uncataloguedModelsCard(_ items: [UncataloguedModelInfo], isSyncing: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(palette.amber)
+                Text("检测到 \(items.count) 个尚未收录精确单价的新模型（当前已按同档位最新规则估算）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Button(isSyncing ? "同步中…" : "一键同步公开价目") {
+                    model.syncPublicPricingCatalog(manual: true)
+                }
+                .buttonStyle(ControlCenterAccentButtonStyle())
+                .disabled(isSyncing)
+            }
+
+            ForEach(items) { item in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(verbatim: item.rawModelName)
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            StatusPill(text: item.appID.displayName, color: palette.inkSecondary)
+                            StatusPill(
+                                text: "\(item.matchKind.badgeLabel ?? "估算") → \(item.fallbackRule.displayName)",
+                                color: palette.amber
+                            )
+                        }
+                        Text(verbatim: "\(item.requestCount) 次请求 · \(UsageBillingAggregator.formatTokenCount(item.totalTokens)) tok · 暂按 $\(String(format: "%.3g", item.fallbackRule.inputPerMillion)) / $\(String(format: "%.3g", item.fallbackRule.cachedInputPerMillion)) / $\(String(format: "%.3g", item.fallbackRule.outputPerMillion))")
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Button("快速建规") {
+                        ui.usageNewModelID = item.id
+                        ui.usageNewDisplayName = item.rawModelName
+                        ui.usageNewProvider = item.inferredProvider
+                        ui.usageNewInputText = String(format: "%.3g", item.fallbackRule.inputPerMillion)
+                        ui.usageNewCachedText = String(format: "%.3g", item.fallbackRule.cachedInputPerMillion)
+                        ui.usageNewCacheWriteText = String(format: "%.3g", item.fallbackRule.cacheWritePerMillion)
+                        ui.usageNewOutputText = String(format: "%.3g", item.fallbackRule.outputPerMillion)
+                        ui.usageShowAddPriceForm = true
+                    }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(12)
+        .background(palette.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.amber.opacity(0.45), lineWidth: 1))
+    }
+
     private var addCustomPriceCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("添加自定义模型匹配规则（按模型名前缀匹配）")
                 .font(.system(size: 12.5, weight: .semibold))
             HStack(spacing: 8) {
-                compactField("匹配前缀 (如 gpt-6.2)", text: $ui.usageNewModelID)
+                compactField("匹配前缀 (如 gpt-6.4-astra)", text: $ui.usageNewModelID)
                 compactField("展示名称", text: $ui.usageNewDisplayName)
                 compactField("厂商", text: $ui.usageNewProvider)
             }
@@ -1253,9 +1415,19 @@ struct UsageBillingSectionView: View {
                         StatusPill(text: rule.provider, color: palette.accentBlue)
                         if rule.isCustom {
                             StatusPill(text: "自定义", color: palette.green)
+                        } else if rule.isUserOverride {
+                            StatusPill(text: "已手改", color: palette.amber)
+                        } else if rule.source == .remote {
+                            StatusPill(text: "公开同步", color: palette.cyan)
                         }
                     }
-                    Text(verbatim: "匹配键：\(rule.id)")
+                    let longCtxNote: String = {
+                        guard let th = rule.longContextThreshold, th > 0 else { return "" }
+                        let inM = String(format: "%.2g", rule.longContextInputMultiplier ?? 1.0)
+                        let outM = String(format: "%.2g", rule.longContextOutputMultiplier ?? 1.0)
+                        return " · >\(th / 1000)K 上下文 \(inM)×/\(outM)×"
+                    }()
+                    Text(verbatim: "匹配键：\(rule.id)\(longCtxNote)")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(palette.inkMuted)
                 }
@@ -1284,6 +1456,11 @@ struct UsageBillingSectionView: View {
                 if rule.isCustom && rule.id != "default" {
                     Button("删除") {
                         model.deleteCustomPricingRule(id: rule.id)
+                    }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+                } else if rule.isUserOverride {
+                    Button("还原") {
+                        model.revertPricingRuleOverride(id: rule.id)
                     }
                     .buttonStyle(ControlCenterGhostButtonStyle())
                 }

@@ -1010,13 +1010,43 @@ enum CoreTests {
         try check(codexParsed.detectedPlan == "ChatGPT Pro", "Codex plan_type mapped cleanly")
         try check(codexParsed.errors.count == 1 && codexParsed.errors[0].category == "任务中止", "turn_aborted maps to error/warning event")
 
-        // 2. Pricing engine normalization, family matching, cost & cache savings
+        // 2. Pricing engine normalization, exact/tier fallback, long-context, catalog sync & 3-layer merge
         let rules = ModelPriceRule.defaultRules
         try check(ModelPricingEngine.normalizeKey("Gemini 4 Neon (XHigh)") == "gemini-4-neon", "strips effort suffix")
         try check(ModelPricingEngine.normalizeKey("Claude Opus 5.5 (High)") == "claude-opus-5-5", "normalizes Claude dot version")
+        try check(ModelPricingEngine.normalizeKey("openai/gpt-6.3-astra") == "gpt-6.3-astra", "strips provider prefix")
+        try check(UsageSanitizer.formatCodexPlan("prolite") == "ChatGPT Pro Lite", "formats prolite cleanly")
+
         let cost = codexParsed.requests[0].estimatedCostUSD(rules: rules)
-        let expected = (20_000 * 2.50 + 10_000 * 0.25 + 500 * 15.0) / 1_000_000.0
+        let expected = (20_000 * 8.00 + 10_000 * 0.40 + 500 * 40.0) / 1_000_000.0
         try check(abs(cost - expected) < 0.000001, "exact USD estimation for gpt-6.2-astra")
+        let res63 = ModelPricingEngine.resolve(for: "gpt-6.3-astra", rules: rules)
+        try check(res63.matchKind == .exact && abs(res63.rule.inputPerMillion - 8.00) < 1e-6, "exact match for gpt-6.3-astra")
+
+        // Future uncatalogued models must fall back to highest-version same-tier rule, never old gpt-5 / claude-4
+        let resFutureAstra = ModelPricingEngine.resolve(for: "gpt-6.4-astra", rules: rules)
+        try check(resFutureAstra.matchKind == .tierFallback && resFutureAstra.rule.id == "gpt-6.3-astra", "future gpt-6.4-astra falls back to latest astra tier")
+        let resFutureSol = ModelPricingEngine.resolve(for: "gpt-6.4-sol", rules: rules)
+        try check(resFutureSol.matchKind == .tierFallback && resFutureSol.rule.id == "gpt-6.2-sol", "future gpt-6.4-sol falls back to latest sol tier")
+        let resFutureOpus = ModelPricingEngine.resolve(for: "claude-opus-6", rules: rules)
+        try check(resFutureOpus.matchKind == .tierFallback && resFutureOpus.rule.id == "claude-opus-5-5", "future claude-opus-6 falls back to latest opus")
+        let resFutureNeon = ModelPricingEngine.resolve(for: "gemini-5-neon", rules: rules)
+        try check(resFutureNeon.matchKind == .tierFallback && resFutureNeon.rule.id == "gemini-4-neon", "future gemini-5-neon falls back to latest neon")
+        let resNoFalsePrefix = ModelPricingEngine.resolve(for: "gpt-50-experimental", rules: rules)
+        try check(resNoFalsePrefix.matchKind.isFallback && resNoFalsePrefix.rule.id != "gpt-5", "strict prefix boundary prevents gpt-5 matching gpt-50")
+
+        // Long-context (>272K) & priority/fast service_tier multipliers
+        let longCtx = ModelPricingEngine.estimateCostUSD(
+            modelName: "gpt-6.3-astra", uncachedInput: 100_000, cachedInput: 200_000, cacheWrite: 0, output: 1_000, rules: rules
+        )
+        let expectedLongCtx = (100_000 * 16.00 + 200_000 * 0.80 + 1_000 * 60.0) / 1_000_000.0
+        try check(abs(longCtx - expectedLongCtx) < 0.000001, "long-context >272K scales input 2x and output 1.5x")
+        let fastTier = ModelPricingEngine.estimateCostUSD(
+            modelName: "gpt-6.3-astra", uncachedInput: 10_000, cachedInput: 0, cacheWrite: 0, output: 1_000, rules: rules, serviceTier: "priority"
+        )
+        let expectedFast = (10_000 * 8.00 + 1_000 * 40.00) * 2.0 / 1_000_000.0
+        try check(abs(fastTier - expectedFast) < 0.000001, "priority/fast service tier doubles rate")
+
         let sampleRule = ModelPriceRule(
             id: "sample", displayName: "Sample", provider: "test",
             inputPerMillion: 1, cachedInputPerMillion: 2, cacheWritePerMillion: 3, outputPerMillion: 4, isCustom: true
@@ -1032,7 +1062,35 @@ enum CoreTests {
         )
         try check(abs(clamped - 0.000020) < 1e-12, "negative counts and rates cannot offset valid costs")
         let savings = codexParsed.requests[0].cacheSavingsUSD(rules: rules)
-        try check(abs(savings - (10_000 * 2.25 / 1_000_000.0)) < 0.000001, "cache savings calculation")
+        try check(abs(savings - (10_000 * 7.60 / 1_000_000.0)) < 0.000001, "cache savings calculation")
+
+        // OpenRouter & curated catalog parsers + 3-layer merge + legacy v1.3.1 migration
+        let sampleOR = """
+        {"data":[
+          {"id":"openai/gpt-6.4-astra","name":"OpenAI: GPT-6.4 Astra","pricing":{"prompt":"0.000009","completion":"0.000045","input_cache_read":"0.00000045","input_cache_write":"0.000011"}},
+          {"id":"openai/gpt-6.4-astra:batch","name":"Batch","pricing":{"prompt":"0.0000045","completion":"0.0000225"}},
+          {"id":"anthropic/claude-opus-6","name":"Anthropic: Claude Opus 6","pricing":{"prompt":"0.000005","completion":"0.000025","input_cache_read":"0.00000025","input_cache_write":"0.00000625"}},
+          {"id":"google/gemini-5-neon","name":"Google: Gemini 5 Neon","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.00000015","input_cache_write":"0.000000083"}},
+          {"id":"openai/gpt-6-image","name":"Image","pricing":{"prompt":"0.000008","completion":"0.000015"}}
+        ]}
+        """
+        let parsedOR = PricingCatalogParser.parseOpenRouterModels(Data(sampleOR.utf8)) ?? []
+        try check(parsedOR.count == 3, "OpenRouter parser filters batch/image variants and keeps canonical models")
+        let orGpt64 = parsedOR.first(where: { $0.id == "gpt-6.4-astra" })
+        let orClaude6 = parsedOR.first(where: { $0.id == "claude-opus-6" })
+        let orGem5 = parsedOR.first(where: { $0.id == "gemini-5-neon" })
+        try check(orGpt64 != nil && abs(orGpt64!.inputPerMillion - 9.0) < 1e-6 && orGpt64!.cacheWritePerMillion == 0 && orGpt64!.longContextThreshold == 272_000, "OpenRouter OpenAI rule normalizes rate and long-context")
+        try check(orClaude6 != nil && abs(orClaude6!.cacheWritePerMillion - 6.25) < 1e-6, "OpenRouter preserves Anthropic cache write rate")
+        try check(orGem5 != nil && orGem5!.cacheWritePerMillion == 0, "OpenRouter ignores Google hourly cache storage rate")
+
+        let sampleCurated = """
+        {"schemaVersion":1,"rules":[{"id":"gpt-6.4-astra","displayName":"GPT-6.4 Astra (Curated)","provider":"OpenAI","inputPerMillion":8.5,"cachedInputPerMillion":0.425,"cacheWritePerMillion":0,"outputPerMillion":42.5}],"agyModelEnums":{"1999":"Gemini 5 Neon (High)"}}
+        """
+        let parsedCurated = PricingCatalogParser.parseCuratedCatalog(Data(sampleCurated.utf8))
+        try check(parsedCurated != nil && parsedCurated!.rules.count == 1 && parsedCurated!.agyEnums[1999] == "Gemini 5 Neon (High)", "curated catalog parser reads rules and agy enums")
+        let mergedRemote = PricingCatalogParser.mergeRemoteCatalogs(curated: parsedCurated!.rules, openRouter: parsedOR)
+        try check(mergedRemote.first(where: { $0.id == "gpt-6.4-astra" })?.inputPerMillion == 8.5, "curated catalog wins over OpenRouter on identical ID")
+        try check(mergedRemote.contains(where: { $0.id == "claude-opus-6" }), "OpenRouter supplements models missing from curated catalog")
 
         // 3. Claude Code JSONL streaming deduplication by requestId
         let claudeJsonl = """
@@ -1078,13 +1136,54 @@ enum CoreTests {
         try check(summaries.count == 1 && summaries[0].windowAttributions.count == 2, "builds both model-group window attributions")
         try check(summaries[0].windowAttributions[0].totalTokens == 310_000 && summaries[0].windowAttributions[1].totalTokens == 12_000, "model group window attribution isolates Gemini vs Claude")
 
-        // 6. Pricing & Quota history stores round-trip in isolated temp dir
+        // 6. Pricing (3-layer merge + legacy v1.3.1 migration + remote cache) & Quota history stores round-trip
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("halodock-usage-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
         let pStore = UsagePricingStore(fileURL: tmpDir.appendingPathComponent("pricing.json"))
-        var edited = ModelPriceRule.defaultRules
-        edited.append(ModelPriceRule(id: "custom-model", displayName: "Custom", provider: "自定义", inputPerMillion: 1, cachedInputPerMillion: 0.1, cacheWritePerMillion: 0, outputPerMillion: 5, isCustom: true))
-        try check(pStore.save(edited) && pStore.load().contains(where: { $0.id == "custom-model" }), "pricing store persists custom rules")
+        // Simulate legacy v1.3.1 full-dump JSON with stale unmodified gpt-5.4 (2.0/0.2/14.0) + user-edited gpt-5 (3.33) + custom-model
+        let legacyDump: [ModelPriceRule] = [
+            ModelPriceRule(id: "gpt-5.4", displayName: "GPT-5.4", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 14.00, isCustom: false),
+            ModelPriceRule(id: "gpt-5", displayName: "GPT-5 系列", provider: "OpenAI", inputPerMillion: 3.33, cachedInputPerMillion: 0.33, cacheWritePerMillion: 0, outputPerMillion: 11.00, isCustom: false),
+            ModelPriceRule(id: "custom-model", displayName: "Custom", provider: "自定义", inputPerMillion: 1, cachedInputPerMillion: 0.1, cacheWritePerMillion: 0, outputPerMillion: 5, isCustom: true),
+        ]
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(legacyDump).write(to: pStore.fileURL)
+        let migratedLoaded = pStore.load()
+        try check(migratedLoaded.contains(where: { $0.id == "custom-model" && $0.isCustom }), "pricing store persists custom rules")
+        try check(abs((migratedLoaded.first(where: { $0.id == "gpt-5.4" })?.inputPerMillion ?? 0) - 2.50) < 1e-6, "stale unmodified legacy builtin upgrades to new default price")
+        try check(abs((migratedLoaded.first(where: { $0.id == "gpt-5" })?.inputPerMillion ?? 0) - 3.33) < 1e-6 && migratedLoaded.first(where: { $0.id == "gpt-5" })?.isUserOverride == true, "user-edited legacy builtin is preserved as override")
+
+        let remoteCache = RemotePricingCatalogCache(
+            syncedAtMs: Int64(refNow.timeIntervalSince1970 * 1000),
+            sources: ["HaloDock 公开价目", "OpenRouter 公开目录"],
+            rules: mergedRemote,
+            agyModelEnums: parsedCurated!.agyEnums
+        )
+        try check(pStore.saveRemoteCache(remoteCache), "remote catalog cache saves atomically")
+        let threeLayer = pStore.load()
+        try check(threeLayer.first(where: { $0.id == "gpt-6.4-astra" })?.source == .remote, "remote synced rule overlays into active table")
+        try check(abs((threeLayer.first(where: { $0.id == "gpt-5" })?.inputPerMillion ?? 0) - 3.33) < 1e-6, "user override outranks builtin and remote layers")
+
+        // Uncatalogued model detection + window fallbackModels surfacing
+        let futureReq = UsageRequestEvent(
+            id: "c-future", appID: .codex, timestamp: refNow.addingTimeInterval(-120),
+            modelName: "gpt-6.9-astra", projectLabel: "demo",
+            uncachedInputTokens: 100_000, cachedInputTokens: 400_000, cacheWriteTokens: 0, outputTokens: 10_000, reasoningTokens: 0,
+            durationSeconds: 10, tokensPerSecond: 1000, status: .success, retries: 0, errorSummary: nil
+        )
+        let codexQuota = AppQuotaSnapshot(
+            id: .codex, isOpen: true, quotaState: .ready, readMode: .auto,
+            windows: [QuotaWindow(id: "weekly", label: "周剩余额度", remaining: 90, reset: refNow.addingTimeInterval(6 * 86_400), shortTag: "周")],
+            sourceLabel: "Codex 只读", notice: nil, hasStoredCredential: false, updatedAt: refNow
+        )
+        let preSnap = UsageBillingAggregator.precomputeSnapshot(
+            requests: [futureReq, futureReq, futureReq], errors: [], quotaHistory: [],
+            detectedPlans: [.codex: "ChatGPT Pro Lite"], pricingRules: rules,
+            quotaSnapshots: [.codex: codexQuota], now: refNow
+        )
+        try check(preSnap.uncataloguedModels.count == 1 && preSnap.uncataloguedModels[0].id == "gpt-6.9-astra" && preSnap.uncataloguedModels[0].fallbackRule.id == "gpt-6.3-astra", "precomputed snapshot flags uncatalogued models with tier fallback")
+        let codexWin = preSnap.precomputedAppSummaries[.sevenDays]?[.codex]?.windowAttributions.first(where: { !$0.isUnthrottledCompanion })
+        try check(codexWin?.hasFallbackPricing == true && codexWin?.fallbackModels == ["gpt-6.9-astra"], "window attribution surfaces fallback models to prevent silent misestimation")
 
         let hStore = QuotaHistoryStore(fileURL: tmpDir.appendingPathComponent("history.jsonl"))
         let pts1 = hStore.record(snapshots: [.antigravity: agyQuota], now: refNow)

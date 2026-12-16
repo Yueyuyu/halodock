@@ -87,8 +87,48 @@ enum UsageErrorSeverity: String, Codable, Equatable {
     }
 }
 
+/// 价格规则来源分层：内置默认 → 远端公开目录缓存 → 用户手改/自定义。
+enum PricingRuleSource: String, Codable, Equatable, Sendable {
+    case builtin
+    case remote
+    case custom
+
+    var badgeText: String? {
+        switch self {
+        case .builtin: return nil
+        case .remote: return "公开同步"
+        case .custom: return "自定义"
+        }
+    }
+}
+
+/// 规则匹配精度：用于区分精确计价与新模型兜底估算，避免静默误导。
+enum PricingMatchKind: String, Codable, Equatable, Sendable {
+    case exact
+    case prefix
+    case tierFallback
+    case familyFallback
+    case defaultFallback
+
+    var isFallback: Bool {
+        switch self {
+        case .exact, .prefix: return false
+        case .tierFallback, .familyFallback, .defaultFallback: return true
+        }
+    }
+
+    var badgeLabel: String? {
+        switch self {
+        case .exact, .prefix: return nil
+        case .tierFallback: return "同档估算"
+        case .familyFallback: return "同系估算"
+        case .defaultFallback: return "兜底估算"
+        }
+    }
+}
+
 /// 单模型价格规则（USD / 百万 Token，输出单价含思考 Token）。
-struct ModelPriceRule: Identifiable, Codable, Equatable {
+struct ModelPriceRule: Identifiable, Codable, Equatable, Sendable {
     let id: String
     var displayName: String
     var provider: String
@@ -97,11 +137,116 @@ struct ModelPriceRule: Identifiable, Codable, Equatable {
     var cacheWritePerMillion: Double
     var outputPerMillion: Double
     var isCustom: Bool
+    var isUserOverride: Bool
+    var source: PricingRuleSource
+    var longContextThreshold: Int?
+    var longContextInputMultiplier: Double?
+    var longContextOutputMultiplier: Double?
+
+    init(
+        id: String,
+        displayName: String,
+        provider: String,
+        inputPerMillion: Double,
+        cachedInputPerMillion: Double,
+        cacheWritePerMillion: Double,
+        outputPerMillion: Double,
+        isCustom: Bool,
+        isUserOverride: Bool = false,
+        source: PricingRuleSource? = nil,
+        longContextThreshold: Int? = nil,
+        longContextInputMultiplier: Double? = nil,
+        longContextOutputMultiplier: Double? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.provider = provider
+        self.inputPerMillion = inputPerMillion
+        self.cachedInputPerMillion = cachedInputPerMillion
+        self.cacheWritePerMillion = cacheWritePerMillion
+        self.outputPerMillion = outputPerMillion
+        self.isCustom = isCustom
+        self.isUserOverride = isUserOverride
+        self.source = source ?? (isCustom ? .custom : .builtin)
+        self.longContextThreshold = longContextThreshold
+        self.longContextInputMultiplier = longContextInputMultiplier
+        self.longContextOutputMultiplier = longContextOutputMultiplier
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, provider, inputPerMillion, cachedInputPerMillion, cacheWritePerMillion, outputPerMillion
+        case isCustom, isUserOverride, source, longContextThreshold, longContextInputMultiplier, longContextOutputMultiplier
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? id
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? "自定义"
+        inputPerMillion = try c.decodeIfPresent(Double.self, forKey: .inputPerMillion) ?? 0
+        cachedInputPerMillion = try c.decodeIfPresent(Double.self, forKey: .cachedInputPerMillion) ?? 0
+        cacheWritePerMillion = try c.decodeIfPresent(Double.self, forKey: .cacheWritePerMillion) ?? 0
+        outputPerMillion = try c.decodeIfPresent(Double.self, forKey: .outputPerMillion) ?? 0
+        let customFlag = try c.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
+        isCustom = customFlag
+        isUserOverride = try c.decodeIfPresent(Bool.self, forKey: .isUserOverride) ?? false
+        source = try c.decodeIfPresent(PricingRuleSource.self, forKey: .source) ?? (customFlag ? .custom : .builtin)
+        longContextThreshold = try c.decodeIfPresent(Int.self, forKey: .longContextThreshold)
+        longContextInputMultiplier = try c.decodeIfPresent(Double.self, forKey: .longContextInputMultiplier)
+        longContextOutputMultiplier = try c.decodeIfPresent(Double.self, forKey: .longContextOutputMultiplier)
+    }
+
+    /// v1.3.1 历史默认价格指纹：用于兼容迁移旧版全量保存的 `usage-pricing.json`，避免过期内置价锁死更新。
+    static let legacyBuiltinPriceSignatures: [String: (Double, Double, Double, Double)] = [
+        "gpt-6.2": (2.50, 0.25, 0, 15.00),
+        "gpt-5.4": (2.00, 0.20, 0, 14.00),
+        "gpt-5.3-codex": (1.75, 0.175, 0, 14.00),
+        "gpt-5-mini": (0.25, 0.025, 0, 2.00),
+        "gpt-5": (1.25, 0.125, 0, 10.00),
+        "o3": (2.00, 0.50, 0, 8.00),
+        "gpt-oss-120b": (0.15, 0.04, 0, 0.60),
+        "gemini-4-carbon": (4.00, 0.20, 0, 20.00),
+        "gemini-4-argon": (4.00, 0.20, 0, 20.00),
+        "gemini-4-neon": (3.00, 0.15, 0, 15.00),
+        "gemini-4-hydrogen": (1.50, 0.075, 0, 7.50),
+        "gemini-3.8-flash": (0.75, 0.075, 0, 3.75),
+        "gemini-3.6-flash": (0.75, 0.075, 0, 3.75),
+        "gemini-3.5-flash": (0.30, 0.03, 0, 2.50),
+        "gemini-3.1-pro": (2.00, 0.20, 0, 12.00),
+        "gemini-2.5-pro": (1.25, 0.125, 0, 10.00),
+        "gemini-2.5-flash": (0.30, 0.03, 0, 2.50),
+        "claude-opus-5-5": (4.00, 0.20, 5.00, 20.00),
+        "claude-sonnet-5-5": (2.00, 0.10, 2.50, 10.00),
+        "claude-haiku-5-5": (0.10, 0.01, 0.125, 0.50),
+        "claude-opus-5": (5.00, 0.50, 6.25, 25.00),
+        "claude-sonnet-5": (2.00, 0.20, 2.50, 10.00),
+        "claude-opus-4": (5.00, 0.50, 6.25, 25.00),
+        "claude-sonnet-4": (3.00, 0.30, 3.75, 15.00),
+        "claude-haiku-4": (1.00, 0.10, 1.25, 5.00),
+        "default": (2.00, 0.20, 0, 10.00),
+    ]
+
+    func matchesPrices(_ tuple: (Double, Double, Double, Double)) -> Bool {
+        abs(inputPerMillion - tuple.0) < 1e-6 &&
+        abs(cachedInputPerMillion - tuple.1) < 1e-6 &&
+        abs(cacheWritePerMillion - tuple.2) < 1e-6 &&
+        abs(outputPerMillion - tuple.3) < 1e-6
+    }
 
     static let defaultRules: [ModelPriceRule] = [
         // OpenAI / Codex
-        ModelPriceRule(id: "gpt-6.2", displayName: "GPT-6.2 / Astra", provider: "OpenAI", inputPerMillion: 2.50, cachedInputPerMillion: 0.25, cacheWritePerMillion: 0, outputPerMillion: 15.00, isCustom: false),
-        ModelPriceRule(id: "gpt-5.4", displayName: "GPT-5.4", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 14.00, isCustom: false),
+        ModelPriceRule(id: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", provider: "OpenAI", inputPerMillion: 8.00, cachedInputPerMillion: 0.40, cacheWritePerMillion: 0, outputPerMillion: 40.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6.2-astra", displayName: "GPT-6.2 Astra", provider: "OpenAI", inputPerMillion: 8.00, cachedInputPerMillion: 0.40, cacheWritePerMillion: 0, outputPerMillion: 40.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6.2-sol", displayName: "GPT-6.2 Sol", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.10, cacheWritePerMillion: 0, outputPerMillion: 10.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", provider: "OpenAI", inputPerMillion: 1.00, cachedInputPerMillion: 0.05, cacheWritePerMillion: 0, outputPerMillion: 5.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.10, cacheWritePerMillion: 0, outputPerMillion: 10.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6-astra", displayName: "GPT-6 Astra", provider: "OpenAI", inputPerMillion: 10.00, cachedInputPerMillion: 1.00, cacheWritePerMillion: 0, outputPerMillion: 50.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
+        ModelPriceRule(id: "gpt-6-sol", displayName: "GPT-6 Sol", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 10.00, isCustom: false),
+        ModelPriceRule(id: "gpt-6-luna", displayName: "GPT-6 Luna", provider: "OpenAI", inputPerMillion: 0.10, cachedInputPerMillion: 0.01, cacheWritePerMillion: 0, outputPerMillion: 0.50, isCustom: false),
+        ModelPriceRule(id: "gpt-5.4-pro", displayName: "GPT-5.4 Pro", provider: "OpenAI", inputPerMillion: 30.00, cachedInputPerMillion: 3.00, cacheWritePerMillion: 0, outputPerMillion: 180.00, isCustom: false),
+        ModelPriceRule(id: "gpt-5.4-mini", displayName: "GPT-5.4 Mini", provider: "OpenAI", inputPerMillion: 0.75, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 4.50, isCustom: false),
+        ModelPriceRule(id: "gpt-5.4-nano", displayName: "GPT-5.4 Nano", provider: "OpenAI", inputPerMillion: 0.20, cachedInputPerMillion: 0.02, cacheWritePerMillion: 0, outputPerMillion: 1.25, isCustom: false),
+        ModelPriceRule(id: "gpt-5.4", displayName: "GPT-5.4", provider: "OpenAI", inputPerMillion: 2.50, cachedInputPerMillion: 0.25, cacheWritePerMillion: 0, outputPerMillion: 15.00, isCustom: false, longContextThreshold: 272_000, longContextInputMultiplier: 2.0, longContextOutputMultiplier: 1.5),
         ModelPriceRule(id: "gpt-5.3-codex", displayName: "GPT-5.3 Codex", provider: "OpenAI", inputPerMillion: 1.75, cachedInputPerMillion: 0.175, cacheWritePerMillion: 0, outputPerMillion: 14.00, isCustom: false),
         ModelPriceRule(id: "gpt-5-mini", displayName: "GPT-5 Mini", provider: "OpenAI", inputPerMillion: 0.25, cachedInputPerMillion: 0.025, cacheWritePerMillion: 0, outputPerMillion: 2.00, isCustom: false),
         ModelPriceRule(id: "gpt-5", displayName: "GPT-5 系列", provider: "OpenAI", inputPerMillion: 1.25, cachedInputPerMillion: 0.125, cacheWritePerMillion: 0, outputPerMillion: 10.00, isCustom: false),
@@ -112,9 +257,10 @@ struct ModelPriceRule: Identifiable, Codable, Equatable {
         ModelPriceRule(id: "gemini-4-argon", displayName: "Gemini 4 Argon", provider: "Google", inputPerMillion: 4.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 20.00, isCustom: false),
         ModelPriceRule(id: "gemini-4-neon", displayName: "Gemini 4 Neon", provider: "Google", inputPerMillion: 3.00, cachedInputPerMillion: 0.15, cacheWritePerMillion: 0, outputPerMillion: 15.00, isCustom: false),
         ModelPriceRule(id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", provider: "Google", inputPerMillion: 1.50, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 7.50, isCustom: false),
-        ModelPriceRule(id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", provider: "Google", inputPerMillion: 0.75, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 3.75, isCustom: false),
+        ModelPriceRule(id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", provider: "Google", inputPerMillion: 0.825, cachedInputPerMillion: 0.0825, cacheWritePerMillion: 0, outputPerMillion: 4.125, isCustom: false),
+        ModelPriceRule(id: "gemini-3.7-flash", displayName: "Gemini 3.7 Flash", provider: "Google", inputPerMillion: 0.75, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 3.75, isCustom: false),
         ModelPriceRule(id: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash", provider: "Google", inputPerMillion: 0.75, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 3.75, isCustom: false),
-        ModelPriceRule(id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", provider: "Google", inputPerMillion: 0.30, cachedInputPerMillion: 0.03, cacheWritePerMillion: 0, outputPerMillion: 2.50, isCustom: false),
+        ModelPriceRule(id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", provider: "Google", inputPerMillion: 1.50, cachedInputPerMillion: 0.15, cacheWritePerMillion: 0, outputPerMillion: 9.00, isCustom: false),
         ModelPriceRule(id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", provider: "Google", inputPerMillion: 2.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 12.00, isCustom: false),
         ModelPriceRule(id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", provider: "Google", inputPerMillion: 1.25, cachedInputPerMillion: 0.125, cacheWritePerMillion: 0, outputPerMillion: 10.00, isCustom: false),
         ModelPriceRule(id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", provider: "Google", inputPerMillion: 0.30, cachedInputPerMillion: 0.03, cacheWritePerMillion: 0, outputPerMillion: 2.50, isCustom: false),
@@ -132,12 +278,328 @@ struct ModelPriceRule: Identifiable, Codable, Equatable {
     ]
 }
 
+/// 远端公开价目目录的本地只读缓存结构（仅来自公开只读 GET，不含任何本地隐私数据）。
+struct RemotePricingCatalogCache: Codable, Equatable, Sendable {
+    let syncedAtMs: Int64
+    let sources: [String]
+    let rules: [ModelPriceRule]
+    let agyModelEnums: [Int: String]
+
+    var syncedAt: Date { Date(timeIntervalSince1970: Double(syncedAtMs) / 1000.0) }
+}
+
+/// 公开价目目录解析与三层合并器（纯函数，可 100% 离线单测）。
+enum PricingCatalogParser {
+    static let curatedCatalogURL = URL(string: "https://raw.githubusercontent.com/Yueyuyu/halodock/main/assets/pricing-catalog.json")!
+    static let openRouterModelsURL = URL(string: "https://openrouter.ai/api/v1/models")!
+
+    private struct CuratedCatalogPayload: Decodable {
+        let rules: [ModelPriceRule]?
+        let agyModelEnums: [String: String]?
+    }
+
+    static func parseCuratedCatalog(_ data: Data) -> (rules: [ModelPriceRule], agyEnums: [Int: String])? {
+        guard !data.isEmpty, data.count <= 4 * 1024 * 1024,
+              let decoded = try? JSONDecoder().decode(CuratedCatalogPayload.self, from: data),
+              let rawRules = decoded.rules, !rawRules.isEmpty else {
+            return nil
+        }
+        var validRules: [ModelPriceRule] = []
+        var seen: Set<String> = []
+        for var r in rawRules {
+            let norm = ModelPricingEngine.normalizeKey(r.id)
+            guard !norm.isEmpty, norm != "default", seen.insert(norm).inserted else { continue }
+            guard isSanePrice(r.inputPerMillion), isSanePrice(r.cachedInputPerMillion),
+                  isSanePrice(r.cacheWritePerMillion), isSanePrice(r.outputPerMillion),
+                  (r.inputPerMillion > 0 || r.outputPerMillion > 0) else { continue }
+            r = ModelPriceRule(
+                id: norm,
+                displayName: r.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? norm : r.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+                provider: r.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ModelPricingEngine.inferProvider(for: norm) : r.provider.trimmingCharacters(in: .whitespacesAndNewlines),
+                inputPerMillion: r.inputPerMillion,
+                cachedInputPerMillion: r.cachedInputPerMillion,
+                cacheWritePerMillion: r.cacheWritePerMillion,
+                outputPerMillion: r.outputPerMillion,
+                isCustom: false,
+                isUserOverride: false,
+                source: .remote,
+                longContextThreshold: r.longContextThreshold,
+                longContextInputMultiplier: r.longContextInputMultiplier,
+                longContextOutputMultiplier: r.longContextOutputMultiplier
+            )
+            validRules.append(r)
+        }
+        var enums: [Int: String] = [:]
+        if let rawEnums = decoded.agyModelEnums {
+            for (k, v) in rawEnums {
+                if let code = Int(k), code > 0 {
+                    let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && trimmed.count <= 80 {
+                        enums[code] = trimmed
+                    }
+                }
+            }
+        }
+        return validRules.isEmpty ? nil : (validRules, enums)
+    }
+
+    /// 解析 OpenRouter 公开 `/api/v1/models` 响应（仅提取主流厂商标准文本/推理模型，过滤 `:batch`/`:free`/图片/语音衍生项）。
+    static func parseOpenRouterModels(_ data: Data) -> [ModelPriceRule]? {
+        guard !data.isEmpty, data.count <= 8 * 1024 * 1024,
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = root["data"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let excludedFragments = ["-image", "dall-e", "whisper", "tts", "embedding", "audio", "moderation", "realtime", "search-preview", "safeguard", "guard"]
+        var result: [ModelPriceRule] = []
+        var seen: Set<String> = []
+
+        for item in items {
+            guard let fullID = item["id"] as? String, !fullID.isEmpty, !fullID.contains(":") else { continue }
+            let lowerID = fullID.lowercased()
+            let provider: String
+            let rawModelPart: String
+            if lowerID.hasPrefix("openai/") {
+                provider = "OpenAI"
+                rawModelPart = String(fullID.dropFirst("openai/".count))
+            } else if lowerID.hasPrefix("anthropic/") {
+                provider = "Anthropic"
+                rawModelPart = String(fullID.dropFirst("anthropic/".count))
+            } else if lowerID.hasPrefix("google/") {
+                provider = "Google"
+                rawModelPart = String(fullID.dropFirst("google/".count))
+            } else {
+                continue
+            }
+
+            let lowerPart = rawModelPart.lowercased()
+            if excludedFragments.contains(where: { lowerPart.contains($0) }) { continue }
+            let norm = ModelPricingEngine.normalizeKey(rawModelPart)
+            guard !norm.isEmpty, norm != "default", seen.insert(norm).inserted else { continue }
+
+            guard let pricing = item["pricing"] as? [String: Any],
+                  let promptPerTok = parseDecimal(pricing["prompt"]),
+                  let completionPerTok = parseDecimal(pricing["completion"]) else {
+                continue
+            }
+            let inp = roundPrice(promptPerTok * 1_000_000.0)
+            let outp = roundPrice(completionPerTok * 1_000_000.0)
+            guard isSanePrice(inp), isSanePrice(outp), (inp > 0 || outp > 0) else { continue }
+
+            let cached: Double
+            if let cr = parseDecimal(pricing["input_cache_read"]) {
+                let cVal = roundPrice(cr * 1_000_000.0)
+                cached = isSanePrice(cVal) ? cVal : roundPrice(inp * 0.1)
+            } else {
+                cached = roundPrice(inp * 0.1)
+            }
+
+            // 仅对 Anthropic 保留每百万 Token 缓存写单价（Google 的 input_cache_write 为每小时存储费，Codex 日志不拆分缓存写）
+            var cacheWrite = 0.0
+            if provider == "Anthropic", let cw = parseDecimal(pricing["input_cache_write"]) {
+                let cwVal = roundPrice(cw * 1_000_000.0)
+                if isSanePrice(cwVal) && cwVal >= inp * 0.5 {
+                    cacheWrite = cwVal
+                }
+            }
+
+            var display = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? norm
+            for prefix in ["OpenAI: ", "Anthropic: ", "Google: "] {
+                if display.hasPrefix(prefix) {
+                    display = String(display.dropFirst(prefix.count))
+                }
+            }
+            if display.isEmpty { display = norm }
+
+            // OpenAI GPT-6.x / GPT-5.4 标准长上下文阈值（>272K：输入 2×、输出 1.5×）
+            let hasOpenAILongContext = provider == "OpenAI" && (norm.hasPrefix("gpt-6") || norm == "gpt-5.4")
+            result.append(ModelPriceRule(
+                id: norm,
+                displayName: display,
+                provider: provider,
+                inputPerMillion: inp,
+                cachedInputPerMillion: cached,
+                cacheWritePerMillion: cacheWrite,
+                outputPerMillion: outp,
+                isCustom: false,
+                isUserOverride: false,
+                source: .remote,
+                longContextThreshold: hasOpenAILongContext ? 272_000 : nil,
+                longContextInputMultiplier: hasOpenAILongContext ? 2.0 : nil,
+                longContextOutputMultiplier: hasOpenAILongContext ? 1.5 : nil
+            ))
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    static func mergeRemoteCatalogs(curated: [ModelPriceRule], openRouter: [ModelPriceRule]) -> [ModelPriceRule] {
+        var map: [String: ModelPriceRule] = [:]
+        var order: [String] = []
+        for r in curated {
+            let k = r.id.lowercased()
+            if map[k] == nil { order.append(k) }
+            map[k] = r
+        }
+        for r in openRouter {
+            let k = r.id.lowercased()
+            if map[k] == nil {
+                order.append(k)
+                map[k] = r
+            }
+        }
+        return order.compactMap { map[$0] }
+    }
+
+    /// 三层合并：内置默认（基线） → 远端公开目录（刷新已知价 + 补齐新模型） → 用户自定义/手改（最高优先级，永不被覆盖）。
+    static func mergeAllLayers(
+        builtin: [ModelPriceRule] = ModelPriceRule.defaultRules,
+        remote: [ModelPriceRule] = [],
+        userOverrides: [ModelPriceRule] = []
+    ) -> [ModelPriceRule] {
+        var map: [String: ModelPriceRule] = [:]
+        var order: [String] = []
+
+        func upsert(_ rule: ModelPriceRule, insertBeforeDefault: Bool = false) {
+            let k = rule.id.lowercased()
+            if map[k] == nil {
+                if insertBeforeDefault, let defIdx = order.firstIndex(of: "default") {
+                    order.insert(k, at: defIdx)
+                } else {
+                    order.append(k)
+                }
+            }
+            map[k] = rule
+        }
+
+        // 1. 内置默认规则
+        for r in builtin {
+            var item = r
+            item.source = .builtin
+            item.isUserOverride = false
+            upsert(item)
+        }
+
+        // 2. 远端公开目录覆盖（不覆盖 default；对已有内置条目保留其长上下文阶梯定义）
+        for r in remote where r.id.lowercased() != "default" {
+            let k = r.id.lowercased()
+            var next = r
+            next.isCustom = false
+            next.isUserOverride = false
+            next.source = .remote
+            if let existing = map[k] {
+                if next.longContextThreshold == nil {
+                    next.longContextThreshold = existing.longContextThreshold
+                    next.longContextInputMultiplier = existing.longContextInputMultiplier
+                    next.longContextOutputMultiplier = existing.longContextOutputMultiplier
+                }
+                next.displayName = existing.displayName
+            }
+            upsert(next, insertBeforeDefault: true)
+        }
+
+        // 3. 用户手改与自定义规则（最高优先级）
+        for r in userOverrides {
+            let k = r.id.lowercased()
+            var next = r
+            if map[k] != nil && !r.isCustom {
+                next.isUserOverride = true
+                if next.longContextThreshold == nil, let base = map[k] {
+                    next.longContextThreshold = base.longContextThreshold
+                    next.longContextInputMultiplier = base.longContextInputMultiplier
+                    next.longContextOutputMultiplier = base.longContextOutputMultiplier
+                }
+            } else if r.isCustom {
+                next.source = .custom
+            }
+            upsert(next, insertBeforeDefault: k != "default")
+        }
+
+        return order.compactMap { map[$0] }
+    }
+
+    /// 从旧版全量保存或新版仅覆盖保存的 `usage-pricing.json` 中提取真正的用户自定义/手改项。
+    static func extractUserOverrides(
+        from saved: [ModelPriceRule],
+        currentDefaults: [ModelPriceRule] = ModelPriceRule.defaultRules
+    ) -> [ModelPriceRule] {
+        let defaultByID = Dictionary(uniqueKeysWithValues: currentDefaults.map { ($0.id.lowercased(), $0) })
+        var overrides: [ModelPriceRule] = []
+        for rule in saved {
+            let k = rule.id.lowercased()
+            guard !k.isEmpty else { continue }
+            if rule.isCustom || rule.isUserOverride {
+                overrides.append(rule)
+                continue
+            }
+            // 兼容旧版（v1.3.1）全量落盘：若与旧默认价或当前默认价完全一致，则视为未改动的内置项，不再锁死新价格。
+            if let legacySig = ModelPriceRule.legacyBuiltinPriceSignatures[k], rule.matchesPrices(legacySig) {
+                continue
+            }
+            if let cur = defaultByID[k],
+               rule.matchesPrices((cur.inputPerMillion, cur.cachedInputPerMillion, cur.cacheWritePerMillion, cur.outputPerMillion)) {
+                continue
+            }
+            var migrated = rule
+            migrated.isUserOverride = true
+            overrides.append(migrated)
+        }
+        return overrides
+    }
+
+    private static func parseDecimal(_ raw: Any?) -> Double? {
+        if let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() {
+            let v = num.doubleValue
+            return v.isFinite ? v : nil
+        }
+        if let str = raw as? String, let v = Double(str.trimmingCharacters(in: .whitespacesAndNewlines)), v.isFinite {
+            return v
+        }
+        return nil
+    }
+
+    private static func isSanePrice(_ v: Double) -> Bool {
+        v.isFinite && v >= 0 && v <= 500.0
+    }
+
+    private static func roundPrice(_ v: Double) -> Double {
+        (v * 10_000.0).rounded() / 10_000.0
+    }
+}
+
 enum ModelPricingEngine {
+    struct Resolution: Equatable, Sendable {
+        let rule: ModelPriceRule
+        let matchKind: PricingMatchKind
+    }
+
+    private enum ProviderFamily {
+        case openai
+        case anthropic
+        case google
+        case unknown
+
+        var displayName: String {
+            switch self {
+            case .openai: return "OpenAI"
+            case .anthropic: return "Anthropic"
+            case .google: return "Google"
+            case .unknown: return "自定义"
+            }
+        }
+    }
+
     /// 将原始模型名归一化为便于前缀匹配的键（移除 `(High)/(XHigh)/(Thinking)` 等尾注，并将 `claude-opus-5.5` 规范为 `claude-opus-5-5`）。
     static func normalizeKey(_ rawModel: String) -> String {
         let trimmed = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let lower = trimmed.lowercased()
+        var lower = trimmed.lowercased()
+        for prefix in ["openai/", "anthropic/", "google/"] {
+            if lower.hasPrefix(prefix) {
+                lower = String(lower.dropFirst(prefix.count))
+                break
+            }
+        }
         if lower.contains("orchestrator") {
             if lower.contains("hydrogen") { return "gemini-4-hydrogen" }
             if lower.contains("neon") { return "gemini-4-neon" }
@@ -162,37 +624,154 @@ enum ModelPricingEngine {
         return joined
     }
 
-    static func resolveRule(for rawModel: String, rules: [ModelPriceRule]) -> ModelPriceRule {
+    static func isGenericPlaceholderModel(_ rawModel: String) -> Bool {
+        let trimmed = rawModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty { return true }
+        if trimmed == "codex" || trimmed == "claude" || trimmed == "未知模型" || trimmed == "gemini / antigravity" {
+            return true
+        }
+        if trimmed.hasPrefix("antigravity model #") { return true }
+        return false
+    }
+
+    static func inferProvider(for rawModel: String) -> String {
+        inferFamily(for: normalizeKey(rawModel)).displayName
+    }
+
+    private static func inferFamily(for key: String) -> ProviderFamily {
+        if key.contains("gemini") || key.contains("orchestrator") { return .google }
+        if key.contains("claude") { return .anthropic }
+        if key.contains("gpt") || key.contains("codex") || key.hasPrefix("o1") || key.hasPrefix("o3") || key.hasPrefix("o4") || key.contains("astra") || key.contains("chatgpt") {
+            return .openai
+        }
+        return .unknown
+    }
+
+    private static func detectTier(for key: String, family: ProviderFamily) -> String? {
+        switch family {
+        case .openai:
+            for tier in ["astra", "sol", "terra", "luna", "nano", "mini", "codex", "oss", "pro"] {
+                if hasToken(key, tier) { return tier }
+            }
+            if key.hasPrefix("o3") || key.hasPrefix("o4") || key.hasPrefix("o1") { return "o3" }
+            return nil
+        case .anthropic:
+            for tier in ["opus", "sonnet", "haiku"] {
+                if hasToken(key, tier) { return tier }
+            }
+            return nil
+        case .google:
+            if key.contains("flash-lite") { return "flash-lite" }
+            for tier in ["carbon", "argon", "neon", "hydrogen", "flash", "pro"] {
+                if hasToken(key, tier) { return tier }
+            }
+            return nil
+        case .unknown:
+            return nil
+        }
+    }
+
+    private static func hasToken(_ key: String, _ token: String) -> Bool {
+        if key == token { return true }
+        let parts = key.split(separator: "-").map(String.init)
+        return parts.contains(token)
+    }
+
+    /// 提取规则 ID 中的语义版本号数组用于同类比较（如 `gpt-6.3-astra` -> `[6, 3]`，`claude-opus-5-5` -> `[5, 5]`）。
+    private static func extractVersionTuple(_ id: String) -> [Int] {
+        var nums: [Int] = []
+        var buf = ""
+        for ch in id {
+            if ch.isNumber {
+                buf.append(ch)
+            } else if !buf.isEmpty {
+                if let n = Int(buf), n < 1900 { // 跳过类似 2026 日期段
+                    nums.append(n)
+                }
+                buf = ""
+            }
+        }
+        if !buf.isEmpty, let n = Int(buf), n < 1900 {
+            nums.append(n)
+        }
+        return nums
+    }
+
+    private static func compareVersion(_ a: [Int], _ b: [Int]) -> Int {
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let va = i < a.count ? a[i] : 0
+            let vb = i < b.count ? b[i] : 0
+            if va != vb { return va < vb ? -1 : 1 }
+        }
+        return 0
+    }
+
+    private static func latestRule(in candidates: [ModelPriceRule]) -> ModelPriceRule? {
+        candidates.max { lhs, rhs in
+            let cmp = compareVersion(extractVersionTuple(lhs.id), extractVersionTuple(rhs.id))
+            if cmp != 0 { return cmp < 0 }
+            if abs(lhs.inputPerMillion - rhs.inputPerMillion) > 1e-6 {
+                return lhs.inputPerMillion < rhs.inputPerMillion
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    static func resolve(for rawModel: String, rules: [ModelPriceRule]) -> Resolution {
         let key = normalizeKey(rawModel)
         let effectiveRules = rules.isEmpty ? ModelPriceRule.defaultRules : rules
         if !key.isEmpty {
+            // 1. 精确命中
             if let exact = effectiveRules.first(where: { $0.id.lowercased() == key }) {
-                return exact
+                return Resolution(rule: exact, matchKind: .exact)
             }
+
+            // 2. 严格分隔边界前缀匹配（避免 gpt-5 误匹配 gpt-50）
             var bestPrefix: ModelPriceRule?
-            for rule in effectiveRules where rule.id != "default" {
+            for rule in effectiveRules where rule.id.lowercased() != "default" {
                 let rid = rule.id.lowercased()
-                if key == rid || key.hasPrefix(rid + "-") || key.hasPrefix(rid + ".") || key.hasPrefix(rid) {
+                if key == rid || key.hasPrefix(rid + "-") || key.hasPrefix(rid + ".") || key.hasPrefix(rid + "_") {
                     if bestPrefix == nil || rid.count > bestPrefix!.id.count {
                         bestPrefix = rule
                     }
                 }
             }
-            if let bestPrefix { return bestPrefix }
+            if let bestPrefix {
+                return Resolution(rule: bestPrefix, matchKind: .prefix)
+            }
 
-            // 家族兜底
-            if key.contains("gemini") {
-                if key.contains("flash"), let r = effectiveRules.first(where: { $0.id == "gemini-3.5-flash" }) { return r }
-                if let r = effectiveRules.first(where: { $0.id == "gemini-4-neon" }) { return r }
-            } else if key.contains("claude") {
-                if key.contains("opus"), let r = effectiveRules.first(where: { $0.id == "claude-opus-4" }) { return r }
-                if key.contains("haiku"), let r = effectiveRules.first(where: { $0.id == "claude-haiku-4" }) { return r }
-                if let r = effectiveRules.first(where: { $0.id == "claude-sonnet-4" }) { return r }
-            } else if key.contains("gpt") || key.contains("codex") || key.hasPrefix("o3") {
-                if let r = effectiveRules.first(where: { $0.id == "gpt-5" }) { return r }
+            // 3. 厂商 + 能力档位动态最新版本回退（未来发新模型断网时不再跌回旧代低价）
+            let family = inferFamily(for: key)
+            if family != .unknown {
+                let familyRules = effectiveRules.filter { rule in
+                    let rid = rule.id.lowercased()
+                    guard rid != "default" else { return false }
+                    return inferFamily(for: rid) == family
+                }
+                if let tier = detectTier(for: key, family: family) {
+                    let tierMatches = familyRules.filter { detectTier(for: $0.id.lowercased(), family: family) == tier }
+                    if let bestTier = latestRule(in: tierMatches) {
+                        return Resolution(rule: bestTier, matchKind: .tierFallback)
+                    }
+                }
+                // 4. 同厂商通用最新主力回退（排除 nano/mini/luna/oss/haiku/flash-lite 等超轻量档）
+                let lightTiers: Set<String> = ["nano", "mini", "luna", "oss", "haiku", "flash-lite"]
+                let mainRules = familyRules.filter { r in
+                    guard let t = detectTier(for: r.id.lowercased(), family: family) else { return true }
+                    return !lightTiers.contains(t)
+                }
+                if let bestFamily = latestRule(in: mainRules.isEmpty ? familyRules : mainRules) {
+                    return Resolution(rule: bestFamily, matchKind: .familyFallback)
+                }
             }
         }
-        return effectiveRules.first(where: { $0.id == "default" }) ?? ModelPriceRule.defaultRules.last!
+        let fallback = effectiveRules.first(where: { $0.id.lowercased() == "default" }) ?? ModelPriceRule.defaultRules.last!
+        return Resolution(rule: fallback, matchKind: .defaultFallback)
+    }
+
+    static func resolveRule(for rawModel: String, rules: [ModelPriceRule]) -> ModelPriceRule {
+        resolve(for: rawModel, rules: rules).rule
     }
 
     static func estimateCostUSD(
@@ -201,16 +780,35 @@ enum ModelPricingEngine {
         cachedInput: Int,
         cacheWrite: Int,
         output: Int,
-        rules: [ModelPriceRule]
+        rules: [ModelPriceRule],
+        serviceTier: String? = nil
     ) -> Double {
-        let rule = resolveRule(for: modelName, rules: rules)
-        func subtotal(_ tokens: Int, _ pricePerMillion: Double) -> Double {
-            Double(max(0, tokens)) * max(0.0, pricePerMillion)
+        let rule = resolve(for: modelName, rules: rules).rule
+        let u = max(0, uncachedInput)
+        let c = max(0, cachedInput)
+        let w = max(0, cacheWrite)
+        let o = max(0, output)
+        let promptTotal = u + c + w
+
+        var inputMult = 1.0
+        var outputMult = 1.0
+        if let threshold = rule.longContextThreshold, threshold > 0, promptTotal > threshold {
+            inputMult *= max(1.0, rule.longContextInputMultiplier ?? 1.0)
+            outputMult *= max(1.0, rule.longContextOutputMultiplier ?? 1.0)
         }
-        let inputCost = subtotal(uncachedInput, rule.inputPerMillion)
-        let cachedCost = subtotal(cachedInput, rule.cachedInputPerMillion)
-        let writeCost = subtotal(cacheWrite, rule.cacheWritePerMillion)
-        let outputCost = subtotal(output, rule.outputPerMillion)
+        if let tier = serviceTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           tier == "priority" || tier == "fast" {
+            inputMult *= 2.0
+            outputMult *= 2.0
+        }
+
+        func subtotal(_ tokens: Int, _ pricePerMillion: Double, _ mult: Double) -> Double {
+            Double(tokens) * max(0.0, pricePerMillion) * mult
+        }
+        let inputCost = subtotal(u, rule.inputPerMillion, inputMult)
+        let cachedCost = subtotal(c, rule.cachedInputPerMillion, inputMult)
+        let writeCost = subtotal(w, rule.cacheWritePerMillion, inputMult)
+        let outputCost = subtotal(o, rule.outputPerMillion, outputMult)
         let cost = (inputCost + cachedCost + writeCost + outputCost) / 1_000_000.0
         return cost.isFinite && cost >= 0 ? cost : 0
     }
@@ -218,12 +816,22 @@ enum ModelPricingEngine {
     static func estimateCacheSavingsUSD(
         modelName: String,
         cachedInput: Int,
-        rules: [ModelPriceRule]
+        rules: [ModelPriceRule],
+        totalPromptTokens: Int = 0,
+        serviceTier: String? = nil
     ) -> Double {
         guard cachedInput > 0 else { return 0 }
-        let rule = resolveRule(for: modelName, rules: rules)
+        let rule = resolve(for: modelName, rules: rules).rule
+        var inputMult = 1.0
+        if let threshold = rule.longContextThreshold, threshold > 0, totalPromptTokens > threshold {
+            inputMult *= max(1.0, rule.longContextInputMultiplier ?? 1.0)
+        }
+        if let tier = serviceTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           tier == "priority" || tier == "fast" {
+            inputMult *= 2.0
+        }
         let delta = max(0, rule.inputPerMillion - rule.cachedInputPerMillion)
-        let saved = Double(cachedInput) * delta / 1_000_000.0
+        let saved = Double(cachedInput) * delta * inputMult / 1_000_000.0
         return saved.isFinite && saved >= 0 ? saved : 0
     }
 }
@@ -245,8 +853,10 @@ struct UsageRequestEvent: Identifiable, Equatable {
     let status: UsageEventStatus
     let retries: Int
     let errorSummary: String?
+    let serviceTier: String?
     let precomputedCostUSD: Double?
     let precomputedCacheSavingsUSD: Double?
+    let precomputedMatchKind: PricingMatchKind?
 
     init(
         id: String,
@@ -264,8 +874,10 @@ struct UsageRequestEvent: Identifiable, Equatable {
         status: UsageEventStatus,
         retries: Int,
         errorSummary: String?,
+        serviceTier: String? = nil,
         precomputedCostUSD: Double? = nil,
-        precomputedCacheSavingsUSD: Double? = nil
+        precomputedCacheSavingsUSD: Double? = nil,
+        precomputedMatchKind: PricingMatchKind? = nil
     ) {
         self.id = id
         self.appID = appID
@@ -282,23 +894,29 @@ struct UsageRequestEvent: Identifiable, Equatable {
         self.status = status
         self.retries = retries
         self.errorSummary = errorSummary
+        self.serviceTier = serviceTier
         self.precomputedCostUSD = precomputedCostUSD
         self.precomputedCacheSavingsUSD = precomputedCacheSavingsUSD
+        self.precomputedMatchKind = precomputedMatchKind
     }
 
     func withPrecomputedCosts(rules: [ModelPriceRule]) -> UsageRequestEvent {
+        let resolution = ModelPricingEngine.resolve(for: modelName, rules: rules)
         let cost = ModelPricingEngine.estimateCostUSD(
             modelName: modelName,
             uncachedInput: uncachedInputTokens,
             cachedInput: cachedInputTokens,
             cacheWrite: cacheWriteTokens,
             output: outputTokens,
-            rules: rules
+            rules: rules,
+            serviceTier: serviceTier
         )
         let saved = ModelPricingEngine.estimateCacheSavingsUSD(
             modelName: modelName,
             cachedInput: cachedInputTokens,
-            rules: rules
+            rules: rules,
+            totalPromptTokens: totalInputTokens,
+            serviceTier: serviceTier
         )
         return UsageRequestEvent(
             id: id,
@@ -316,8 +934,10 @@ struct UsageRequestEvent: Identifiable, Equatable {
             status: status,
             retries: retries,
             errorSummary: errorSummary,
+            serviceTier: serviceTier,
             precomputedCostUSD: cost,
-            precomputedCacheSavingsUSD: saved
+            precomputedCacheSavingsUSD: saved,
+            precomputedMatchKind: resolution.matchKind
         )
     }
 
@@ -343,7 +963,8 @@ struct UsageRequestEvent: Identifiable, Equatable {
             cachedInput: cachedInputTokens,
             cacheWrite: cacheWriteTokens,
             output: outputTokens,
-            rules: rules
+            rules: rules,
+            serviceTier: serviceTier
         )
     }
 
@@ -352,8 +973,15 @@ struct UsageRequestEvent: Identifiable, Equatable {
         return ModelPricingEngine.estimateCacheSavingsUSD(
             modelName: modelName,
             cachedInput: cachedInputTokens,
-            rules: rules
+            rules: rules,
+            totalPromptTokens: totalInputTokens,
+            serviceTier: serviceTier
         )
+    }
+
+    func resolvedMatchKind(rules: [ModelPriceRule]) -> PricingMatchKind {
+        if let precomputedMatchKind { return precomputedMatchKind }
+        return ModelPricingEngine.resolve(for: modelName, rules: rules).matchKind
     }
 }
 
@@ -405,6 +1033,10 @@ struct WindowUsageAttribution: Identifiable, Equatable {
     /// 结合当前剩余比例折算的预计剩余可用 Token / 美元
     let estimatedRemainingTokens: Int?
     let estimatedRemainingCostUSD: Double?
+    /// 该窗口内使用了回退/兜底估算单价的模型名列表（用于透明提示，杜绝静默误导）
+    let fallbackModels: [String]
+
+    var hasFallbackPricing: Bool { !fallbackModels.isEmpty }
 
     var usedFraction: Double {
         max(0.0, min(1.0, (100.0 - remainingPercent) / 100.0))
@@ -425,7 +1057,8 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         cacheSavingsUSD: Double,
         requestCount: Int,
         hasLocalTokenData: Bool,
-        isUnthrottledCompanion: Bool = false
+        isUnthrottledCompanion: Bool = false,
+        fallbackModels: [String] = []
     ) {
         self.id = id
         self.appID = appID
@@ -443,6 +1076,7 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         self.requestCount = requestCount
         self.hasLocalTokenData = hasLocalTokenData
         self.isUnthrottledCompanion = isUnthrottledCompanion
+        self.fallbackModels = fallbackModels
 
         let usedFrac = max(0.0, min(1.0, (100.0 - resolvedPct) / 100.0))
         let remFrac = max(0.0, min(1.0, resolvedPct / 100.0))
@@ -530,6 +1164,43 @@ struct ModelUsageBreakdown: Identifiable, Equatable {
     let estimatedCostUSD: Double
     let cacheSavingsUSD: Double
     let averageSpeedTps: Double?
+    let matchedRuleID: String
+    let matchedRuleName: String
+    let matchKind: PricingMatchKind
+
+    init(
+        id: String,
+        appID: PulseAppID,
+        modelName: String,
+        requestCount: Int,
+        uncachedInputTokens: Int,
+        cachedInputTokens: Int,
+        cacheWriteTokens: Int,
+        outputTokens: Int,
+        reasoningTokens: Int,
+        estimatedCostUSD: Double,
+        cacheSavingsUSD: Double,
+        averageSpeedTps: Double?,
+        matchedRuleID: String = "",
+        matchedRuleName: String = "",
+        matchKind: PricingMatchKind = .exact
+    ) {
+        self.id = id
+        self.appID = appID
+        self.modelName = modelName
+        self.requestCount = requestCount
+        self.uncachedInputTokens = uncachedInputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.outputTokens = outputTokens
+        self.reasoningTokens = reasoningTokens
+        self.estimatedCostUSD = estimatedCostUSD
+        self.cacheSavingsUSD = cacheSavingsUSD
+        self.averageSpeedTps = averageSpeedTps
+        self.matchedRuleID = matchedRuleID
+        self.matchedRuleName = matchedRuleName
+        self.matchKind = matchKind
+    }
 
     var totalTokens: Int {
         uncachedInputTokens + cachedInputTokens + cacheWriteTokens + outputTokens
@@ -540,6 +1211,18 @@ struct ModelUsageBreakdown: Identifiable, Equatable {
         guard denom > 0 else { return nil }
         return min(1.0, Double(cachedInputTokens) / Double(denom))
     }
+}
+
+/// 在本机日志中发现的尚未收录精确单价的新模型，用于触发按需同步公开价目或在价格页一键建规。
+struct UncataloguedModelInfo: Identifiable, Equatable, Sendable {
+    let id: String          // normalized key
+    let rawModelName: String
+    let appID: PulseAppID
+    let inferredProvider: String
+    let requestCount: Int
+    let totalTokens: Int
+    let fallbackRule: ModelPriceRule
+    let matchKind: PricingMatchKind
 }
 
 struct AppUsageSummary: Identifiable, Equatable {
@@ -579,6 +1262,10 @@ struct UsageBillingSnapshot: Equatable {
     let quotaHistory: [QuotaHistoryPoint]
     let detectedPlans: [PulseAppID: String]
     let pricingRules: [ModelPriceRule]
+    let uncataloguedModels: [UncataloguedModelInfo]
+    let remoteSyncedAt: Date?
+    let remoteRuleCount: Int
+    let remoteSources: [String]
     let precomputedAppSummaries: [UsageTimeRange: [PulseAppID: AppUsageSummary]]
     let precomputedOverview: [String: UsageOverviewMetrics]
     let todayProjects: [ProjectSpend]
@@ -593,6 +1280,10 @@ struct UsageBillingSnapshot: Equatable {
         quotaHistory: [QuotaHistoryPoint],
         detectedPlans: [PulseAppID: String],
         pricingRules: [ModelPriceRule],
+        uncataloguedModels: [UncataloguedModelInfo] = [],
+        remoteSyncedAt: Date? = nil,
+        remoteRuleCount: Int = 0,
+        remoteSources: [String] = [],
         precomputedAppSummaries: [UsageTimeRange: [PulseAppID: AppUsageSummary]] = [:],
         precomputedOverview: [String: UsageOverviewMetrics] = [:],
         todayProjects: [ProjectSpend] = [],
@@ -606,6 +1297,10 @@ struct UsageBillingSnapshot: Equatable {
         self.quotaHistory = quotaHistory
         self.detectedPlans = detectedPlans
         self.pricingRules = pricingRules
+        self.uncataloguedModels = uncataloguedModels
+        self.remoteSyncedAt = remoteSyncedAt
+        self.remoteRuleCount = remoteRuleCount
+        self.remoteSources = remoteSources
         self.precomputedAppSummaries = precomputedAppSummaries
         self.precomputedOverview = precomputedOverview
         self.todayProjects = todayProjects
@@ -705,6 +1400,57 @@ enum UsageBillingAggregator {
         )
     }
 
+    static func detectUncataloguedModels(
+        requests: [UsageRequestEvent],
+        rules: [ModelPriceRule]
+    ) -> [UncataloguedModelInfo] {
+        struct Acc {
+            let id: String
+            let rawModel: String
+            let appID: PulseAppID
+            var count: Int
+            var tokens: Int
+            let resolution: ModelPricingEngine.Resolution
+        }
+        var map: [String: Acc] = [:]
+        for r in requests {
+            guard !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) else { continue }
+            let norm = ModelPricingEngine.normalizeKey(r.modelName)
+            guard !norm.isEmpty else { continue }
+            let res = ModelPricingEngine.resolve(for: r.modelName, rules: rules)
+            guard res.matchKind.isFallback else { continue }
+            if var acc = map[norm] {
+                acc.count += 1
+                acc.tokens += r.totalTokens
+                map[norm] = acc
+            } else {
+                map[norm] = Acc(
+                    id: norm,
+                    rawModel: r.modelName,
+                    appID: r.appID,
+                    count: 1,
+                    tokens: r.totalTokens,
+                    resolution: res
+                )
+            }
+        }
+        return map.values.map { acc in
+            UncataloguedModelInfo(
+                id: acc.id,
+                rawModelName: acc.rawModel,
+                appID: acc.appID,
+                inferredProvider: ModelPricingEngine.inferProvider(for: acc.id),
+                requestCount: acc.count,
+                totalTokens: acc.tokens,
+                fallbackRule: acc.resolution.rule,
+                matchKind: acc.resolution.matchKind
+            )
+        }.sorted { lhs, rhs in
+            if lhs.totalTokens != rhs.totalTokens { return lhs.totalTokens > rhs.totalTokens }
+            return lhs.id < rhs.id
+        }
+    }
+
     static func precomputeSnapshot(
         requests rawRequests: [UsageRequestEvent],
         errors: [UsageErrorEvent],
@@ -712,10 +1458,14 @@ enum UsageBillingAggregator {
         detectedPlans: [PulseAppID: String],
         pricingRules: [ModelPriceRule],
         quotaSnapshots: [PulseAppID: AppQuotaSnapshot],
+        remoteSyncedAt: Date? = nil,
+        remoteRuleCount: Int = 0,
+        remoteSources: [String] = [],
         now: Date = Date()
     ) -> UsageBillingSnapshot {
         // 1. 后台一次性预计算每条请求的费用与缓存节省（主线程从此零字符串匹配）
         let pricedRequests = rawRequests.map { $0.withPrecomputedCosts(rules: pricingRules) }
+        let uncatalogued = detectUncataloguedModels(requests: pricedRequests, rules: pricingRules)
 
         var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
         var errsByApp: [PulseAppID: [UsageErrorEvent]] = [:]
@@ -730,6 +1480,10 @@ enum UsageBillingAggregator {
             quotaHistory: quotaHistory,
             detectedPlans: detectedPlans,
             pricingRules: pricingRules,
+            uncataloguedModels: uncatalogued,
+            remoteSyncedAt: remoteSyncedAt,
+            remoteRuleCount: remoteRuleCount,
+            remoteSources: remoteSources,
             requestsByApp: reqsByApp,
             errorsByApp: errsByApp
         )
@@ -783,6 +1537,10 @@ enum UsageBillingAggregator {
             quotaHistory: quotaHistory,
             detectedPlans: detectedPlans,
             pricingRules: pricingRules,
+            uncataloguedModels: uncatalogued,
+            remoteSyncedAt: remoteSyncedAt,
+            remoteRuleCount: remoteRuleCount,
+            remoteSources: remoteSources,
             precomputedAppSummaries: summariesByRange,
             precomputedOverview: overviewByKey,
             todayProjects: ProjectSpend.today(pricedRequests, now: now, prices: pricingRules),
@@ -924,6 +1682,7 @@ enum UsageBillingAggregator {
                 var wCost = 0.0
                 var wSavings = 0.0
                 var wCount = 0
+                var wFallbackSet: Set<String> = []
                 if hasLocal && !isFullUnticking {
                     for r in allAppRequests where r.timestamp >= windowStart && r.timestamp <= now.addingTimeInterval(60) {
                         guard matchesModelGroup(modelName: r.modelName, groupLabel: group) else { continue }
@@ -931,6 +1690,10 @@ enum UsageBillingAggregator {
                         wCost += r.estimatedCostUSD(rules: rules)
                         wSavings += r.cacheSavingsUSD(rules: rules)
                         wCount += 1
+                        if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName),
+                           r.resolvedMatchKind(rules: rules).isFallback {
+                            wFallbackSet.insert(r.modelName)
+                        }
                     }
                 }
                 attributions.append(WindowUsageAttribution(
@@ -947,7 +1710,8 @@ enum UsageBillingAggregator {
                     estimatedCostUSD: wCost,
                     cacheSavingsUSD: wSavings,
                     requestCount: wCount,
-                    hasLocalTokenData: hasLocal
+                    hasLocalTokenData: hasLocal,
+                    fallbackModels: wFallbackSet.sorted()
                 ))
             }
 
@@ -963,11 +1727,16 @@ enum UsageBillingAggregator {
             if appID == .codex && !attributions.isEmpty && !attributions.contains(where: { $0.durationSeconds <= 6 * 3600 }) {
                 let start5h = now.addingTimeInterval(-5 * 3_600)
                 var tok5h = 0, cost5h = 0.0, save5h = 0.0, cnt5h = 0
+                var fallback5h: Set<String> = []
                 for r in allAppRequests where r.timestamp >= start5h && r.timestamp <= now.addingTimeInterval(60) {
                     tok5h += r.totalTokens
                     cost5h += r.estimatedCostUSD(rules: rules)
                     save5h += r.cacheSavingsUSD(rules: rules)
                     cnt5h += 1
+                    if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName),
+                       r.resolvedMatchKind(rules: rules).isFallback {
+                        fallback5h.insert(r.modelName)
+                    }
                 }
                 attributions.append(WindowUsageAttribution(
                     id: "codex:companion-5h",
@@ -984,7 +1753,8 @@ enum UsageBillingAggregator {
                     cacheSavingsUSD: save5h,
                     requestCount: cnt5h,
                     hasLocalTokenData: hasLocal,
-                    isUnthrottledCompanion: true
+                    isUnthrottledCompanion: true,
+                    fallbackModels: fallback5h.sorted()
                 ))
             }
 
@@ -1118,7 +1888,9 @@ enum UsageBillingAggregator {
             dict[key] = acc
         }
         return dict.values.map { acc in
-            ModelUsageBreakdown(
+            let res = ModelPricingEngine.resolve(for: acc.model, rules: rules)
+            let effectiveKind: PricingMatchKind = ModelPricingEngine.isGenericPlaceholderModel(acc.model) ? .exact : res.matchKind
+            return ModelUsageBreakdown(
                 id: "\(acc.appID.rawValue)::\(acc.model)",
                 appID: acc.appID,
                 modelName: acc.model,
@@ -1130,7 +1902,10 @@ enum UsageBillingAggregator {
                 reasoningTokens: acc.reasoning,
                 estimatedCostUSD: acc.cost,
                 cacheSavingsUSD: acc.savings,
-                averageSpeedTps: acc.speedSec > 0.1 ? Double(acc.speedOut) / acc.speedSec : nil
+                averageSpeedTps: acc.speedSec > 0.1 ? Double(acc.speedOut) / acc.speedSec : nil,
+                matchedRuleID: res.rule.id,
+                matchedRuleName: res.rule.displayName,
+                matchKind: effectiveKind
             )
         }.sorted { lhs, rhs in
             if abs(lhs.estimatedCostUSD - rhs.estimatedCostUSD) > 0.0001 {

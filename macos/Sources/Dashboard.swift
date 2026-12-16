@@ -41,6 +41,8 @@ final class Dashboard: ObservableObject {
     @Published private(set) var networkResetInProgress = false
     @Published private(set) var networkResetNotice: String?
     @Published private(set) var usageBilling: UsageBillingSnapshot = .empty
+    @Published private(set) var pricingAutoSyncEnabled: Bool
+    @Published private(set) var pricingSyncState: PricingSyncState = .idle
     @Published private(set) var celebratingApps: Set<PulseAppID> = []
     @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
     @Published private(set) var note: String?
@@ -57,6 +59,8 @@ final class Dashboard: ObservableObject {
     private lazy var center = UNUserNotificationCenter.current()
     private var timer: Timer?
     private var lastUsageRefreshAt = Date.distantPast
+    private var lastAutoPricingSyncAttemptAt: Date = .distantPast
+    private let autoPricingSyncCooldown: TimeInterval = 24 * 3_600
     private var celebrationWorkItems: [PulseAppID: DispatchWorkItem] = [:]
     private var networkResetNoticeClearWorkItem: DispatchWorkItem?
     private lazy var monitor = ReadOnlyMonitor { [weak self] event in self?.apply(event) }
@@ -91,6 +95,7 @@ final class Dashboard: ObservableObject {
             if self.usageBilling != snapshot {
                 self.usageBilling = snapshot
             }
+            self.maybeAutoSyncPricingCatalogIfNeeded(for: snapshot)
         }
     }
     var onBadgeChange: ((Int?) -> Void)?
@@ -181,14 +186,58 @@ final class Dashboard: ObservableObject {
         usageCollector.recordQuotaSnapshots(allQuotaSnapshots())
     }
 
+    func setPricingAutoSyncEnabled(_ enabled: Bool) {
+        guard pricingAutoSyncEnabled != enabled else { return }
+        pricingAutoSyncEnabled = enabled
+        defaults.set(enabled, forKey: "usagePricingAutoSync")
+        if enabled {
+            maybeAutoSyncPricingCatalogIfNeeded(for: usageBilling)
+        }
+    }
+
+    func syncPublicPricingCatalog(manual: Bool = true) {
+        if !manual {
+            lastAutoPricingSyncAttemptAt = Date()
+            defaults.set(lastAutoPricingSyncAttemptAt.timeIntervalSince1970, forKey: "usagePricingAutoSyncLastAttempt")
+        }
+        usageCollector.syncPublicPricingCatalog(quotaSnapshots: allQuotaSnapshots()) { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pricingSyncState = state
+            }
+        }
+    }
+
+    private func maybeAutoSyncPricingCatalogIfNeeded(for snapshot: UsageBillingSnapshot) {
+        guard pricingAutoSyncEnabled,
+              !snapshot.uncataloguedModels.isEmpty,
+              pricingSyncState != .syncing,
+              !ProcessInfo.processInfo.arguments.contains("--self-test") else {
+            return
+        }
+        let now = Date()
+        guard now.timeIntervalSince(lastAutoPricingSyncAttemptAt) >= autoPricingSyncCooldown else {
+            return
+        }
+        syncPublicPricingCatalog(manual: false)
+    }
+
     func updatePricingRule(_ rule: ModelPriceRule) {
+        var edited = rule
+        if !edited.isCustom {
+            edited.isUserOverride = true
+        }
         var next = usageCollector.currentRules()
-        if let idx = next.firstIndex(where: { $0.id == rule.id }) {
-            next[idx] = rule
+        if let idx = next.firstIndex(where: { $0.id.lowercased() == edited.id.lowercased() }) {
+            next[idx] = edited
         } else {
-            next.append(rule)
+            next.append(edited)
         }
         usageCollector.updatePricingRules(next, quotaSnapshots: allQuotaSnapshots())
+    }
+
+    func revertPricingRuleOverride(id: String) {
+        usageCollector.revertPricingRuleOverride(id: id, quotaSnapshots: allQuotaSnapshots())
     }
 
     func addCustomPricingRule(
@@ -210,14 +259,16 @@ final class Dashboard: ObservableObject {
             cachedInputPerMillion: max(0, cached),
             cacheWritePerMillion: max(0, cacheWrite),
             outputPerMillion: max(0, output),
-            isCustom: true
+            isCustom: true,
+            isUserOverride: false,
+            source: .custom
         )
         updatePricingRule(rule)
     }
 
     func deleteCustomPricingRule(id: String) {
         guard id != "default" else { return }
-        let next = usageCollector.currentRules().filter { !($0.id == id && $0.isCustom) }
+        let next = usageCollector.currentRules().filter { !($0.id.lowercased() == id.lowercased() && $0.isCustom) }
         usageCollector.updatePricingRules(next, quotaSnapshots: allQuotaSnapshots())
     }
 
@@ -426,6 +477,11 @@ final class Dashboard: ObservableObject {
         focusProfile = defaults.string(forKey: "haloFocusProfile").flatMap(FocusProfile.init(rawValue:)) ?? .standard
         appLanguage = defaults.string(forKey: "haloAppLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .system
         onboardingCompletedVersion = defaults.integer(forKey: "haloOnboardingCompletedVersion")
+        pricingAutoSyncEnabled = defaults.object(forKey: "usagePricingAutoSync") as? Bool ?? true
+        let savedSyncAttempt = defaults.double(forKey: "usagePricingAutoSyncLastAttempt")
+        if savedSyncAttempt > 0 {
+            lastAutoPricingSyncAttemptAt = Date(timeIntervalSince1970: savedSyncAttempt)
+        }
         var restoredGroups: [PulseAppID: String] = [:]
         for id in PulseAppID.allCases {
             if let saved = defaults.string(forKey: "pulsePinnedQuotaGroup.\(id.rawValue)"), !saved.isEmpty {

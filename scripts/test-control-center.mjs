@@ -32,4 +32,55 @@ assert.doesNotMatch(renderTasks()+renderOverview()+renderUsage(),/Demo-Project|4
 assert.match(renderUsage(),/演示隐私/);
 state.payload.preferences.focusProfile='standard';
 assert.match(renderTasks(),/Demo-Project/);
-console.log('PASS control center privacy, active speed, weekly limit and pinned groups');
+
+// Verify fallback pricing warning, model breakdown fallback badge, and uncatalogued model sync card
+state.payload.preferences.pricingAutoSync = true;
+state.payload.usage = {
+  appSummaries: [{
+    id: 'codex', capability: 'fullLocalAndQuota', capabilityBadge: '额度 + 本地日志',
+    planLabel: 'ChatGPT Pro Lite', hasLocalEvents: true,
+    windowAttributions: [{
+      id: 'codex:weekly', windowLabel: '周限额', shortTag: '周',
+      remaining: 76, remainingPercent: 76.0, usedPercent: 24.0,
+      resetsAtMs: Date.now() + 86400000, durationMs: 7 * 86400000,
+      totalTokens: 100000000, estimatedCostUSD: 220.0,
+      estimatedFullTokens: 416666667, estimatedFullCostUSD: 916.67,
+      estimatedRemainingTokens: 316666667, estimatedRemainingCostUSD: 696.67,
+      requestCount: 100, hasLocalTokenData: true, isUnthrottledCompanion: false,
+      fallbackModels: ['gpt-6.9-astra']
+    }],
+    quotaTrend: []
+  }],
+  requests: [{
+    id: 'r1', appId: 'codex', timestampMs: Date.now(), modelName: 'gpt-6.9-astra',
+    uncachedInputTokens: 1000, cachedInputTokens: 9000, cacheWriteTokens: 0, outputTokens: 200,
+    totalTokens: 10200, estimatedCostUSD: 0.02, cacheSavingsUSD: 0.07,
+    matchKind: 'tierFallback', matchedRuleName: 'GPT-6.3 Astra', status: 'success', retries: 0
+  }],
+  errors: [],
+  pricingRules: [{
+    id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', provider: 'OpenAI',
+    inputPerMillion: 8, cachedInputPerMillion: 0.4, cacheWritePerMillion: 0, outputPerMillion: 40,
+    isCustom: false, isUserOverride: false, source: 'remote',
+    longContextThreshold: 272000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+  }],
+  uncataloguedModels: [{
+    id: 'gpt-6.9-astra', rawModelName: 'gpt-6.9-astra', appId: 'codex',
+    inferredProvider: 'OpenAI', requestCount: 100, totalTokens: 100000000,
+    matchKind: 'tierFallback',
+    fallbackRule: { id: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', inputPerMillion: 8, cachedInputPerMillion: 0.4, cacheWritePerMillion: 0, outputPerMillion: 40 }
+  }],
+  remoteSyncedAtMs: Date.now(), remoteRuleCount: 42, remoteSources: ['HaloDock 公开价目']
+};
+state.usageTab = 'quota';
+assert.match(renderUsage(), /含估算单价/);
+assert.match(renderUsage(), /ChatGPT Pro Lite/);
+state.usageTab = 'overview';
+assert.match(renderUsage(), /同档估算 · GPT-6\.3 Astra/);
+state.usageTab = 'pricing';
+const pricingHtml = renderUsage();
+assert.match(pricingHtml, /检测到 1 个尚未收录精确单价的新模型/);
+assert.match(pricingHtml, /autoSyncPricingChk/);
+assert.match(pricingHtml, /同步公开价目/);
+assert.match(pricingHtml, /&gt;272K 上下文/);
+console.log('PASS control center privacy, active speed, weekly limit, pinned groups and pricing fallback UI');
