@@ -333,6 +333,12 @@ enum CoreTests {
         try check(FloatingPlacement.detachedCapsuleX(side: .right, visibleFrame: primary) == primary.maxX - FloatingPlacement.railWidth - FloatingPlacement.defaultRightMargin, "detached capsule right inset")
         try check(FloatingPlacement.detachedCapsuleX(side: .left, visibleFrame: primary) == primary.minX + FloatingPlacement.defaultRightMargin, "detached capsule left inset")
 
+        // 贴边弧翼拖动迟滞：贴边状态下横向手抖 <= 72pt 不脱离，超过 72pt 脱离，回靠边缘 <= 28pt 重新吸附
+        try check(FloatingPlacement.berthDragEdge(candidate: FloatingPoint(x: primary.maxX - 64 - 45, y: 300), currentAttached: true, currentSide: .right, visibleFrame: primary) == .right, "berth stays attached on right with 45pt hand drift")
+        try check(FloatingPlacement.berthDragEdge(candidate: FloatingPoint(x: primary.maxX - 64 - 80, y: 300), currentAttached: true, currentSide: .right, visibleFrame: primary) == nil, "berth detaches into capsule past 72pt pull")
+        try check(FloatingPlacement.berthDragEdge(candidate: FloatingPoint(x: primary.maxX - 64 - 45, y: 300), currentAttached: false, currentSide: .right, visibleFrame: primary) == nil, "detached drag stays capsule until within 28pt")
+        try check(FloatingPlacement.berthDragEdge(candidate: FloatingPoint(x: 20, y: 300), currentAttached: false, currentSide: .right, visibleFrame: primary) == .left, "detached drag re-attaches on opposite left edge within 28pt")
+
         // 稳定透明合成画布：右侧展开或收起，侧轨顶右坐标不变
         let rail = FloatingPoint(x: 1432, y: 360)
         let canvasOrigin = FloatingPlacement.canvasOrigin(forRailOrigin: rail, railSize: railSize, side: .right)

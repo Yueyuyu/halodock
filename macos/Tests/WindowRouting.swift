@@ -93,8 +93,48 @@ extension FloatingWindowController {
         // Switch back to berth -> attaches flush to edge
         tm.setFloatingRailStyle(.berth)
         precondition(tc.dockState.attached && tc.dockState.mode == .compact, "switching back to berth attaches flush to edge")
+
+        // Verify panel.frame NEVER shifts or resizes during hover expand / slot switching / collapse
+        let now = Date()
+        tm.apply(.connected)
+        tm.apply(.quota(WeeklyQuota(remaining: 32, reset: now.addingTimeInterval(3600))))
+        let agSnap = AppQuotaSnapshot(
+            id: .antigravity, isOpen: true, quotaState: .ready, readMode: .auto,
+            windows: [
+                QuotaWindow(id: "ag-5h", label: "5 小时", remaining: 97, remainingPercent: 97.9, reset: now.addingTimeInterval(3600), group: "Gemini", shortTag: "5h"),
+                QuotaWindow(id: "ag-wk", label: "周额度", remaining: 98, remainingPercent: 98.3, reset: now.addingTimeInterval(86400 * 5), group: "Gemini", shortTag: "周")
+            ],
+            sourceLabel: "官方 agy CLI", notice: nil, hasStoredCredential: true, updatedAt: now
+        )
+        tm.applyExtraSnapshots([.antigravity: agSnap], codexOpen: true)
+        tc.handleModelLayoutChange()
+        let baseFrame = tc.panel!.frame
+        tc.applyHoverTarget(.network)
+        tc.expandTemporarily()
+        precondition(tc.panel!.frame == baseFrame, "panel frame shifted on network expand: \(baseFrame) -> \(tc.panel!.frame)")
+        tc.applyHoverTarget(.app(.codex))
+        tc.syncWindowFrame()
+        precondition(tc.panel!.frame == baseFrame, "panel frame shifted on codex switch: \(baseFrame) -> \(tc.panel!.frame)")
+        tc.applyHoverTarget(.app(.antigravity))
+        tc.dockState.measuredPanelHeight = 521
+        tc.syncWindowFrame()
+        precondition(tc.panel!.frame == baseFrame, "panel frame shifted on antigravity lower-slot switch: \(baseFrame) -> \(tc.panel!.frame)")
+        tc.collapsePanel()
+        precondition(tc.panel!.frame == baseFrame, "panel frame shifted on collapse: \(baseFrame) -> \(tc.panel!.frame)")
+
+        // Verify vertical drag along edge with ±40pt horizontal hand drift stays smoothly attached without morphing
+        let dragOriginBefore = tc.railOrigin
+        tc.handleDragStart()
+        tc.handleDragMove(dx: -40, dy: 45)
+        precondition(tc.dockState.attached && tc.dockState.side == .right && abs(tc.railOrigin.x - dragOriginBefore.x) < 0.01, "vertical drag up with 40pt drift stayed attached on right")
+        let upY = tc.railOrigin.y
+        tc.handleDragMove(dx: -35, dy: -60)
+        precondition(tc.dockState.attached && tc.dockState.side == .right && abs(tc.railOrigin.x - dragOriginBefore.x) < 0.01 && tc.railOrigin.y < upY, "vertical drag down with 35pt drift stayed attached and moved smoothly down")
+        tc.handleDragEnd(dx: -35, dy: -60)
+        precondition(tc.dockState.attached && tc.dockState.mode == .compact, "drag end stays attached berth when auto-retract is off")
+
         tc.panel?.orderOut(nil)
-        print("PASS live rail style & auto-retract transitions")
+        print("PASS live rail style, zero-jitter canvas & edge-drag hysteresis")
     }
     let point = NSPoint(x:safe.midX,y:safe.midY)
     let frame = NSRect(x:point.x-36,y:point.y-16,width:72,height:32)

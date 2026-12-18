@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Combine
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -333,28 +334,33 @@ private struct PulseDesktopDockView: View {
     }
 
     var body: some View {
-        ZStack(alignment: dock.side == .right ? .topTrailing : .topLeading) {
+        ZStack(alignment: .topLeading) {
             Color.clear
             if dock.mode == .docked {
                 dockedSliverView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: dock.side == .right ? .topTrailing : .topLeading)
             } else {
-                HStack(alignment: .top, spacing: CGFloat(FloatingPlacement.railPanelGap)) {
-                    if dock.side == .right {
-                        if dock.mode == .expanded { detailBubblePanel.transition(.opacity) }
-                        railView
-                    } else {
-                        railView
-                        if dock.mode == .expanded { detailBubblePanel.transition(.opacity) }
+                // 详情气泡与侧轨分离为独立图层，气泡显隐或高度变化不参与侧轨布局，彻底消除侧轨抖动。
+                ZStack(alignment: dock.side == .right ? .topLeading : .topTrailing) {
+                    Color.clear
+                    if dock.mode == .expanded {
+                        detailBubblePanel.transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: dock.mode == .expanded)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                railView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: dock.side == .right ? .topTrailing : .topLeading)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: dock.mode == .expanded)
         .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .environment(\.floatingTheme, theme)
         .frame(width: CGFloat(FloatingPlacement.canvasWidth),
                height: dock.canvasHeight,
-               alignment: dock.side == .right ? .topTrailing : .topLeading)
+               alignment: .topLeading)
     }
 
     private var dockedSliverView: some View {
@@ -1599,6 +1605,7 @@ final class FloatingWindowController: NSObject {
     private let dockState = PulseDockState()
     private var panel: NonActivatingPulsePanel?
     private var canvasHost: PulseCanvasHostView?
+    private weak var hostingView: NSView?
     private var screenObserver: NSObjectProtocol?
     private var workspaceActivateObserver: NSObjectProtocol?
     private var workspaceSpaceObserver: NSObjectProtocol?
@@ -1697,10 +1704,10 @@ final class FloatingWindowController: NSObject {
     private func applyHoverTarget(_ target: HoverTarget) {
         switch target {
         case .network:
-            dockState.selectedNetwork = true
+            if !dockState.selectedNetwork { dockState.selectedNetwork = true }
         case .app(let id):
-            dockState.selectedNetwork = false
-            dockState.selectedApp = id
+            if dockState.selectedNetwork { dockState.selectedNetwork = false }
+            if dockState.selectedApp != id { dockState.selectedApp = id }
         }
     }
 
@@ -1721,15 +1728,24 @@ final class FloatingWindowController: NSObject {
     }
 
     private func currentCanvasHeight() -> Double {
-        let railH: Double
-        if dockState.mode == .docked {
-            railH = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true).railHeight
-        } else {
-            railH = currentRailSize().height
-        }
-        let panelOffset = (dockState.mode == .expanded) ? currentPanelTopOffset() : 0.0
-        let panelH = (dockState.mode == .expanded) ? Double(dockState.measuredPanelHeight) : 0.0
-        return FloatingPlacement.requiredCanvasHeight(railHeight: railH, panelTopOffset: panelOffset, panelHeight: panelH)
+        // 按当前页静态结构（含最底槽位最大偏移与最大气泡高度）恒定预留透明画布高度，
+        // 避免悬停展开、槽位切换、收起或开始拖动时改变窗口尺寸导致侧轨上下跳动。
+        let attachedForCanvas = dockState.attached || dockState.mode == .docked || dashboard.floatingRailStyle == .berth
+        let layout = FloatingPlacement.multiAppLayout(
+            slots: currentRailSlots(),
+            attached: attachedForCanvas,
+            hasPager: currentHasPager(),
+            hasTopPin: hasTopNetworkPin,
+            hasPanelButton: true
+        )
+        let maxRingY = layout.slots.last?.ringCenterY ?? layout.topPinSlot?.ringCenterY ?? 40.0
+        let maxPanelOffset = FloatingPlacement.panelTopOffset(forRingCenterY: maxRingY, attached: attachedForCanvas)
+        let reservedBubbleH = max(FloatingPlacement.maxBubbleHeight, Double(dockState.measuredPanelHeight))
+        return FloatingPlacement.requiredCanvasHeight(
+            railHeight: layout.railHeight,
+            panelTopOffset: maxPanelOffset,
+            panelHeight: reservedBubbleH
+        )
     }
 
     private func currentRailSlots() -> [RailSlotSpec] {
@@ -2135,7 +2151,13 @@ final class FloatingWindowController: NSObject {
                 if !self.dockState.pinned { self.collapsePanel() }
             },
             onPanelHeightChange: { [weak self] _ in
-                self?.syncWindowFrame()
+                guard let self else { return }
+                let needed = self.currentCanvasHeight()
+                if abs(Double(self.dockState.canvasHeight) - needed) > 0.5 {
+                    self.syncWindowFrame()
+                } else {
+                    self.refreshInputRegion()
+                }
             },
             onBubbleAnchorView: { [weak host, weak self] view in
                 host?.bubbleAnchorView = view
@@ -2143,9 +2165,11 @@ final class FloatingWindowController: NSObject {
             }
         )
         let hosting = FirstMouseHostingView(rootView: dockView)
+        hosting.sizingOptions = []
         hosting.frame = host.bounds
         hosting.autoresizingMask = [.width, .height]
         host.addSubview(hosting)
+        self.hostingView = hosting
 
         host.railHitRectProvider = { [weak self] in
             guard let self else { return .zero }
@@ -2239,7 +2263,9 @@ final class FloatingWindowController: NSObject {
     }
 
     private func handleHoverRail(_ hovering: Bool, localPoint: NSPoint?) {
-        dockState.isHoveringRail = hovering
+        if dockState.isHoveringRail != hovering {
+            dockState.isHoveringRail = hovering
+        }
         if !hovering && dockState.isHoveringPanelButton {
             dockState.isHoveringPanelButton = false
         }
@@ -2616,32 +2642,56 @@ final class FloatingWindowController: NSObject {
             screens: screens
         ) ?? screens.first
 
+        var shapeChanged = false
         if dashboard.floatingRailStyle == .berth,
            let activeScreen,
-           let edge = FloatingPlacement.dockingSide(railOrigin: candidate, visibleFrame: activeScreen) {
+           let edge = FloatingPlacement.berthDragEdge(
+               candidate: candidate,
+               currentAttached: dockState.attached,
+               currentSide: dockState.side,
+               visibleFrame: activeScreen
+           ) {
             let berthSize = FloatingPlacement.railSize(mode: .compact, attached: true, slots: slots, hasPager: hasPager, hasTopPin: hasTopNetworkPin, hasPanelButton: true)
-            let berthY = FloatingPlacement.alignedOriginY(
-                fromOriginY: candidate.y,
-                fromHeight: floatingSize.height,
-                fromAttached: false,
-                toHeight: berthSize.height,
-                toAttached: true
-            )
-            dockState.attached = true
-            dockState.side = edge
+            let berthY: Double
+            if dragStartWasAttached {
+                berthY = dragStartRailOrigin.y + dy
+            } else {
+                berthY = FloatingPlacement.alignedOriginY(
+                    fromOriginY: candidate.y,
+                    fromHeight: floatingSize.height,
+                    fromAttached: false,
+                    toHeight: berthSize.height,
+                    toAttached: true
+                )
+            }
+            if !dockState.attached {
+                dockState.attached = true
+                shapeChanged = true
+            }
+            if dockState.side != edge {
+                dockState.side = edge
+                shapeChanged = true
+            }
             railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: berthY, railSize: berthSize, visibleFrame: activeScreen)
             lastSyncedRailHeight = berthSize.height
         } else {
-            dockState.attached = false
+            if dockState.attached {
+                dockState.attached = false
+                shapeChanged = true
+            }
             if let activeScreen {
-                dockState.side = FloatingPlacement.preferredSide(forRailOrigin: candidate, visibleFrame: activeScreen)
+                let nextSide = FloatingPlacement.preferredSide(forRailOrigin: candidate, visibleFrame: activeScreen)
+                if dockState.side != nextSide {
+                    dockState.side = nextSide
+                    shapeChanged = true
+                }
                 railOrigin = FloatingPlacement.clampRailOrigin(candidate, railSize: floatingSize, visibleFrame: activeScreen)
             } else {
                 railOrigin = candidate
             }
             lastSyncedRailHeight = floatingSize.height
         }
-        syncWindowFrame()
+        syncWindowFrame(forceAtomicLayout: shapeChanged, skipInputRegionRefresh: !shapeChanged)
     }
 
     private func handleDragEnd(dx: Double, dy: Double) {
@@ -2798,12 +2848,10 @@ final class FloatingWindowController: NSObject {
         leaveGraceWorkItem = nil
     }
 
-    private func syncWindowFrame() {
+    private func syncWindowFrame(forceAtomicLayout: Bool = false, skipInputRegionRefresh: Bool = false) {
         guard let panel else { return }
         let canvasH = currentCanvasHeight()
-        if abs(dockState.canvasHeight - CGFloat(canvasH)) > 0.5 {
-            dockState.canvasHeight = CGFloat(canvasH)
-        }
+        let canvasChanged = abs(dockState.canvasHeight - CGFloat(canvasH)) > 0.5
         let targetOrigin: FloatingPoint
         if dockState.mode == .docked {
             let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true).railHeight
@@ -2818,12 +2866,28 @@ final class FloatingWindowController: NSObject {
             targetOrigin = FloatingPlacement.canvasOrigin(forRailOrigin: railOrigin, railSize: size, side: dockState.side, canvasHeight: canvasH)
         }
         let targetFrame = NSRect(origin: targetOrigin.cgPoint, size: NSSize(width: FloatingPlacement.canvasWidth, height: canvasH))
-        if abs(panel.frame.size.height - targetFrame.size.height) > 0.5 || abs(panel.frame.size.width - targetFrame.size.width) > 0.5 {
-            panel.setFrame(targetFrame, display: true)
-        } else {
-            if panel.frame.origin != targetOrigin.cgPoint { panel.setFrameOrigin(targetOrigin.cgPoint) }
+        let sizeChanged = abs(panel.frame.size.height - targetFrame.size.height) > 0.5
+            || abs(panel.frame.size.width - targetFrame.size.width) > 0.5
+        if canvasChanged || sizeChanged || forceAtomicLayout {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if canvasChanged {
+                dockState.canvasHeight = CGFloat(canvasH)
+            }
+            if sizeChanged {
+                panel.setFrame(targetFrame, display: false)
+            } else if panel.frame.origin != targetOrigin.cgPoint {
+                panel.setFrameOrigin(targetOrigin.cgPoint)
+            }
+            hostingView?.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+            CATransaction.commit()
+        } else if panel.frame.origin != targetOrigin.cgPoint {
+            panel.setFrameOrigin(targetOrigin.cgPoint)
         }
-        refreshInputRegion()
+        if !skipInputRegionRefresh {
+            refreshInputRegion()
+        }
     }
 
     private func refreshInputRegion() {

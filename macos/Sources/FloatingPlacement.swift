@@ -125,11 +125,13 @@ enum FloatingPlacement {
     static let sliverHitWidth: Double = 20.0
     static let sliverHeight: Double = 96.0
     static let panelWidth: Double = 270.0
+    static let maxBubbleHeight: Double = 544.0
     static let railPanelGap: Double = 8.0
     static let canvasWidth: Double = panelWidth + railPanelGap + railWidth // 342pt
     static let canvasHeight: Double = 520.0
     static let dragThreshold: Double = 6.0
     static let dockingThreshold: Double = 28.0
+    static let berthDragDetachThreshold: Double = 72.0
     static let defaultRightMargin: Double = 16.0
     static let minGrabbableRailWidth: Double = 16.0
     static let minGrabbableRailHeight: Double = 24.0
@@ -422,6 +424,33 @@ enum FloatingPlacement {
     static func initialMode(pinned: Bool, attached: Bool, autoRetract: Bool) -> DockMode {
         if pinned { return .expanded }
         return collapsedMode(attached: attached, autoRetract: autoRetract)
+    }
+
+    /// 贴边弧翼拖动迟滞策略：已贴边时允许最多 72pt 横向手抖而不脱离屏幕边缘，仅大幅拖入屏中才临时转为胶囊；脱离后靠近边缘 28pt 内重新吸附。
+    static func berthDragEdge(
+        candidate: FloatingPoint,
+        currentAttached: Bool,
+        currentSide: DockSide,
+        railWidth: Double = railWidth,
+        visibleFrame: FloatingRect,
+        attachThreshold: Double = dockingThreshold,
+        detachThreshold: Double = berthDragDetachThreshold
+    ) -> DockSide? {
+        let distLeft = candidate.x - visibleFrame.minX
+        let distRight = visibleFrame.maxX - (candidate.x + railWidth)
+        if currentAttached {
+            let opposite: DockSide = (currentSide == .left) ? .right : .left
+            let distCurrent = (currentSide == .left) ? distLeft : distRight
+            let distOpposite = (opposite == .left) ? distLeft : distRight
+            if distOpposite <= attachThreshold && distOpposite < distCurrent {
+                return opposite
+            }
+            if distCurrent <= detachThreshold {
+                return currentSide
+            }
+            return nil
+        }
+        return dockingSide(railOrigin: candidate, railWidth: railWidth, visibleFrame: visibleFrame, threshold: attachThreshold)
     }
 
     static func dragEndAttachSide(
