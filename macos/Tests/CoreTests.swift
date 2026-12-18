@@ -311,6 +311,28 @@ enum CoreTests {
         try check(FloatingPlacement.dockingSide(railOrigin: FloatingPoint(x: 1512 - 64 - 20, y: 300), visibleFrame: primary) == .right, "right edge dock <= 28")
         try check(FloatingPlacement.dockingSide(railOrigin: FloatingPoint(x: 600, y: 300), visibleFrame: primary) == nil, "middle does not dock")
 
+        // 浮窗样式（贴边弧翼 / 悬浮胶囊）与贴边自动收回策略
+        try check(FloatingPlacement.collapsedMode(attached: true, autoRetract: false) == .compact, "attached berth stays open when auto-retract is off")
+        try check(FloatingPlacement.collapsedMode(attached: true, autoRetract: true) == .docked, "attached berth retracts to sliver when auto-retract is on")
+        try check(FloatingPlacement.collapsedMode(attached: false, autoRetract: true) == .compact, "floating capsule never retracts to sliver")
+        try check(FloatingPlacement.initialAttached(style: .berth, savedAttached: false) == true, "berth style always starts attached")
+        try check(FloatingPlacement.initialAttached(style: .capsule, savedAttached: false) == false, "capsule style starts detached when unsaved")
+        try check(FloatingPlacement.initialMode(pinned: false, attached: true, autoRetract: false) == .compact, "berth without auto-retract starts expanded rail on edge")
+        try check(FloatingPlacement.initialMode(pinned: false, attached: true, autoRetract: true) == .docked, "berth with auto-retract starts as sliver")
+        try check(FloatingPlacement.initialMode(pinned: true, attached: true, autoRetract: true) == .expanded, "pinned dock always starts expanded")
+        try check(FloatingPlacement.dragEndAttachSide(style: .berth, autoDock: false, railOrigin: FloatingPoint(x: 900, y: 300), visibleFrame: primary) == .right, "berth style always snaps to nearest right edge")
+        try check(FloatingPlacement.dragEndAttachSide(style: .berth, autoDock: false, railOrigin: FloatingPoint(x: 300, y: 300), visibleFrame: primary) == .left, "berth style always snaps to nearest left edge")
+        try check(FloatingPlacement.dragEndAttachSide(style: .capsule, autoDock: false, railOrigin: FloatingPoint(x: 1512 - 64 - 10, y: 300), visibleFrame: primary) == nil, "capsule with autoDock off does not snap")
+        try check(FloatingPlacement.dragEndAttachSide(style: .capsule, autoDock: true, railOrigin: FloatingPoint(x: 1512 - 64 - 10, y: 300), visibleFrame: primary) == .right, "capsule with autoDock on snaps at edge")
+        let capLayout = FloatingPlacement.multiAppLayout(hasSpeeds: [false, true], attached: false, hasTopPin: true, hasPanelButton: true)
+        let berthLayout = FloatingPlacement.multiAppLayout(hasSpeeds: [false, true], attached: true, hasTopPin: true, hasPanelButton: true)
+        let alignedY = FloatingPlacement.alignedOriginY(fromOriginY: 400, fromHeight: capLayout.railHeight, fromAttached: false, toHeight: berthLayout.railHeight, toAttached: true)
+        let capSlot0Top = 400 + capLayout.railHeight - FloatingPlacement.floatingEndPad
+        let berthSlot0Top = alignedY + berthLayout.railHeight - FloatingPlacement.attachedEndPad
+        try check(abs(capSlot0Top - berthSlot0Top) < 0.001, "toggling berth/capsule preserves slot0 screen Y")
+        try check(FloatingPlacement.detachedCapsuleX(side: .right, visibleFrame: primary) == primary.maxX - FloatingPlacement.railWidth - FloatingPlacement.defaultRightMargin, "detached capsule right inset")
+        try check(FloatingPlacement.detachedCapsuleX(side: .left, visibleFrame: primary) == primary.minX + FloatingPlacement.defaultRightMargin, "detached capsule left inset")
+
         // 稳定透明合成画布：右侧展开或收起，侧轨顶右坐标不变
         let rail = FloatingPoint(x: 1432, y: 360)
         let canvasOrigin = FloatingPlacement.canvasOrigin(forRailOrigin: rail, railSize: railSize, side: .right)
@@ -1334,6 +1356,8 @@ enum CoreTests {
             controlCenterTheme: "follow",
             floatingSurfaceHex: "#F8FAFC",
             appLanguage: "en",
+            floatingRailStyle: FloatingRailStyle.capsule.rawValue,
+            floatingDockAutoRetract: true,
             floatingAppsPerPage: 6,
             floatingVisibilityMode: FloatingVisibilityMode.autoHideOnFullscreen.rawValue,
             floatingDisplayMode: FloatingDisplayMode.followMouse.rawValue,
@@ -1343,10 +1367,10 @@ enum CoreTests {
         let jsonData = try backup.encodedJSON()
         try check(!HaloConfigBackup.containsForbiddenSecretKeys(in: jsonData), "config export contains zero forbidden secret keys")
         let decoded = try HaloConfigBackup.decode(from: jsonData)
-        try check(decoded.floatingSurfaceHex == "#F8FAFC" && decoded.floatingAppsPerPage == 6 && decoded.focusProfile == "presentationPrivacy", "config round-trip preserves fields")
+        try check(decoded.floatingSurfaceHex == "#F8FAFC" && decoded.floatingAppsPerPage == 6 && decoded.focusProfile == "presentationPrivacy" && decoded.floatingRailStyle == "capsule" && decoded.floatingDockAutoRetract == true, "config round-trip preserves fields")
         let partialOldJSON = Data("{\"schemaVersion\":1,\"floatingSurfaceHex\":\"#1E3A8A\"}".utf8)
         let resilient = try HaloConfigBackup.decode(from: partialOldJSON)
-        try check(resilient.floatingSurfaceHex == "#1E3A8A" && resilient.silentLoginLaunch == true && resilient.hotKeys.enabled == true, "partial legacy config decodes with safe defaults")
+        try check(resilient.floatingSurfaceHex == "#1E3A8A" && resilient.floatingRailStyle == "berth" && resilient.floatingDockAutoRetract == false && resilient.silentLoginLaunch == true && resilient.hotKeys.enabled == true, "partial legacy config decodes with safe defaults")
         let leakyJSON = Data("{\"oauthToken\":\"abc\"}".utf8)
         try check(HaloConfigBackup.containsForbiddenSecretKeys(in: leakyJSON), "secret key guard flags token fields")
 

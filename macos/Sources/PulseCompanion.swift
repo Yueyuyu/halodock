@@ -235,8 +235,12 @@ enum OfflineBundleSmoke {
         }
         guard let floatingCompact = FloatingWindowController.offscreenBitmap(model, mode: .compact),
               hasInk(floatingCompact, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
+              let floatingBerthCompact = FloatingWindowController.offscreenBitmap(model, mode: .compact, attached: true),
+              hasInk(floatingBerthCompact, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
               let floatingExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded),
               hasInk(floatingExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
+              let floatingBerthExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded, attached: true),
+              hasInk(floatingBerthExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)),
               let networkExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded, selectedNetwork: true),
               hasInk(networkExpanded, minWidth: Int(FloatingPlacement.canvasWidth), minHeight: Int(FloatingPlacement.canvasHeight)) else {
             print("FAIL blank floating dock"); return false

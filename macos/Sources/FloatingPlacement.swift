@@ -411,6 +411,55 @@ enum FloatingPlacement {
         return railCenterX < visibleFrame.midX ? .left : .right
     }
 
+    static func collapsedMode(attached: Bool, autoRetract: Bool) -> DockMode {
+        (attached && autoRetract) ? .docked : .compact
+    }
+
+    static func initialAttached(style: FloatingRailStyle, savedAttached: Bool) -> Bool {
+        style == .berth ? true : savedAttached
+    }
+
+    static func initialMode(pinned: Bool, attached: Bool, autoRetract: Bool) -> DockMode {
+        if pinned { return .expanded }
+        return collapsedMode(attached: attached, autoRetract: autoRetract)
+    }
+
+    static func dragEndAttachSide(
+        style: FloatingRailStyle,
+        autoDock: Bool,
+        railOrigin: FloatingPoint,
+        railWidth: Double = railWidth,
+        visibleFrame: FloatingRect
+    ) -> DockSide? {
+        if style == .berth {
+            return preferredSide(forRailOrigin: railOrigin, railWidth: railWidth, visibleFrame: visibleFrame)
+        }
+        return autoDock ? dockingSide(railOrigin: railOrigin, railWidth: railWidth, visibleFrame: visibleFrame) : nil
+    }
+
+    /// 切换贴边弧翼与悬浮胶囊时，对齐首槽位顶部屏幕坐标，避免图标视觉跳动。
+    static func alignedOriginY(
+        fromOriginY y: Double,
+        fromHeight: Double,
+        fromAttached: Bool,
+        toHeight: Double,
+        toAttached: Bool
+    ) -> Double {
+        let oldEndPad = fromAttached ? attachedEndPad : floatingEndPad
+        let newEndPad = toAttached ? attachedEndPad : floatingEndPad
+        return y + (fromHeight - oldEndPad) - (toHeight - newEndPad)
+    }
+
+    /// 贴边窄条与完整侧轨之间切换时保持垂直中心不变。
+    static func centeredOriginY(fromOriginY y: Double, fromHeight: Double, toHeight: Double) -> Double {
+        y + (fromHeight - toHeight) / 2.0
+    }
+
+    /// 从贴边弧翼切回独立悬浮胶囊时的默认内移 X 坐标。
+    static func detachedCapsuleX(side: DockSide, railWidth: Double = railWidth, visibleFrame: FloatingRect) -> Double {
+        (side == .left) ? (visibleFrame.minX + defaultRightMargin) : (visibleFrame.maxX - railWidth - defaultRightMargin)
+    }
+
     /// 稳定透明合成画布：侧轨位于画布顶部右侧（side == .right）或顶部左侧（side == .left），
     /// 展开或收起只改变画布内可见区域，侧轨屏幕坐标恒定不变。
     /// 注：AppKit 坐标系原点在左下角，因此画布顶边 = railOrigin.y + railSize.height。

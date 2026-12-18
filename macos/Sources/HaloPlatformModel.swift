@@ -1,6 +1,47 @@
 import Foundation
 
-// MARK: - 1. 浮窗可见性、全屏避让与多显示器策略
+// MARK: - 1. 浮窗样式、可见性、全屏避让与多显示器策略
+
+enum FloatingRailStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case berth = "berth"
+    case capsule = "capsule"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .berth: return "sidebar.right"
+        case .capsule: return "capsule.portrait"
+        }
+    }
+
+    func title(language: AppLanguage = .system) -> String {
+        switch self {
+        case .berth:
+            return HaloI18n.text("贴边弧翼", en: "Edge Berth", language: language)
+        case .capsule:
+            return HaloI18n.text("悬浮胶囊", en: "Floating Capsule", language: language)
+        }
+    }
+
+    func shortTitle(language: AppLanguage = .system) -> String {
+        switch self {
+        case .berth:
+            return HaloI18n.text("贴边弧翼", en: "Berth", language: language)
+        case .capsule:
+            return HaloI18n.text("悬浮胶囊", en: "Capsule", language: language)
+        }
+    }
+
+    func subtitle(language: AppLanguage = .system) -> String {
+        switch self {
+        case .berth:
+            return HaloI18n.text("紧贴屏幕边缘并以弧翼融入边框，可选是否自动收回窄条", en: "Flush against the screen edge with curved flares; optional auto-retract", language: language)
+        case .capsule:
+            return HaloI18n.text("独立圆角胶囊，可在桌面任意位置自由停放", en: "Standalone rounded capsule that floats anywhere on screen", language: language)
+        }
+    }
+}
 
 enum FloatingVisibilityMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case alwaysShow = "alwaysShow"
@@ -341,7 +382,9 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
     // 浮窗行为、可见性与多屏
     var floatingVisible: Bool
     var floatingAlwaysOnTop: Bool
+    var floatingRailStyle: String
     var floatingAutoDock: Bool
+    var floatingDockAutoRetract: Bool
     var floatingLivingMotion: Bool
     var floatingNetworkMonitor: Bool
     var floatingAppsPerPage: Int
@@ -375,7 +418,9 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         appLanguage: String = AppLanguage.system.rawValue,
         floatingVisible: Bool = true,
         floatingAlwaysOnTop: Bool = true,
+        floatingRailStyle: String = FloatingRailStyle.berth.rawValue,
         floatingAutoDock: Bool = false,
+        floatingDockAutoRetract: Bool = false,
         floatingLivingMotion: Bool = true,
         floatingNetworkMonitor: Bool = true,
         floatingAppsPerPage: Int = FloatingPlacement.defaultAppsPerPage,
@@ -399,7 +444,9 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         self.appLanguage = appLanguage
         self.floatingVisible = floatingVisible
         self.floatingAlwaysOnTop = floatingAlwaysOnTop
+        self.floatingRailStyle = FloatingRailStyle(rawValue: floatingRailStyle)?.rawValue ?? FloatingRailStyle.berth.rawValue
         self.floatingAutoDock = floatingAutoDock
+        self.floatingDockAutoRetract = floatingDockAutoRetract
         self.floatingLivingMotion = floatingLivingMotion
         self.floatingNetworkMonitor = floatingNetworkMonitor
         self.floatingAppsPerPage = FloatingPlacement.clampAppsPerPage(floatingAppsPerPage)
@@ -426,7 +473,10 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         appLanguage = (try? c.decode(String.self, forKey: .appLanguage)) ?? AppLanguage.system.rawValue
         floatingVisible = (try? c.decode(Bool.self, forKey: .floatingVisible)) ?? true
         floatingAlwaysOnTop = (try? c.decode(Bool.self, forKey: .floatingAlwaysOnTop)) ?? true
+        let rawStyle = (try? c.decode(String.self, forKey: .floatingRailStyle)) ?? FloatingRailStyle.berth.rawValue
+        floatingRailStyle = FloatingRailStyle(rawValue: rawStyle)?.rawValue ?? FloatingRailStyle.berth.rawValue
         floatingAutoDock = (try? c.decode(Bool.self, forKey: .floatingAutoDock)) ?? false
+        floatingDockAutoRetract = (try? c.decode(Bool.self, forKey: .floatingDockAutoRetract)) ?? false
         floatingLivingMotion = (try? c.decode(Bool.self, forKey: .floatingLivingMotion)) ?? true
         floatingNetworkMonitor = (try? c.decode(Bool.self, forKey: .floatingNetworkMonitor)) ?? true
         floatingAppsPerPage = FloatingPlacement.clampAppsPerPage((try? c.decode(Int.self, forKey: .floatingAppsPerPage)) ?? FloatingPlacement.defaultAppsPerPage)

@@ -1900,6 +1900,46 @@ private struct PreferencesSectionView: View {
             }
 
             settingsGroup(title: t("浮窗", "Rail")) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("浮窗样式", "Rail Style"))
+                            .font(.system(size: 13, weight: .medium))
+                        Text(model.floatingRailStyle.subtitle(language: model.appLanguage))
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 4) {
+                        ForEach(FloatingRailStyle.allCases) { style in
+                            let selected = model.floatingRailStyle == style
+                            Button {
+                                model.setFloatingRailStyle(style)
+                            } label: {
+                                Label(style.title(language: model.appLanguage), systemImage: style.symbol)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .fixedSize()
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        selected ? (palette.isLight ? palette.cardBg : palette.cardElevatedBg) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(selected ? palette.green.opacity(0.6) : Color.clear, lineWidth: 1)
+                                    )
+                                    .foregroundStyle(selected ? palette.inkPrimary : palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+
+                Divider().overlay(palette.border)
+
                 LazyVGrid(columns: twoCols, alignment: .leading, spacing: 10) {
                     compactToggleTile(
                         title: t("显示浮窗", "Show Rail"),
@@ -1912,10 +1952,18 @@ private struct PreferencesSectionView: View {
                         isOn: Binding(get: { model.floatingAlwaysOnTop }, set: { _ in model.toggleFloatingAlwaysOnTop() })
                     )
                     compactToggleTile(
-                        title: t("贴边自动吸附", "Auto-Dock to Edge"),
-                        subtitle: t("拖到边缘松手自动收起", "Collapse automatically when dropped at edge"),
+                        title: t("贴边后自动收回", "Auto-Retract on Edge"),
+                        subtitle: t("离开后收为窄条，关闭则保持弧翼常驻", "Retract to sliver when idle; off keeps berth open"),
+                        isOn: Binding(get: { model.floatingDockAutoRetract }, set: { model.setFloatingDockAutoRetract($0) })
+                    )
+                    compactToggleTile(
+                        title: t("拖边自动吸附", "Auto-Dock Capsule"),
+                        subtitle: model.floatingRailStyle == .berth
+                            ? t("弧翼样式默认贴边，切至胶囊时生效", "Applies to Floating Capsule style")
+                            : t("悬浮胶囊拖到边缘松手自动贴边", "Snap floating capsule to edge when dropped"),
                         isOn: Binding(get: { model.floatingAutoDock }, set: { _ in model.toggleFloatingAutoDock() })
                     )
+                    .opacity(model.floatingRailStyle == .berth ? 0.62 : 1.0)
                     compactToggleTile(
                         title: t("图标动效", "Icon Motion"),
                         subtitle: t("任务需处理时轻跃一次", "Bounce once for attention"),
@@ -1950,24 +1998,26 @@ private struct PreferencesSectionView: View {
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background(palette.subtleFill.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
 
-                Divider().overlay(palette.border)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(t("重置浮窗位置", "Reset Rail Position"))
-                            .font(.system(size: 12.5, weight: .medium))
-                        Text(t("将悬浮轨恢复到当前屏幕右侧默认位置", "Restore floating rail to default right-edge position"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(palette.inkMuted)
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("重置浮窗位置", "Reset Rail Position"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(t("恢复到当前屏幕右侧默认位置", "Restore default right-edge position"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Spacer(minLength: 4)
+                        Button(t("立即重置", "Reset")) {
+                            model.requestResetFloatingPosition()
+                        }
+                        .buttonStyle(ControlCenterGhostButtonStyle())
+                        .fixedSize()
                     }
-                    Spacer()
-                    Button(t("立即重置", "Reset Now")) {
-                        model.requestResetFloatingPosition()
-                    }
-                    .buttonStyle(ControlCenterGhostButtonStyle())
-                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(palette.subtleFill.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
         }

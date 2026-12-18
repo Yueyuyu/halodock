@@ -23,33 +23,79 @@ extension FloatingWindowController {
     defer { for w in [sidecar, sentinel, panel] { w.orderOut(nil) } }
     let safe = NSScreen.screens[0].visibleFrame
     // A full rail is saved at quit. At launch only the offline slot may exist
-    // until the other apps and quotas load. Replaying this must not move the top.
-    let positionSuite = "position." + UUID().uuidString
-    let prefs = UserDefaults(suiteName: positionSuite)!
-    defer { prefs.removePersistentDomain(forName: positionSuite) }
-    prefs.set(FloatingDisplayMode.specificScreen.rawValue, forKey: "floatingDisplayMode")
-    prefs.set(false, forKey: "floatingNetworkMonitor")
-    prefs.set(true, forKey: "halodockMigratedFromPulseV1")
-    let model = Dashboard(defaults: prefs)
-    let initial = FloatingWindowController(dashboard: model, defaults: prefs)
-    let shortHeight = initial.currentRailSize().height
-    let fullHeight = shortHeight + 178
-    let saved = FloatingPoint(x: safe.midX, y: safe.midY - fullHeight / 2)
-    initial.railOrigin = saved
-    initial.lastSyncedRailHeight = fullHeight
-    initial.saveRailOrigin()
-    for _ in 0..<3 {
-        let next = FloatingWindowController(dashboard: model, defaults: prefs)
-        next.restoreOrInitPosition()
-        let top = next.railOrigin.y + shortHeight
-        precondition(abs(top - (saved.y + fullHeight)) < 0.01, "rail shifted after restart")
-        next.repositionForDisplayPolicyIfNeeded(force: true)
-        precondition(abs(next.railOrigin.y + shortHeight - top) < 0.01 && next.railOrigin.x == saved.x)
-        next.railOrigin = FloatingPoint(x: next.railOrigin.x, y: top - fullHeight)
-        next.lastSyncedRailHeight = fullHeight
-        next.saveRailOrigin()
+    // until the other apps and quotas load. Replaying this must not move the top
+    // in either floating capsule or edge-attached berth style.
+    for style in FloatingRailStyle.allCases {
+        let positionSuite = "position.\(style.rawValue)." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: positionSuite)!
+        defer { prefs.removePersistentDomain(forName: positionSuite) }
+        prefs.set(FloatingDisplayMode.specificScreen.rawValue, forKey: "floatingDisplayMode")
+        prefs.set(false, forKey: "floatingNetworkMonitor")
+        prefs.set(style.rawValue, forKey: "floatingRailStyle")
+        prefs.set(false, forKey: "floatingDockAutoRetract")
+        prefs.set(true, forKey: "halodockMigratedFromPulseV1")
+        let model = Dashboard(defaults: prefs)
+        let initial = FloatingWindowController(dashboard: model, defaults: prefs)
+        precondition(initial.dockState.attached == (style == .berth), "initial attached matches style")
+        precondition(initial.dockState.mode == .compact, "initial mode stays visible when auto-retract is off")
+        let shortHeight = initial.currentRailSize().height
+        let fullHeight = shortHeight + 178
+        let expectedX = style == .berth ? Double(safe.maxX) - FloatingPlacement.railWidth : Double(safe.midX)
+        let saved = FloatingPoint(x: expectedX, y: Double(safe.midY) - fullHeight / 2)
+        initial.railOrigin = saved
+        initial.lastSyncedRailHeight = fullHeight
+        initial.saveRailOrigin()
+        for _ in 0..<3 {
+            let next = FloatingWindowController(dashboard: model, defaults: prefs)
+            next.restoreOrInitPosition()
+            let top = next.railOrigin.y + shortHeight
+            precondition(abs(top - (saved.y + fullHeight)) < 0.01, "rail shifted after restart (\(style.rawValue))")
+            next.repositionForDisplayPolicyIfNeeded(force: true)
+            precondition(abs(next.railOrigin.y + shortHeight - top) < 0.01 && abs(next.railOrigin.x - expectedX) < 0.01, "rail shifted after display policy (\(style.rawValue))")
+            next.railOrigin = FloatingPoint(x: next.railOrigin.x, y: top - fullHeight)
+            next.lastSyncedRailHeight = fullHeight
+            next.saveRailOrigin()
+        }
     }
-    print("PASS stable rail position after three cold starts")
+    print("PASS stable rail position after three cold starts (berth + capsule)")
+
+    // Verify live style switching (berth <-> capsule) and auto-retract toggle behavior.
+    do {
+        let toggleSuite = "styleToggle." + UUID().uuidString
+        let togglePrefs = UserDefaults(suiteName: toggleSuite)!
+        defer { togglePrefs.removePersistentDomain(forName: toggleSuite) }
+        togglePrefs.set(true, forKey: "halodockMigratedFromPulseV1")
+        let tm = Dashboard(defaults: togglePrefs)
+        let tc = FloatingWindowController(dashboard: tm, defaults: togglePrefs)
+        tm.onFloatingSettingsChange = { [weak tc] in tc?.applyVisibilityAndLevel() }
+        tc.ensurePanel()
+        tc.restoreOrInitPosition()
+        precondition(tm.floatingRailStyle == .berth && tc.dockState.attached && tc.dockState.mode == .compact, "default berth starts attached & visible")
+        // Expand then collapse with auto-retract OFF -> stays attached berth (.compact)
+        tc.expandTemporarily()
+        precondition(tc.dockState.mode == .expanded && tc.dockState.attached)
+        tc.collapsePanel()
+        precondition(tc.dockState.mode == .compact && tc.dockState.attached, "auto-retract off keeps berth open after collapse")
+        // Turn auto-retract ON while idle in .compact -> retracts immediately to .docked sliver
+        tm.setFloatingDockAutoRetract(true)
+        precondition(tc.dockState.mode == .docked && tc.dockState.attached, "auto-retract on retracts idle berth to sliver")
+        // Expand from sliver then collapse -> retracts back to .docked sliver
+        tc.expandTemporarily()
+        precondition(tc.dockState.mode == .expanded && tc.dockState.attached)
+        tc.collapsePanel()
+        precondition(tc.dockState.mode == .docked && tc.dockState.attached, "auto-retract on retracts after collapse")
+        // Turn auto-retract OFF while retracted -> emerges immediately into attached berth (.compact)
+        tm.setFloatingDockAutoRetract(false)
+        precondition(tc.dockState.mode == .compact && tc.dockState.attached, "auto-retract off expands sliver to berth")
+        // Switch style to capsule -> detaches inward from screen edge
+        tm.setFloatingRailStyle(.capsule)
+        precondition(!tc.dockState.attached && tc.dockState.mode == .compact, "switching to capsule detaches rail")
+        // Switch back to berth -> attaches flush to edge
+        tm.setFloatingRailStyle(.berth)
+        precondition(tc.dockState.attached && tc.dockState.mode == .compact, "switching back to berth attaches flush to edge")
+        tc.panel?.orderOut(nil)
+        print("PASS live rail style & auto-retract transitions")
+    }
     let point = NSPoint(x:safe.midX,y:safe.midY)
     let frame = NSRect(x:point.x-36,y:point.y-16,width:72,height:32)
     sentinel.setFrame(safe, display: false)
@@ -60,9 +106,16 @@ extension FloatingWindowController {
     panel.order(.below, relativeTo: sentinel.windowNumber)
     sidecar.order(.below, relativeTo: panel.windowNumber)
     RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+    let cases: [(DockMode, Bool)] = [
+        (.compact, false),
+        (.expanded, false),
+        (.compact, true),
+        (.expanded, true),
+        (.docked, true),
+    ]
     for side in [DockSide.left,.right] {
-        for mode in [DockMode.compact,.expanded,.docked] {
-            c.dockState.side=side; c.dockState.mode=mode; c.dockState.attached = mode == .docked
+        for (mode, attached) in cases {
+            c.dockState.side=side; c.dockState.mode=mode; c.dockState.attached = attached
             c.syncWindowFrame()
             let rail=c.inputRegion!.rail
             let blank = CGPoint(x: rail.midX, y: rail.minY-36)
@@ -84,7 +137,7 @@ extension FloatingWindowController {
                        abs(panel.convertPoint(fromScreen: point).x - local.x) <= 1 &&
                        abs(panel.convertPoint(fromScreen: point).y - local.y) <= 1 { return }
                 } while Date() < deadline
-                preconditionFailure("Routing \(side) \(mode) at \(local) expected \(expected.windowNumber), got \(result), ignoresMouseEvents=\(panel.ignoresMouseEvents)")
+                preconditionFailure("Routing \(side) \(mode) attached=\(attached) at \(local) expected \(expected.windowNumber), got \(result), ignoresMouseEvents=\(panel.ignoresMouseEvents)")
             }
             checkReceiver(at: CGPoint(x: rail.midX, y: rail.midY), expected: panel)
             checkReceiver(at: blank, expected: sidecar)
@@ -96,9 +149,14 @@ extension FloatingWindowController {
             let center=CGPoint(x:rail.midX,y:rail.midY)
             hit(CGPoint(x:150,y:10),false,"transparent")
             hit(center,true,"rail")
-            if mode == .compact {
+            if mode == .compact && !attached {
                 hit(CGPoint(x:rail.minX+1,y:rail.minY+1),false,"round corner")
                 hit(CGPoint(x:side == .right ? 65 : 270,y:rail.midY),false,"unused bubble canvas")
+            } else if mode == .compact && attached {
+                let outerCornerX = side == .right ? rail.minX + 2 : rail.maxX - 2
+                hit(CGPoint(x: outerCornerX, y: rail.maxY - 2), false, "berth top flare cutout")
+                hit(CGPoint(x: outerCornerX, y: rail.minY + 2), false, "berth bottom flare cutout")
+                hit(CGPoint(x: side == .right ? 65 : 270, y: rail.midY), false, "unused bubble canvas (berth)")
             } else if mode == .docked {
                 precondition(rail.width == CGFloat(FloatingPlacement.sliverWidth))
                 hit(CGPoint(x:side == .right ? rail.minX-2 : rail.maxX+2,y:rail.midY),false,"invisible sliver margin")
@@ -112,11 +170,11 @@ extension FloatingWindowController {
             c.isAutoHidden=false
             c.isDragging=true;hit(.zero,true,"drag")
             c.isDragging=false;hit(.zero,false,"release")
-            print("PASS",side,mode,panel.frame.size,rail)
+            print("PASS",side,mode,"attached=\(attached)",panel.frame.size,rail)
 
         }
     }
-    precondition(target.count == 6)
+    precondition(target.count == 10)
     print("PASS underlying button callbacks", target.count)
  }
 }

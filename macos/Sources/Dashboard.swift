@@ -20,7 +20,9 @@ final class Dashboard: ObservableObject {
     @Published private(set) var alerts: Bool
     @Published private(set) var floatingVisible: Bool
     @Published private(set) var floatingAlwaysOnTop: Bool
+    @Published private(set) var floatingRailStyle: FloatingRailStyle
     @Published private(set) var floatingAutoDock: Bool
+    @Published private(set) var floatingDockAutoRetract: Bool
     @Published private(set) var floatingLivingMotion: Bool
     @Published private(set) var floatingNetworkMonitor: Bool
     @Published private(set) var floatingAppsPerPage: Int
@@ -451,8 +453,10 @@ final class Dashboard: ObservableObject {
         alerts = defaults.bool(forKey: "taskAlerts")
         floatingVisible = defaults.object(forKey: "floatingWindowVisible") as? Bool ?? true
         floatingAlwaysOnTop = defaults.object(forKey: "floatingAlwaysOnTop") as? Bool ?? true
+        floatingRailStyle = defaults.string(forKey: "floatingRailStyle").flatMap(FloatingRailStyle.init(rawValue:)) ?? .berth
         // 遵循 AGENTS.md：自动贴边默认关闭，手动贴边不受开关影响。
         floatingAutoDock = defaults.bool(forKey: "floatingAutoDock")
+        floatingDockAutoRetract = defaults.object(forKey: "floatingDockAutoRetract") as? Bool ?? false
         floatingLivingMotion = defaults.object(forKey: "floatingLivingMotion") as? Bool ?? true
         floatingNetworkMonitor = defaults.object(forKey: "floatingNetworkMonitor") as? Bool ?? true
         let savedPerPage = defaults.object(forKey: "floatingAppsPerPage") as? Int ?? FloatingPlacement.defaultAppsPerPage
@@ -609,10 +613,28 @@ final class Dashboard: ObservableObject {
         onFloatingSettingsChange?()
     }
 
+    func setFloatingRailStyle(_ style: FloatingRailStyle) {
+        guard floatingRailStyle != style else { return }
+        floatingRailStyle = style
+        defaults.set(style.rawValue, forKey: "floatingRailStyle")
+        onFloatingSettingsChange?()
+    }
+
     func toggleFloatingAutoDock() {
         floatingAutoDock.toggle()
         defaults.set(floatingAutoDock, forKey: "floatingAutoDock")
         onFloatingSettingsChange?()
+    }
+
+    func setFloatingDockAutoRetract(_ enabled: Bool) {
+        guard floatingDockAutoRetract != enabled else { return }
+        floatingDockAutoRetract = enabled
+        defaults.set(enabled, forKey: "floatingDockAutoRetract")
+        onFloatingSettingsChange?()
+    }
+
+    func toggleFloatingDockAutoRetract() {
+        setFloatingDockAutoRetract(!floatingDockAutoRetract)
     }
 
     func toggleFloatingLivingMotion() {
@@ -703,6 +725,8 @@ final class Dashboard: ObservableObject {
         let probeKeys = [
             "floatingSurfaceHex",
             "floatingAppsPerPage",
+            "floatingRailStyle",
+            "floatingDockAutoRetract",
             "pulseAppOrder",
             "controlCenterTheme",
             "floatingAutoDock",
@@ -777,7 +801,9 @@ final class Dashboard: ObservableObject {
             appLanguage: appLanguage.rawValue,
             floatingVisible: floatingVisible,
             floatingAlwaysOnTop: floatingAlwaysOnTop,
+            floatingRailStyle: floatingRailStyle.rawValue,
             floatingAutoDock: floatingAutoDock,
+            floatingDockAutoRetract: floatingDockAutoRetract,
             floatingLivingMotion: floatingLivingMotion,
             floatingNetworkMonitor: floatingNetworkMonitor,
             floatingAppsPerPage: floatingAppsPerPage,
@@ -806,7 +832,11 @@ final class Dashboard: ObservableObject {
         }
         if floatingVisible != backup.floatingVisible { toggleFloatingVisible() }
         if floatingAlwaysOnTop != backup.floatingAlwaysOnTop { toggleFloatingAlwaysOnTop() }
+        if let style = FloatingRailStyle(rawValue: backup.floatingRailStyle) {
+            setFloatingRailStyle(style)
+        }
         if floatingAutoDock != backup.floatingAutoDock { toggleFloatingAutoDock() }
+        setFloatingDockAutoRetract(backup.floatingDockAutoRetract)
         if floatingLivingMotion != backup.floatingLivingMotion { toggleFloatingLivingMotion() }
         if floatingNetworkMonitor != backup.floatingNetworkMonitor { toggleFloatingNetworkMonitor() }
         setFloatingAppsPerPage(backup.floatingAppsPerPage)

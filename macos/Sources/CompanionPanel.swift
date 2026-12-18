@@ -193,8 +193,24 @@ private struct CompanionPanelView: View {
                     Button("打开 HaloDock 控制中心") { model.openControlCenter() }
                     Divider()
                     Button(model.floatingVisible ? "隐藏桌面浮窗" : "显示桌面浮窗", action: model.toggleFloatingVisible)
+                    Menu("浮窗样式（\(model.floatingRailStyle.title(language: model.appLanguage))）") {
+                        ForEach(FloatingRailStyle.allCases) { style in
+                            Button {
+                                model.setFloatingRailStyle(style)
+                            } label: {
+                                if style == model.floatingRailStyle {
+                                    Label(style.title(language: model.appLanguage), systemImage: "checkmark")
+                                } else {
+                                    Text(style.title(language: model.appLanguage))
+                                }
+                            }
+                        }
+                    }
+                    Button(model.floatingDockAutoRetract ? "关闭贴边自动收回" : "开启贴边自动收回", action: model.toggleFloatingDockAutoRetract)
                     Button(model.floatingNetworkMonitor ? "关闭网络连通性监测" : "开启网络连通性监测", action: model.toggleFloatingNetworkMonitor)
-                    Button(model.floatingAutoDock ? "关闭自动贴边" : "开启自动贴边", action: model.toggleFloatingAutoDock)
+                    if model.floatingRailStyle == .capsule {
+                        Button(model.floatingAutoDock ? "关闭拖边自动贴边" : "开启拖边自动贴边", action: model.toggleFloatingAutoDock)
+                    }
                     Button(model.floatingLivingMotion ? "关闭图标动效" : "开启图标动效", action: model.toggleFloatingLivingMotion)
                     Menu("每页数量（\(model.floatingAppsPerPage) 个）") {
                         ForEach(FloatingPlacement.minAppsPerPage...FloatingPlacement.maxAppsPerPage, id: \.self) { count in

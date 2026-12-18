@@ -41,7 +41,7 @@ Track dual-window quotas, live & last-turn output speed (`tok/s`), context occup
 | Feature | Summary |
 | :--- | :--- |
 | **Living Brand Marks** | Keeps all 9 authentic brand icons unmistakable, animating with `tok/s` and task state (gentle bounce + outer amber dot when attention is needed); one-click toggle. |
-| **Floating Rail & Reorder** | Sleek 64px vertical pill with hover bubbles, edge docking, configurable 1–9 apps per page, and `0.35s` long-press cross-page drag-to-reorder. |
+| **Floating Rail & Reorder** | Sleek 64px vertical rail (macOS defaults to Edge Berth with the original Floating Capsule preserved as an option, plus an optional auto-retract toggle when docked), hover bubbles, configurable 1–9 apps per page, and `0.35s` long-press cross-page drag-to-reorder. |
 | **Dual Quota Rings** | Concentric `5h + weekly` rings for multi-window plans and crisp single rings for Pro/Grok; Antigravity auto-tracks the lowest model group with optional pinning. |
 | **Live `tok/s` Telemetry** | Compact generation speed right on the rail, plus average/peak sparkline, context occupancy, and cache hit ratio inside the bubble. |
 | **9-App Parity** | Automatically shows open windows across Codex, Antigravity, Cursor, Claude, Grok Bot, ZCode, Kimi, Doubao Work, and WorkBuddy on Windows & macOS. |
