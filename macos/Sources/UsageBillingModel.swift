@@ -253,6 +253,11 @@ struct ModelPriceRule: Identifiable, Codable, Equatable, Sendable {
         ModelPriceRule(id: "o3", displayName: "OpenAI o3", provider: "OpenAI", inputPerMillion: 2.00, cachedInputPerMillion: 0.50, cacheWritePerMillion: 0, outputPerMillion: 8.00, isCustom: false),
         ModelPriceRule(id: "gpt-oss-120b", displayName: "GPT-OSS 120B", provider: "OpenAI", inputPerMillion: 0.15, cachedInputPerMillion: 0.04, cacheWritePerMillion: 0, outputPerMillion: 0.60, isCustom: false),
         // Google / Antigravity
+        ModelPriceRule(id: "gemini-carbon", displayName: "Gemini Carbon", provider: "Google", inputPerMillion: 4.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 20.00, isCustom: false),
+        ModelPriceRule(id: "gemini-argon", displayName: "Gemini Argon", provider: "Google", inputPerMillion: 4.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 20.00, isCustom: false),
+        ModelPriceRule(id: "gemini-neon", displayName: "Gemini Neon", provider: "Google", inputPerMillion: 3.00, cachedInputPerMillion: 0.15, cacheWritePerMillion: 0, outputPerMillion: 15.00, isCustom: false),
+        ModelPriceRule(id: "gemini-helium", displayName: "Gemini Helium", provider: "Google", inputPerMillion: 1.50, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 7.50, isCustom: false),
+        ModelPriceRule(id: "gemini-hydrogen", displayName: "Gemini Hydrogen", provider: "Google", inputPerMillion: 1.50, cachedInputPerMillion: 0.075, cacheWritePerMillion: 0, outputPerMillion: 7.50, isCustom: false),
         ModelPriceRule(id: "gemini-4-carbon", displayName: "Gemini 4 Carbon", provider: "Google", inputPerMillion: 4.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 20.00, isCustom: false),
         ModelPriceRule(id: "gemini-4-argon", displayName: "Gemini 4 Argon", provider: "Google", inputPerMillion: 4.00, cachedInputPerMillion: 0.20, cacheWritePerMillion: 0, outputPerMillion: 20.00, isCustom: false),
         ModelPriceRule(id: "gemini-4-neon", displayName: "Gemini 4 Neon", provider: "Google", inputPerMillion: 3.00, cachedInputPerMillion: 0.15, cacheWritePerMillion: 0, outputPerMillion: 15.00, isCustom: false),
@@ -601,11 +606,12 @@ enum ModelPricingEngine {
             }
         }
         if lower.contains("orchestrator") {
-            if lower.contains("hydrogen") { return "gemini-4-hydrogen" }
-            if lower.contains("neon") { return "gemini-4-neon" }
-            if lower.contains("argon") { return "gemini-4-argon" }
-            if lower.contains("carbon") { return "gemini-4-carbon" }
-            return "gemini-4-carbon"
+            if lower.contains("helium") { return "gemini-helium" }
+            if lower.contains("hydrogen") { return "gemini-hydrogen" }
+            if lower.contains("neon") { return "gemini-neon" }
+            if lower.contains("argon") { return "gemini-argon" }
+            if lower.contains("carbon") { return "gemini-carbon" }
+            return "gemini-carbon"
         }
         // 移除括号内档位说明
         var cleaned = ""
@@ -632,6 +638,38 @@ enum ModelPricingEngine {
         }
         if trimmed.hasPrefix("antigravity model #") { return true }
         return false
+    }
+
+    /// 归一化跨改名同系模型键（如 `Gemini 4 Neon` 与 `Gemini Neon` 归为 `gemini-neon`），避免改名被误判为主用模型切换。
+    static func canonicalModelFamilyKey(_ rawModel: String) -> String {
+        let key = normalizeKey(rawModel)
+        switch key {
+        case "gemini-4-carbon": return "gemini-carbon"
+        case "gemini-4-argon": return "gemini-argon"
+        case "gemini-4-neon": return "gemini-neon"
+        case "gemini-4-hydrogen": return "gemini-hydrogen"
+        default: return key
+        }
+    }
+
+    static func friendlyModelDisplayName(for canonicalKey: String, rules: [ModelPriceRule], fallbackRaw: String) -> String {
+        if let exact = rules.first(where: { $0.id.lowercased() == canonicalKey.lowercased() }) {
+            return exact.displayName
+        }
+        switch canonicalKey.lowercased() {
+        case "gemini-carbon": return "Gemini Carbon"
+        case "gemini-argon": return "Gemini Argon"
+        case "gemini-neon": return "Gemini Neon"
+        case "gemini-helium": return "Gemini Helium"
+        case "gemini-hydrogen": return "Gemini Hydrogen"
+        default:
+            let cleaned = fallbackRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let paren = cleaned.firstIndex(of: "(") {
+                let prefix = cleaned[..<paren].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prefix.isEmpty { return prefix }
+            }
+            return cleaned.isEmpty ? canonicalKey : cleaned
+        }
     }
 
     static func inferProvider(for rawModel: String) -> String {
@@ -662,7 +700,7 @@ enum ModelPricingEngine {
             return nil
         case .google:
             if key.contains("flash-lite") { return "flash-lite" }
-            for tier in ["carbon", "argon", "neon", "hydrogen", "flash", "pro"] {
+            for tier in ["carbon", "argon", "neon", "helium", "hydrogen", "flash", "pro"] {
                 if hasToken(key, tier) { return tier }
             }
             return nil
@@ -1051,12 +1089,69 @@ struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
     let hasFallbackPricing: Bool
     let sampleSource: String        // "live" | "backfill"
     let recordedAtMs: Int64
+    let dominantModel: String?      // 本周期内折合费用占比最高的模型名称（如 Gemini Neon / GPT-6.3 Astra）
+    let dominantModelKey: String?   // 规范化同系模型键（如 gemini-neon / gemini-carbon / gpt-6.3-astra）
+    let dominantModelShare: Double? // 主用模型占本周期折合费用的比例 (0...1)
+
+    init(
+        dateKey: String,
+        appID: String,
+        seriesKey: String,
+        windowLabel: String,
+        modelGroupLabel: String?,
+        estimatedFullTokens: Int,
+        estimatedFullCostUSD: Double,
+        usedTokens: Int,
+        usedCostUSD: Double,
+        usedPercent: Double,
+        remainingPercent: Double,
+        requestCount: Int,
+        resetsAtMs: Int64?,
+        planLabel: String?,
+        hasFallbackPricing: Bool,
+        sampleSource: String,
+        recordedAtMs: Int64,
+        dominantModel: String? = nil,
+        dominantModelKey: String? = nil,
+        dominantModelShare: Double? = nil
+    ) {
+        self.dateKey = dateKey
+        self.appID = appID
+        self.seriesKey = seriesKey
+        self.windowLabel = windowLabel
+        self.modelGroupLabel = modelGroupLabel
+        self.estimatedFullTokens = estimatedFullTokens
+        self.estimatedFullCostUSD = estimatedFullCostUSD
+        self.usedTokens = usedTokens
+        self.usedCostUSD = usedCostUSD
+        self.usedPercent = usedPercent
+        self.remainingPercent = remainingPercent
+        self.requestCount = requestCount
+        self.resetsAtMs = resetsAtMs
+        self.planLabel = planLabel
+        self.hasFallbackPricing = hasFallbackPricing
+        self.sampleSource = sampleSource
+        self.recordedAtMs = recordedAtMs
+        self.dominantModel = dominantModel
+        self.dominantModelKey = dominantModelKey
+        self.dominantModelShare = dominantModelShare
+    }
 
     var id: String { "\(dateKey)::\(seriesKey)" }
 
-    /// 消耗不足 5% 或请求次数不足 10 次时，整数百分比舍入误差较大，标记为低样本避免误报削减。
+    /// 消耗不足 10% 或请求次数不足 10 次时，整数百分比舍入误差偏大（> ±5%），标记为低样本避免误报削减/上调。
     var isLowConfidence: Bool {
-        usedPercent < 5.0 || requestCount < 10
+        usedPercent < 10.0 || requestCount < 10
+    }
+
+    /// 整数百分比来源在低消耗段的量化舍入半宽（如已用 7% 时 ±0.5/7 ≈ ±7.1%）；小数精度或 >=25% 时可忽略。
+    var roundingUncertaintyPct: Double? {
+        guard usedPercent >= 1.0, usedPercent < 25.0 else { return nil }
+        let isIntegerGranularity = (sampleSource == "backfill") || abs(remainingPercent - remainingPercent.rounded()) < 0.05
+        guard isIntegerGranularity else { return nil }
+        let halfWidth = (0.5 / usedPercent) * 100.0
+        guard halfWidth.isFinite, halfWidth >= 1.5 else { return nil }
+        return (halfWidth * 10.0).rounded() / 10.0
     }
 
     var dateLabel: String {
@@ -1066,11 +1161,13 @@ struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
 }
 
 enum WeeklyQuotaShiftStatus: String, Equatable, Sendable {
-    case collecting     // 记录天数不足 2 天
-    case lowConfidence  // 最新一日已用比例 < 5% 或请求偏少，暂不判定削减/上调
-    case cut            // 相对基线显著下降（<= -15%）
-    case raised         // 相对基线显著上调（>= +15%）
-    case stable         // 相对基线波动在 ±15% 内
+    case collecting        // 记录天数不足 2 天
+    case lowConfidence     // 最新一日已用比例 < 10%、请求偏少，或暂无高样本基线
+    case unverifiedPricing // 含未收录精确单价的模型，暂不判定削减/上调
+    case modelMixShift     // 共用池主用模型切换且缺少同模型高样本基线，暂不判定削减/上调
+    case cut               // 相对基线显著下降（<= -15%）
+    case raised            // 相对基线显著上调（>= +15%）
+    case stable            // 相对基线波动在 ±15% 内
 }
 
 struct DailyWeeklyQuotaPointSummary: Identifiable, Equatable, Sendable {
@@ -1080,6 +1177,7 @@ struct DailyWeeklyQuotaPointSummary: Identifiable, Equatable, Sendable {
     let deltaVsPreviousTokensPct: Double?
     let deltaVsBaselineTokensPct: Double?
     let isNewCycle: Bool
+    let isModelMixMismatch: Bool
 
     var id: String { record.id }
 }
@@ -1101,6 +1199,12 @@ struct WeeklyQuotaSeriesSummary: Identifiable, Equatable, Sendable {
     let vsBaselineTokensPct: Double?
     let vsPreviousCycleTokensPct: Double?
     let status: WeeklyQuotaShiftStatus
+    let baselineDominantModel: String?
+    let baselineDominantModelKey: String?
+    let latestDominantModel: String?
+    let latestDominantModelKey: String?
+    let latestDominantModelShare: Double?
+    let baselineMatchedSameModel: Bool
 }
 
 /// 单个额度窗口（例如 5 小时限额 / 周限额 / Gemini 模型周限额）内的 Token 与折合美元归因及 100% 满额反推。
@@ -1129,6 +1233,10 @@ struct WindowUsageAttribution: Identifiable, Equatable {
     let estimatedRemainingCostUSD: Double?
     /// 该窗口内使用了回退/兜底估算单价的模型名列表（用于透明提示，杜绝静默误导）
     let fallbackModels: [String]
+    /// 本周期内折合费用占比最高的主用模型信息（用于识别共用池内模型切换）
+    let dominantModel: String?
+    let dominantModelKey: String?
+    let dominantModelShare: Double?
 
     var hasFallbackPricing: Bool { !fallbackModels.isEmpty }
 
@@ -1152,7 +1260,10 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         requestCount: Int,
         hasLocalTokenData: Bool,
         isUnthrottledCompanion: Bool = false,
-        fallbackModels: [String] = []
+        fallbackModels: [String] = [],
+        dominantModel: String? = nil,
+        dominantModelKey: String? = nil,
+        dominantModelShare: Double? = nil
     ) {
         self.id = id
         self.appID = appID
@@ -1171,6 +1282,9 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         self.hasLocalTokenData = hasLocalTokenData
         self.isUnthrottledCompanion = isUnthrottledCompanion
         self.fallbackModels = fallbackModels
+        self.dominantModel = dominantModel
+        self.dominantModelKey = dominantModelKey
+        self.dominantModelShare = dominantModelShare
 
         let usedFrac = max(0.0, min(1.0, (100.0 - resolvedPct) / 100.0))
         let remFrac = max(0.0, min(1.0, resolvedPct / 100.0))
@@ -1717,10 +1831,55 @@ enum UsageBillingAggregator {
         return String(format: "%04d-%02d-%02d", y, m, d)
     }
 
+    /// 校验本机日志是否覆盖该周周期的起点，杜绝半截周期（前几日日志缺失）反推出失真的极低满周估值。
+    static func hasCycleLogCoverage(
+        windowStart: Date,
+        earliestAppLog: Date?,
+        quotaHistory: [QuotaHistoryPoint],
+        appID: PulseAppID,
+        groupLabel: String?,
+        toleranceSeconds: TimeInterval = 6 * 3_600
+    ) -> Bool {
+        guard let earliestAppLog else { return false }
+        if windowStart >= earliestAppLog.addingTimeInterval(-toleranceSeconds) {
+            return true
+        }
+        // 例外：若本地额度历史在日志起始前/附近已明确观测到本周期仍为 ~100% 满额，说明周期前半段未发生消耗，不存在缺日志失真
+        let upper = earliestAppLog.addingTimeInterval(toleranceSeconds)
+        for pt in quotaHistory where pt.appID == appID.rawValue {
+            let dur = inferWindowDurationSeconds(label: pt.windowLabel, shortTag: pt.windowID)
+            guard isWeeklyWindow(durationSeconds: dur) else { continue }
+            if appID == .antigravity {
+                let ptGroup = inferAntigravityGroup(from: pt.windowLabel)
+                if ptGroup != groupLabel { continue }
+            }
+            let ts = pt.timestamp
+            if ts >= windowStart && ts <= upper && pt.effectiveRemainingPercent >= 99.5 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func resolveDominantModel(
+        costByKey: [String: (cost: Double, raw: String)],
+        totalCost: Double,
+        rules: [ModelPriceRule]
+    ) -> (name: String?, key: String?, share: Double?) {
+        guard totalCost > 0, let best = costByKey.max(by: { $0.value.cost < $1.value.cost }), best.value.cost > 0 else {
+            return (nil, nil, nil)
+        }
+        let share = min(1.0, max(0.0, (best.value.cost / totalCost * 100.0).rounded() / 100.0))
+        let name = ModelPricingEngine.friendlyModelDisplayName(for: best.key, rules: rules, fallbackRaw: best.value.raw)
+        return (name, best.key, share)
+    }
+
     /// 从当前实时窗口归因提取当日「预估周额度」记录（与额度卡 1:1 对齐）。
     static func extractLiveDailyWeeklyRecords(
         attributions: [WindowUsageAttribution],
         detectedPlans: [PulseAppID: String],
+        earliestAppLogByApp: [PulseAppID: Date] = [:],
+        quotaHistory: [QuotaHistoryPoint] = [],
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [DailyWeeklyQuotaRecord] {
@@ -1732,6 +1891,16 @@ enum UsageBillingAggregator {
                   isWeeklyWindow(durationSeconds: win.durationSeconds),
                   let fullTok = win.estimatedFullTokens, fullTok > 0,
                   let fullUsd = win.estimatedFullCostUSD, fullUsd > 0 else { continue }
+            if let resetsAt = win.resetsAt, let earliest = earliestAppLogByApp[win.appID] {
+                let winStart = resetsAt.addingTimeInterval(-win.durationSeconds)
+                guard hasCycleLogCoverage(
+                    windowStart: winStart,
+                    earliestAppLog: earliest,
+                    quotaHistory: quotaHistory,
+                    appID: win.appID,
+                    groupLabel: win.modelGroupLabel
+                ) else { continue }
+            }
             let series = weeklySeriesKeyAndTitle(appID: win.appID, modelGroupLabel: win.modelGroupLabel)
             let label = win.modelGroupLabel != nil ? "\(series.title) · 周限额" : "周限额"
             out.append(DailyWeeklyQuotaRecord(
@@ -1751,7 +1920,10 @@ enum UsageBillingAggregator {
                 planLabel: detectedPlans[win.appID],
                 hasFallbackPricing: win.hasFallbackPricing,
                 sampleSource: "live",
-                recordedAtMs: nowMs
+                recordedAtMs: nowMs,
+                dominantModel: win.dominantModel,
+                dominantModelKey: win.dominantModelKey,
+                dominantModelShare: win.dominantModelShare
             ))
         }
         return out
@@ -1760,7 +1932,7 @@ enum UsageBillingAggregator {
     /// 合并每日预估周额度记录：
     /// 1. 同日同序列中 live 优先于 backfill；
     /// 2. 同一周周期内以最新观测为准（可实时捕获盘中削减或定价校准）；
-    /// 3. 若同日发生周周期重置，在新周期达到 >= 5% 已用前保留重置前的高置信度样本，避免重置首条 1% 噪声覆盖当日数据。
+    /// 3. 若同日发生周周期重置，在新周期达到 >= 10% 已用前保留重置前的高置信度样本，避免重置首条低样本噪声覆盖当日数据。
     static func mergeDailyWeeklyRecords(
         existing: [DailyWeeklyQuotaRecord],
         incoming: [DailyWeeklyQuotaRecord]
@@ -1778,6 +1950,31 @@ enum UsageBillingAggregator {
                 continue
             }
             if cur.sampleSource == "live" && cand.sampleSource != "live" {
+                // 兼容升级迁移：若历史 live 记录来自旧版本且缺少主用模型字段，保留原 live 实测值并无损补齐主用模型信息
+                if cur.dominantModelKey == nil, cand.dominantModelKey != nil {
+                    map[cand.id] = DailyWeeklyQuotaRecord(
+                        dateKey: cur.dateKey,
+                        appID: cur.appID,
+                        seriesKey: cur.seriesKey,
+                        windowLabel: cur.windowLabel,
+                        modelGroupLabel: cur.modelGroupLabel,
+                        estimatedFullTokens: cur.estimatedFullTokens,
+                        estimatedFullCostUSD: cur.estimatedFullCostUSD,
+                        usedTokens: cur.usedTokens,
+                        usedCostUSD: cur.usedCostUSD,
+                        usedPercent: cur.usedPercent,
+                        remainingPercent: cur.remainingPercent,
+                        requestCount: cur.requestCount,
+                        resetsAtMs: cur.resetsAtMs,
+                        planLabel: cur.planLabel ?? cand.planLabel,
+                        hasFallbackPricing: cur.hasFallbackPricing && cand.hasFallbackPricing,
+                        sampleSource: cur.sampleSource,
+                        recordedAtMs: cur.recordedAtMs,
+                        dominantModel: cand.dominantModel,
+                        dominantModelKey: cand.dominantModelKey,
+                        dominantModelShare: cand.dominantModelShare
+                    )
+                }
                 continue
             }
             if cur.sampleSource == "backfill" && cand.sampleSource == "backfill" {
@@ -1795,8 +1992,8 @@ enum UsageBillingAggregator {
                     map[cand.id] = cand
                 }
             } else if let a = cur.resetsAtMs, let b = cand.resetsAtMs, b > a {
-                // 新周期：新周期已用 >= 5% 或旧样本本身不足 5% 时切到新周期
-                if cand.usedPercent >= 5.0 || cur.usedPercent < 5.0 {
+                // 新周期：新周期已用 >= 10% 或旧样本本身不足 10% 时切到新周期
+                if cand.usedPercent >= 10.0 || cur.usedPercent < 10.0 {
                     map[cand.id] = cand
                 }
             } else if cand.recordedAtMs >= cur.recordedAtMs {
@@ -1810,7 +2007,57 @@ enum UsageBillingAggregator {
         }
     }
 
-    /// 结合已有 `quota-history.jsonl` 与本地请求日志，为缺失历史日自动回填每日预估周额度（仅回填完整 7 天周期位于日志扫描范围内的日期）。
+    /// 对齐本轮重算的回填结果与历史持久化记录：
+    /// 自动清理当前历史扫描范围内已失效的旧 backfill 脏点（如半截缺日志周期），同时完整保留所有 live 记录与超出 30 天历史视野的旧归档。
+    static func reconcileDailyWeeklyRecords(
+        existing: [DailyWeeklyQuotaRecord],
+        liveIncoming: [DailyWeeklyQuotaRecord],
+        backfillIncoming: [DailyWeeklyQuotaRecord],
+        quotaHistory: [QuotaHistoryPoint],
+        earliestAppLogByApp: [PulseAppID: Date],
+        calendar: Calendar = .current
+    ) -> [DailyWeeklyQuotaRecord] {
+        var historyBoundsByApp: [String: (minKey: String, maxKey: String)] = [:]
+        for pt in quotaHistory {
+            let dk = dayKey(for: pt.timestamp, calendar: calendar)
+            if let cur = historyBoundsByApp[pt.appID] {
+                historyBoundsByApp[pt.appID] = (min(cur.minKey, dk), max(cur.maxKey, dk))
+            } else {
+                historyBoundsByApp[pt.appID] = (dk, dk)
+            }
+        }
+
+        let retainedExisting = existing.filter { rec in
+            guard rec.sampleSource == "backfill" else { return true }
+            guard let appID = PulseAppID(rawValue: rec.appID),
+                  let earliest = earliestAppLogByApp[appID] else {
+                // 本次未扫到该应用本地日志时，保留既有历史归档不误删
+                return true
+            }
+            if let bounds = historyBoundsByApp[rec.appID],
+               rec.dateKey >= bounds.minKey && rec.dateKey <= bounds.maxKey {
+                // 该日处于本次 quotaHistory 覆盖范围内且具备本地日志，由最新 backfillIncoming 权威重建
+                return false
+            }
+            if let resetsMs = rec.resetsAtMs {
+                let winStart = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0).addingTimeInterval(-7 * 86_400)
+                if !hasCycleLogCoverage(
+                    windowStart: winStart,
+                    earliestAppLog: earliest,
+                    quotaHistory: quotaHistory,
+                    appID: appID,
+                    groupLabel: rec.modelGroupLabel
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        return mergeDailyWeeklyRecords(existing: retainedExisting, incoming: backfillIncoming + liveIncoming)
+    }
+
+    /// 结合已有 `quota-history.jsonl` 与本地请求日志，为缺失历史日自动回填每日预估周额度（仅回填完整 7 天周期被本机日志完整覆盖的日期）。
     static func backfillDailyWeeklyRecords(
         quotaHistory: [QuotaHistoryPoint],
         requests: [UsageRequestEvent],
@@ -1822,10 +2069,18 @@ enum UsageBillingAggregator {
         calendar: Calendar = .current
     ) -> [DailyWeeklyQuotaRecord] {
         guard !quotaHistory.isEmpty, !requests.isEmpty else { return [] }
-        let liveIDs = Set(existingPersisted.filter { $0.sampleSource == "live" }.map(\.id))
+        let liveIDs = Set(existingPersisted.filter { $0.sampleSource == "live" && $0.dominantModelKey != nil }.map(\.id))
 
         var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
-        for r in requests { reqsByApp[r.appID, default: []].append(r) }
+        var earliestReqByApp: [PulseAppID: Date] = [:]
+        for r in requests {
+            reqsByApp[r.appID, default: []].append(r)
+            if let cur = earliestReqByApp[r.appID] {
+                if r.timestamp < cur { earliestReqByApp[r.appID] = r.timestamp }
+            } else {
+                earliestReqByApp[r.appID] = r.timestamp
+            }
+        }
 
         struct GroupBucketKey: Hashable {
             let dateKey: String
@@ -1866,7 +2121,7 @@ enum UsageBillingAggregator {
         var backfilled: [DailyWeeklyQuotaRecord] = []
         for (key, items) in grouped {
             let sorted = items.sorted { $0.point.timestampMs < $1.point.timestampMs }
-            // 按周期（resetsAt 四舍五入到小时）归组，优先取当日最晚周期中已达 >=5% 消耗的最新点，否则取当日最高置信周期的最新点
+            // 按周期（resetsAt 四舍五入到小时）归组，优先取当日最晚周期中已达 >=10% 消耗的最新点，其次 >=5%，否则取当日最新点
             var cycleOrder: [Int64] = []
             var byCycle: [Int64: [WeeklyHistoryCandidate]] = [:]
             for item in sorted {
@@ -1875,14 +2130,17 @@ enum UsageBillingAggregator {
                 byCycle[bucket, default: []].append(item)
             }
             var chosen: WeeklyHistoryCandidate?
-            for bucket in cycleOrder.reversed() {
-                if let lastInCycle = byCycle[bucket]?.last {
-                    let u = 100.0 - lastInCycle.point.effectiveRemainingPercent
-                    if u >= 5.0 {
-                        chosen = lastInCycle
-                        break
+            for threshold in [10.0, 5.0] {
+                for bucket in cycleOrder.reversed() {
+                    if let lastInCycle = byCycle[bucket]?.last {
+                        let u = 100.0 - lastInCycle.point.effectiveRemainingPercent
+                        if u >= threshold {
+                            chosen = lastInCycle
+                            break
+                        }
                     }
                 }
+                if chosen != nil { break }
             }
             if chosen == nil {
                 chosen = sorted.last
@@ -1892,8 +2150,15 @@ enum UsageBillingAggregator {
             let ptDate = picked.point.timestamp
             let resetsDate = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0)
             let windowStart = resetsDate.addingTimeInterval(-7 * 86_400)
-            // 仅当完整周周期起点落在日志扫描视野内时才回填，杜绝因早期日志被截断而误判削减
-            guard windowStart >= logHorizonStart else { continue }
+            // 仅当完整周周期起点落在日志扫描视野内且被该应用本机最早日志覆盖时才回填，杜绝缺日志半截周期产生极低假值
+            guard windowStart >= logHorizonStart,
+                  hasCycleLogCoverage(
+                    windowStart: windowStart,
+                    earliestAppLog: earliestReqByApp[key.appID],
+                    quotaHistory: quotaHistory,
+                    appID: key.appID,
+                    groupLabel: picked.groupLabel
+                  ) else { continue }
 
             let remPct = picked.point.effectiveRemainingPercent
             let usedFrac = max(0.0, min(1.0, (100.0 - remPct) / 100.0))
@@ -1903,14 +2168,22 @@ enum UsageBillingAggregator {
             var wCost = 0.0
             var wCount = 0
             var hasFallback = false
+            var costByModelKey: [String: (cost: Double, raw: String)] = [:]
             for r in (reqsByApp[key.appID] ?? []) where r.timestamp >= windowStart && r.timestamp <= ptDate.addingTimeInterval(60) {
                 guard matchesModelGroup(modelName: r.modelName, groupLabel: picked.groupLabel) else { continue }
+                let reqCost = r.estimatedCostUSD(rules: rules)
                 wTokens += r.totalTokens
-                wCost += r.estimatedCostUSD(rules: rules)
+                wCost += reqCost
                 wCount += 1
-                if !hasFallback, !ModelPricingEngine.isGenericPlaceholderModel(r.modelName),
-                   r.resolvedMatchKind(rules: rules).isFallback {
-                    hasFallback = true
+                if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) {
+                    let famKey = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
+                    if !famKey.isEmpty {
+                        let prev = costByModelKey[famKey]
+                        costByModelKey[famKey] = ((prev?.cost ?? 0) + reqCost, prev?.raw ?? r.modelName)
+                    }
+                    if !hasFallback, r.resolvedMatchKind(rules: rules).isFallback {
+                        hasFallback = true
+                    }
                 }
             }
             guard wCount >= 3, wTokens > 0, wCost > 0 else { continue }
@@ -1918,6 +2191,7 @@ enum UsageBillingAggregator {
             let fullUsd = wCost / usedFrac
             guard fullTok.isFinite, fullTok > 0, fullTok < Double(Int.max / 2), fullUsd.isFinite, fullUsd > 0 else { continue }
 
+            let dom = resolveDominantModel(costByKey: costByModelKey, totalCost: wCost, rules: rules)
             let label = picked.groupLabel != nil ? "\(picked.seriesTitle) · 周限额" : "周限额"
             backfilled.append(DailyWeeklyQuotaRecord(
                 dateKey: key.dateKey,
@@ -1936,7 +2210,10 @@ enum UsageBillingAggregator {
                 planLabel: detectedPlans[key.appID],
                 hasFallbackPricing: hasFallback,
                 sampleSource: "backfill",
-                recordedAtMs: picked.point.timestampMs
+                recordedAtMs: picked.point.timestampMs,
+                dominantModel: dom.name,
+                dominantModelKey: dom.key,
+                dominantModelShare: dom.share
             ))
         }
 
@@ -1963,6 +2240,12 @@ enum UsageBillingAggregator {
         return (pct * 10.0).rounded() / 10.0
     }
 
+    private static func effectiveDominantKey(_ rec: DailyWeeklyQuotaRecord) -> String? {
+        guard let key = rec.dominantModelKey, !key.isEmpty else { return nil }
+        let share = rec.dominantModelShare ?? 1.0
+        return share >= 0.55 ? key : nil
+    }
+
     static func buildWeeklyQuotaSeriesSummaries(
         records: [DailyWeeklyQuotaRecord],
         appID: PulseAppID
@@ -1980,13 +2263,50 @@ enum UsageBillingAggregator {
             guard let latest = sorted.last else { return nil }
 
             let prior = Array(sorted.dropLast())
-            let reliablePrior = prior.filter { !$0.isLowConfidence }
-            let baselinePool = Array((reliablePrior.isEmpty ? prior : reliablePrior).suffix(14))
+            let exactConfidentPrior = prior.filter { !$0.isLowConfidence && !$0.hasFallbackPricing }
+            let anyConfidentPrior = prior.filter { !$0.isLowConfidence }
+            let reliablePrior = exactConfidentPrior.isEmpty ? anyConfidentPrior : exactConfidentPrior
+            let hasReliableBaseline = !reliablePrior.isEmpty
+
+            let latestDomKey = effectiveDominantKey(latest)
+            let sameModelPrior: [DailyWeeklyQuotaRecord] = {
+                guard let latestDomKey else { return [] }
+                return reliablePrior.filter { effectiveDominantKey($0) == latestDomKey }
+            }()
+            let baselineMatchedSameModel = !sameModelPrior.isEmpty
+            let baselineSource = baselineMatchedSameModel ? sameModelPrior : (reliablePrior.isEmpty ? prior : reliablePrior)
+            let baselinePool = Array(baselineSource.suffix(14))
             let baselineCost = medianDouble(baselinePool.map(\.estimatedFullCostUSD))
             let baselineTokensDouble = medianDouble(baselinePool.map { Double($0.estimatedFullTokens) })
             let baselineTokens = baselineTokensDouble.map { Int($0.rounded()) }
 
-            // 寻找上一个不同周周期中的最高置信度样本，便于区分「跨周期削减」与「周期内波动」
+            // 识别基线池中的主导模型（用于判断跨日/跨周期是否发生了模型切换）
+            let (baselineDomKey, baselineDomName): (String?, String?) = {
+                var counts: [String: (count: Int, latestDate: String, name: String)] = [:]
+                for rec in baselinePool {
+                    guard let dk = effectiveDominantKey(rec) else { continue }
+                    let nm = rec.dominantModel ?? dk
+                    if let cur = counts[dk] {
+                        counts[dk] = (cur.count + 1, max(cur.latestDate, rec.dateKey), nm)
+                    } else {
+                        counts[dk] = (1, rec.dateKey, nm)
+                    }
+                }
+                guard let top = counts.max(by: { a, b in
+                    if a.value.count != b.value.count { return a.value.count < b.value.count }
+                    return a.value.latestDate < b.value.latestDate
+                }) else {
+                    return (nil, nil)
+                }
+                return (top.key, top.value.name)
+            }()
+
+            let isModelMixShift = !baselineMatchedSameModel
+                && latestDomKey != nil
+                && baselineDomKey != nil
+                && latestDomKey != baselineDomKey
+
+            // 寻找上一个不同周周期中的最高置信度样本（优先同主用模型）
             let prevCycleRecord: DailyWeeklyQuotaRecord? = {
                 guard let latestReset = latest.resetsAtMs else { return nil }
                 let earlierCycleRecords = prior.filter { rec in
@@ -1997,6 +2317,12 @@ enum UsageBillingAggregator {
                 let samePrevCycle = earlierCycleRecords.filter { rec in
                     guard let rReset = rec.resetsAtMs else { return false }
                     return abs(rReset - prevReset) <= 24 * 3_600 * 1000
+                }
+                if let latestDomKey {
+                    let matching = samePrevCycle.filter { effectiveDominantKey($0) == latestDomKey && !$0.isLowConfidence }
+                    if let bestMatch = matching.max(by: { $0.usedPercent < $1.usedPercent }) {
+                        return bestMatch
+                    }
                 }
                 return samePrevCycle.max { a, b in
                     if abs(a.usedPercent - b.usedPercent) > 0.5 { return a.usedPercent < b.usedPercent }
@@ -2012,13 +2338,16 @@ enum UsageBillingAggregator {
                     guard let prev, let a = prev.resetsAtMs, let b = rec.resetsAtMs else { return false }
                     return abs(b - a) > 24 * 3_600 * 1000
                 }()
+                let recDomKey = effectiveDominantKey(rec)
+                let mismatch = (baselineDomKey != nil && recDomKey != nil && recDomKey != baselineDomKey)
                 points.append(DailyWeeklyQuotaPointSummary(
                     record: rec,
                     deltaVsPreviousCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: prev?.estimatedFullCostUSD),
                     deltaVsBaselineCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: baselineCost),
                     deltaVsPreviousTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: prev.map { Double($0.estimatedFullTokens) }),
                     deltaVsBaselineTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: baselineTokensDouble),
-                    isNewCycle: isNewCycle
+                    isNewCycle: isNewCycle,
+                    isModelMixMismatch: mismatch
                 ))
             }
 
@@ -2032,6 +2361,9 @@ enum UsageBillingAggregator {
             let status: WeeklyQuotaShiftStatus = {
                 if sorted.count < 2 { return .collecting }
                 if latest.isLowConfidence { return .lowConfidence }
+                if latest.hasFallbackPricing { return .unverifiedPricing }
+                if isModelMixShift { return .modelMixShift }
+                if !hasReliableBaseline { return .lowConfidence }
                 if let delta = vsBaseCost {
                     if delta <= -15.0 { return .cut }
                     if delta >= 15.0 { return .raised }
@@ -2056,7 +2388,13 @@ enum UsageBillingAggregator {
                 vsPreviousDayTokensPct: vsPrevDayTok,
                 vsBaselineTokensPct: vsBaseTok,
                 vsPreviousCycleTokensPct: vsPrevCycleTok,
-                status: status
+                status: status,
+                baselineDominantModel: baselineDomName,
+                baselineDominantModelKey: baselineDomKey,
+                latestDominantModel: latest.dominantModel,
+                latestDominantModelKey: latest.dominantModelKey,
+                latestDominantModelShare: latest.dominantModelShare,
+                baselineMatchedSameModel: baselineMatchedSameModel
             )
         }
     }
@@ -2195,19 +2533,28 @@ enum UsageBillingAggregator {
                 var wSavings = 0.0
                 var wCount = 0
                 var wFallbackSet: Set<String> = []
+                var costByModelKey: [String: (cost: Double, raw: String)] = [:]
                 if hasLocal && !isFullUnticking {
                     for r in allAppRequests where r.timestamp >= windowStart && r.timestamp <= now.addingTimeInterval(60) {
                         guard matchesModelGroup(modelName: r.modelName, groupLabel: group) else { continue }
+                        let reqCost = r.estimatedCostUSD(rules: rules)
                         wTokens += r.totalTokens
-                        wCost += r.estimatedCostUSD(rules: rules)
+                        wCost += reqCost
                         wSavings += r.cacheSavingsUSD(rules: rules)
                         wCount += 1
-                        if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName),
-                           r.resolvedMatchKind(rules: rules).isFallback {
-                            wFallbackSet.insert(r.modelName)
+                        if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) {
+                            let famKey = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
+                            if !famKey.isEmpty {
+                                let prev = costByModelKey[famKey]
+                                costByModelKey[famKey] = ((prev?.cost ?? 0) + reqCost, prev?.raw ?? r.modelName)
+                            }
+                            if r.resolvedMatchKind(rules: rules).isFallback {
+                                wFallbackSet.insert(r.modelName)
+                            }
                         }
                     }
                 }
+                let dom = resolveDominantModel(costByKey: costByModelKey, totalCost: wCost, rules: rules)
                 attributions.append(WindowUsageAttribution(
                     id: "\(appID.rawValue):\(win.id)",
                     appID: appID,
@@ -2223,7 +2570,10 @@ enum UsageBillingAggregator {
                     cacheSavingsUSD: wSavings,
                     requestCount: wCount,
                     hasLocalTokenData: hasLocal,
-                    fallbackModels: wFallbackSet.sorted()
+                    fallbackModels: wFallbackSet.sorted(),
+                    dominantModel: dom.name,
+                    dominantModelKey: dom.key,
+                    dominantModelShare: dom.share
                 ))
             }
 

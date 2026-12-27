@@ -578,6 +578,7 @@ struct UsageBillingSectionView: View {
                 }
             }
 
+            let suppressDeltaColor = activeSeries.status == .modelMixShift || activeSeries.status == .lowConfidence || activeSeries.status == .unverifiedPricing
             HStack(spacing: 10) {
                 weeklyCompactMetric(
                     title: "最新预估（\(activeSeries.points.last?.record.dateLabel ?? "—")）",
@@ -585,31 +586,50 @@ struct UsageBillingSectionView: View {
                     valueColor: palette.inkPrimary
                 )
                 weeklyCompactMetric(
-                    title: "近期基线（中位数）",
+                    title: activeSeries.baselineMatchedSameModel && activeSeries.baselineDominantModel != nil
+                        ? "同模型基线（\(shortDominantModelTag(activeSeries.baselineDominantModel!))）"
+                        : "近期基线（中位数）",
                     value: baselineText,
                     valueColor: palette.inkSecondary
                 )
                 weeklyCompactMetric(
                     title: "较基线",
                     value: formatSignedPercent(vsBasePct),
-                    valueColor: deltaColor(vsBasePct)
+                    valueColor: suppressDeltaColor ? palette.inkSecondary : deltaColor(vsBasePct)
                 )
                 weeklyCompactMetric(
                     title: "较前一日",
                     value: formatSignedPercent(vsPrevDayPct),
-                    valueColor: deltaColor(vsPrevDayPct)
+                    valueColor: suppressDeltaColor ? palette.inkSecondary : deltaColor(vsPrevDayPct)
                 )
                 if let vsCycle = vsPrevCyclePct {
                     weeklyCompactMetric(
                         title: "较上周期",
                         value: formatSignedPercent(vsCycle),
-                        valueColor: deltaColor(vsCycle)
+                        valueColor: suppressDeltaColor ? palette.inkSecondary : deltaColor(vsCycle)
                     )
                 }
                 Spacer(minLength: 0)
             }
 
+            if let note = weeklyQuotaContextNote(activeSeries) {
+                HStack(spacing: 6) {
+                    Image(systemName: activeSeries.status == .modelMixShift || activeSeries.status == .unverifiedPricing ? "info.circle.fill" : "sparkles")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(activeSeries.status == .modelMixShift || activeSeries.status == .lowConfidence || activeSeries.status == .unverifiedPricing ? palette.amber : palette.accentBlue)
+                    Text(verbatim: note)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+
             weeklyQuotaBarChart(
+                series: activeSeries,
                 points: recentPoints,
                 baselineValue: showTokens ? activeSeries.baselineTokens.map(Double.init) : activeSeries.baselineCostUSD,
                 showTokens: showTokens
@@ -665,6 +685,17 @@ struct UsageBillingSectionView: View {
         .buttonStyle(.plain)
     }
 
+    private func shortDominantModelTag(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("gemini 4 ") {
+            return String(trimmed.dropFirst("Gemini 4 ".count))
+        }
+        if trimmed.lowercased().hasPrefix("gemini ") {
+            return String(trimmed.dropFirst("Gemini ".count))
+        }
+        return trimmed
+    }
+
     private func weeklyQuotaStatusPill(_ series: WeeklyQuotaSeriesSummary) -> some View {
         let deltaStr = formatSignedPercent(series.vsBaselineCostPct)
         switch series.status {
@@ -674,11 +705,49 @@ struct UsageBillingSectionView: View {
             return StatusPill(text: "疑似上调 \(deltaStr)", color: palette.green)
         case .stable:
             return StatusPill(text: "基本稳定 \(deltaStr)", color: palette.green)
+        case .modelMixShift:
+            let m = series.latestDominantModel.map { shortDominantModelTag($0) } ?? "新模型"
+            return StatusPill(text: "模型切换 · 改用 \(m)", color: palette.amber)
+        case .unverifiedPricing:
+            return StatusPill(text: "含估算单价 · 暂不判定", color: palette.amber)
         case .lowConfidence:
-            let pct = series.points.last?.record.usedPercent ?? 0
-            return StatusPill(text: String(format: "今日低样本（已用 %.1f%%）", pct), color: palette.amber)
+            if let latest = series.points.last?.record, latest.isLowConfidence {
+                if let err = latest.roundingUncertaintyPct {
+                    return StatusPill(text: String(format: "低样本（已用 %.1f%% · ±%.0f%% 误差）", latest.usedPercent, err), color: palette.amber)
+                }
+                return StatusPill(text: String(format: "低样本（已用 %.1f%%）", latest.usedPercent), color: palette.amber)
+            }
+            return StatusPill(text: "尚缺高样本基线 · 暂不判定", color: palette.amber)
         case .collecting:
             return StatusPill(text: "已记录 \(series.points.count) 天 · 持续观察", color: palette.inkMuted)
+        }
+    }
+
+    private func weeklyQuotaContextNote(_ series: WeeklyQuotaSeriesSummary) -> String? {
+        switch series.status {
+        case .modelMixShift:
+            let latestName = series.latestDominantModel ?? "当前模型"
+            let shareStr = series.latestDominantModelShare.map { String(format: "（%.0f%%）", $0 * 100.0) } ?? ""
+            let baseName = series.baselineDominantModel ?? "历史模型"
+            return "当前主用 \(latestName)\(shareStr)，近期高样本基线主用 \(baseName)；共用池不同模型的扣额权重不同，待同模型累计满 10% 样本后再判定增减。"
+        case .unverifiedPricing:
+            return "本周期包含尚未收录精确单价的模型，暂不判定额度削减或上调，可前往「模型单价」同步或校对。"
+        case .lowConfidence:
+            if let latest = series.points.last?.record, latest.isLowConfidence {
+                if let err = latest.roundingUncertaintyPct {
+                    return String(format: "当前周期仅用 %.1f%%（< 10%% 低样本阈值，整数取整误差约 ±%.1f%%），消耗满 10%% 后自动参与增减判定。", latest.usedPercent, err)
+                }
+                return String(format: "当前周期仅用 %.1f%%（或请求不足 10 次），低于 10%% 判定阈值，消耗满 10%% 后自动判定。", latest.usedPercent)
+            }
+            return "前期记录均未满 10% 高样本阈值，暂不判定削减或上调。"
+        case .cut, .raised, .stable:
+            let distinctModels = Set(series.points.compactMap { $0.record.dominantModelKey })
+            if series.baselineMatchedSameModel, distinctModels.count > 1, let m = series.baselineDominantModel {
+                return "近期基线已自动对齐同主用模型（\(m)）的高样本日，避免切换模型干扰判定。"
+            }
+            return nil
+        case .collecting:
+            return nil
         }
     }
 
@@ -701,6 +770,7 @@ struct UsageBillingSectionView: View {
     }
 
     private func weeklyQuotaBarChart(
+        series: WeeklyQuotaSeriesSummary,
         points: [DailyWeeklyQuotaPointSummary],
         baselineValue: Double?,
         showTokens: Bool
@@ -709,6 +779,15 @@ struct UsageBillingSectionView: View {
         let maxVal = max(1.0, max(values.max() ?? 1.0, baselineValue ?? 0.0) * 1.15)
         let chartBarMaxHeight: CGFloat = 76.0
         let hasCycleMarker = points.contains(where: \.isNewCycle)
+        let baselineLabelPrefix: String = {
+            if let baseM = series.baselineDominantModel {
+                let distinctModels = Set(points.compactMap { $0.record.dominantModelKey })
+                if distinctModels.count > 1 {
+                    return "\(shortDominantModelTag(baseM)) 基线"
+                }
+            }
+            return "基线"
+        }()
 
         return VStack(alignment: .leading, spacing: 6) {
             if baselineValue != nil || hasCycleMarker {
@@ -722,7 +801,7 @@ struct UsageBillingSectionView: View {
                             }
                             .stroke(palette.inkMuted.opacity(0.65), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2]))
                             .frame(width: 14, height: 2)
-                            Text(verbatim: "基线 \(showTokens ? UsageBillingAggregator.formatTokenCount(Int(base.rounded())) : UsageBillingAggregator.formatUSD(base))")
+                            Text(verbatim: "\(baselineLabelPrefix) \(showTokens ? UsageBillingAggregator.formatTokenCount(Int(base.rounded())) : UsageBillingAggregator.formatUSD(base))")
                                 .font(.system(size: 9.5, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(palette.inkMuted)
@@ -762,6 +841,9 @@ struct UsageBillingSectionView: View {
                         let deltaBase = showTokens ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct
                         let barColor: Color = {
                             if pt.record.isLowConfidence { return palette.amber.opacity(0.48) }
+                            if pt.isModelMixMismatch || pt.record.hasFallbackPricing || series.status == .modelMixShift {
+                                return palette.accentBlue.opacity(0.72)
+                            }
                             if let d = deltaBase, d <= -15.0 { return palette.red.opacity(0.88) }
                             if let d = deltaBase, d >= 15.0 { return palette.green.opacity(0.88) }
                             return palette.accentBlue.opacity(0.84)
@@ -822,6 +904,10 @@ struct UsageBillingSectionView: View {
                 .frame(width: 78, alignment: .leading)
 
             HStack(spacing: 4) {
+                if let dom = rec.dominantModel, !dom.isEmpty {
+                    let shareSuffix = rec.dominantModelShare.map { String(format: " %.0f%%", $0 * 100.0) } ?? ""
+                    StatusPill(text: "\(shortDominantModelTag(dom))\(shareSuffix)", color: pt.isModelMixMismatch ? palette.accentBlue : palette.inkMuted)
+                }
                 if pt.isNewCycle {
                     StatusPill(text: "新周期", color: palette.cyan)
                 }
@@ -852,7 +938,7 @@ struct UsageBillingSectionView: View {
             Text(verbatim: formatSignedPercent(delta))
                 .font(.system(size: 10.5, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(deltaColor(delta))
+                .foregroundStyle((pt.isModelMixMismatch || rec.isLowConfidence || rec.hasFallbackPricing) ? palette.inkSecondary : deltaColor(delta))
                 .frame(width: 52, alignment: .trailing)
 
             Text(verbatim: String(format: "已用 %.1f%% · %d次", rec.usedPercent, rec.requestCount))
@@ -880,14 +966,24 @@ struct UsageBillingSectionView: View {
         if let dPrev = pt.deltaVsPreviousCostPct {
             parts.append("较前一日变化：\(formatSignedPercent(dPrev))")
         }
+        if let dom = rec.dominantModel, !dom.isEmpty {
+            let shareStr = rec.dominantModelShare.map { String(format: "（占本周期费用 %.0f%%）", $0 * 100.0) } ?? ""
+            parts.append("主用模型：\(dom)\(shareStr)")
+        }
+        if let err = rec.roundingUncertaintyPct {
+            parts.append(String(format: "取整误差带：整数百分比在 %.1f%% 已用处约有 ±%.1f%% 舍入波动", rec.usedPercent, err))
+        }
         if let plan = rec.planLabel {
             parts.append("套餐：\(plan)")
         }
         if pt.isNewCycle {
             parts.append("标记：新周周期首日记录")
         }
+        if pt.isModelMixMismatch {
+            parts.append("提示：该日主用模型与基线主用模型不同，共用池不同模型扣额权重存在差异")
+        }
         if rec.isLowConfidence {
-            parts.append("提示：样本偏小（已用 < 5% 或请求 < 10 次），误差可能偏大")
+            parts.append("提示：样本偏小（已用 < 10% 或请求 < 10 次），误差可能偏大")
         }
         if rec.sampleSource == "backfill" {
             parts.append("来源：由已有本地额度历史与日志自动回填")

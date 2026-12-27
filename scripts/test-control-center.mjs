@@ -56,9 +56,28 @@ state.payload.usage = {
       latestCostUSD: 620.0, latestTokens: 290000000,
       vsPreviousDayCostPct: -29.5, vsBaselineCostPct: -31.1, vsPreviousCycleCostPct: -31.1,
       vsPreviousDayTokensPct: -29.3, vsBaselineTokensPct: -31.0, vsPreviousCycleTokensPct: -31.0,
+      baselineDominantModel: 'GPT-6.3 Astra', baselineDominantModelKey: 'gpt-6.3-astra',
+      latestDominantModel: 'GPT-6.3 Astra', latestDominantModelKey: 'gpt-6.3-astra', latestDominantModelShare: 1.0,
+      baselineMatchedSameModel: true,
       points: [
-        { dateKey: '2026-12-20', dateLabel: '12/20', estimatedFullTokens: 420000000, estimatedFullCostUSD: 900.0, usedPercent: 40.0, requestCount: 80, isLowConfidence: false, isNewCycle: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
-        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 290000000, estimatedFullCostUSD: 620.0, usedPercent: 30.0, requestCount: 60, isLowConfidence: false, isNewCycle: true, sampleSource: 'live', deltaVsPreviousCostPct: -31.1, deltaVsBaselineCostPct: -31.1 }
+        { dateKey: '2026-12-20', dateLabel: '12/20', estimatedFullTokens: 420000000, estimatedFullCostUSD: 900.0, usedPercent: 40.0, requestCount: 80, isLowConfidence: false, isNewCycle: false, dominantModel: 'GPT-6.3 Astra', dominantModelShare: 1.0, isModelMixMismatch: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
+        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 290000000, estimatedFullCostUSD: 620.0, usedPercent: 30.0, requestCount: 60, isLowConfidence: false, isNewCycle: true, dominantModel: 'GPT-6.3 Astra', dominantModelShare: 1.0, isModelMixMismatch: false, sampleSource: 'live', deltaVsPreviousCostPct: -31.1, deltaVsBaselineCostPct: -31.1 }
+      ]
+    }]
+  }, {
+    id: 'antigravity', capability: 'fullLocalAndQuota', capabilityBadge: '额度 + 本地日志',
+    hasLocalEvents: true, windowAttributions: [], quotaTrend: [],
+    weeklyQuotaSeries: [{
+      id: 'antigravity::gemini', appId: 'antigravity', title: 'Gemini 模型', status: 'modelMixShift',
+      baselineCostUSD: 860.0, baselineTokens: 1500000000,
+      latestCostUSD: 1860.0, latestTokens: 5100000000,
+      vsPreviousDayCostPct: 30.1, vsBaselineCostPct: 116.3, vsPreviousCycleCostPct: 157.0,
+      baselineDominantModel: 'Gemini Carbon', baselineDominantModelKey: 'gemini-carbon',
+      latestDominantModel: 'Gemini Neon', latestDominantModelKey: 'gemini-neon', latestDominantModelShare: 0.89,
+      baselineMatchedSameModel: false,
+      points: [
+        { dateKey: '2026-12-24', dateLabel: '12/24', estimatedFullTokens: 1500000000, estimatedFullCostUSD: 860.0, usedPercent: 45.0, requestCount: 200, isLowConfidence: false, isNewCycle: false, dominantModel: 'Gemini Carbon', dominantModelShare: 0.73, isModelMixMismatch: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
+        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 5100000000, estimatedFullCostUSD: 1860.0, usedPercent: 10.5, requestCount: 1500, isLowConfidence: false, isNewCycle: true, dominantModel: 'Gemini Neon', dominantModelShare: 0.89, isModelMixMismatch: true, sampleSource: 'live', deltaVsPreviousCostPct: 116.3, deltaVsBaselineCostPct: 116.3 }
       ]
     }]
   }],
@@ -89,6 +108,8 @@ assert.match(quotaHtml, /含估算单价/);
 assert.match(quotaHtml, /ChatGPT Pro Lite/);
 assert.match(quotaHtml, /每日预估周额度记录/);
 assert.match(quotaHtml, /疑似削减 -31\.1%/);
+assert.match(quotaHtml, /模型切换 · 改用 Neon/);
+assert.match(quotaHtml, /Neon 89%/);
 assert.match(quotaHtml, /新周期/);
 state.prefTab = 'appearance';
 state.payload.preferences.scale = 1.25;

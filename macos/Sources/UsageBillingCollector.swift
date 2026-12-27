@@ -838,6 +838,32 @@ final class DailyWeeklyQuotaStore {
         return records
     }
 
+    @discardableResult
+    func reconcile(
+        liveIncoming: [DailyWeeklyQuotaRecord],
+        backfillIncoming: [DailyWeeklyQuotaRecord],
+        quotaHistory: [QuotaHistoryPoint],
+        earliestAppLogByApp: [PulseAppID: Date],
+        now: Date = Date()
+    ) -> [DailyWeeklyQuotaRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked(now: now)
+        var merged = UsageBillingAggregator.reconcileDailyWeeklyRecords(
+            existing: records,
+            liveIncoming: liveIncoming,
+            backfillIncoming: backfillIncoming,
+            quotaHistory: quotaHistory,
+            earliestAppLogByApp: earliestAppLogByApp
+        )
+        prune(&merged, now: now)
+        if merged != records {
+            records = merged
+            persistLocked()
+        }
+        return records
+    }
+
     private func ensureLoadedLocked(now: Date) {
         guard !loaded else { return }
         loaded = true
@@ -1164,7 +1190,15 @@ final class UsageBillingCollector: @unchecked Sendable {
         // 5. 提取当日实时预估周额度 + 从已有本地历史回填缺失过去日期，并持久化到 365 天记录库
         let pricedRequests = allRequests.map { $0.withPrecomputedCosts(rules: activeRules) }
         var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
-        for r in pricedRequests { reqsByApp[r.appID, default: []].append(r) }
+        var earliestAppLogByApp: [PulseAppID: Date] = [:]
+        for r in pricedRequests {
+            reqsByApp[r.appID, default: []].append(r)
+            if let cur = earliestAppLogByApp[r.appID] {
+                if r.timestamp < cur { earliestAppLogByApp[r.appID] = r.timestamp }
+            } else {
+                earliestAppLogByApp[r.appID] = r.timestamp
+            }
+        }
         let tempBase = UsageBillingSnapshot(
             updatedAt: now,
             isScanning: false,
@@ -1186,6 +1220,8 @@ final class UsageBillingCollector: @unchecked Sendable {
         let liveDailyRecords = UsageBillingAggregator.extractLiveDailyWeeklyRecords(
             attributions: liveAttributions,
             detectedPlans: detectedPlans,
+            earliestAppLogByApp: earliestAppLogByApp,
+            quotaHistory: history,
             now: now
         )
         let existingDaily = dailyWeeklyStore.loadAll(now: now)
@@ -1198,7 +1234,13 @@ final class UsageBillingCollector: @unchecked Sendable {
             logHorizonStart: cutoff,
             now: now
         )
-        let persistedDaily = dailyWeeklyStore.upsert(backfilledDaily + liveDailyRecords, now: now)
+        let persistedDaily = dailyWeeklyStore.reconcile(
+            liveIncoming: liveDailyRecords,
+            backfillIncoming: backfilledDaily,
+            quotaHistory: history,
+            earliestAppLogByApp: earliestAppLogByApp,
+            now: now
+        )
 
         let cacheSnap = currentRemoteCache()
         return UsageBillingAggregator.precomputeSnapshot(

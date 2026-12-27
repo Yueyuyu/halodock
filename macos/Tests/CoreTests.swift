@@ -1359,8 +1359,15 @@ enum CoreTests {
         let mergedConfident = UsageBillingAggregator.mergeDailyWeeklyRecords(existing: [preResetToday], incoming: extractedLive)
         try check(mergedConfident.count == 1 && abs(mergedConfident[0].estimatedFullCostUSD - 520.0) < 0.05, "new cycle transitions once >= 5% used")
 
-        // Backfill from quota-history + requests + horizon guard
+        // Backfill from quota-history + requests + horizon & earliest-log coverage guard
         let histPts: [QuotaHistoryPoint] = [
+            // Incomplete early-cycle point (cycle starts at dayMinus12, 2.5 days before earliest local log at dayMinus9.5) -> must be skipped
+            QuotaHistoryPoint(
+                timestampMs: Int64(now.addingTimeInterval(-8 * 86_400).timeIntervalSince1970 * 1000.0),
+                appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度",
+                remaining: 30, remainingPercent: 30.0,
+                resetsAtMs: Int64(now.addingTimeInterval(-5 * 86_400).timeIntervalSince1970 * 1000.0)
+            ),
             QuotaHistoryPoint(
                 timestampMs: Int64(dayMinus6.timeIntervalSince1970 * 1000.0),
                 appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度",
@@ -1381,7 +1388,16 @@ enum CoreTests {
                 resetsAtMs: Int64(now.addingTimeInterval(-33 * 86_400).timeIntervalSince1970 * 1000.0)
             )
         ]
-        var backfillReqs: [UsageRequestEvent] = []
+        var backfillReqs: [UsageRequestEvent] = [
+            // Anchor local log earlier than cycle1's windowStart (now - 9d), but after incomplete cycle's windowStart (now - 12d)
+            UsageRequestEvent(
+                id: "bf-anchor", appID: .codex, timestamp: now.addingTimeInterval(-9.5 * 86_400),
+                modelName: "gpt-5.4", projectLabel: "p",
+                uncachedInputTokens: 100_000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 10_000,
+                reasoningTokens: 0, durationSeconds: nil, tokensPerSecond: nil, status: .success, retries: 0, errorSummary: nil,
+                precomputedCostUSD: 0.4, precomputedCacheSavingsUSD: 0, precomputedMatchKind: .exact
+            )
+        ]
         for i in 0..<12 {
             // 12 requests before dayMinus6: each costs $16.6667 -> $200 total at 25% used => $800 full weekly
             backfillReqs.append(UsageRequestEvent(
@@ -1409,15 +1425,32 @@ enum CoreTests {
             logHorizonStart: now.addingTimeInterval(-38 * 86_400),
             now: now
         )
-        try check(backfilled.count == 2, "backfills two in-horizon days and skips out-of-horizon day")
+        try check(backfilled.count == 2, "backfills two fully-covered days and skips both incomplete-early-log and out-of-horizon cycles")
         try check(abs(backfilled[0].estimatedFullCostUSD - 800.0) < 0.5 && abs(backfilled[1].estimatedFullCostUSD - 820.0) < 0.5, "backfill accurately reconstructs historical daily full weekly estimates")
+        try check(backfilled[0].dominantModelKey == "gpt-5.4" && (backfilled[0].dominantModelShare ?? 0) >= 0.99, "backfill captures dominant model and share")
 
-        // Store persistence + cut detection + low-confidence suppression
+        // Store persistence + stale backfill reconciliation + cut detection + low-confidence & model-mix-shift suppression
+        let staleBadBackfill = DailyWeeklyQuotaRecord(
+            dateKey: UsageBillingAggregator.dayKey(for: now.addingTimeInterval(-8 * 86_400)),
+            appID: "codex", seriesKey: "codex::weekly", windowLabel: "周限额", modelGroupLabel: nil,
+            estimatedFullTokens: 100_000_000, estimatedFullCostUSD: 102.63,
+            usedTokens: 70_000_000, usedCostUSD: 71.84, usedPercent: 70.0, remainingPercent: 30.0,
+            requestCount: 50, resetsAtMs: Int64(now.addingTimeInterval(-5 * 86_400).timeIntervalSince1970 * 1000.0),
+            planLabel: "ChatGPT Pro Lite", hasFallbackPricing: false, sampleSource: "backfill",
+            recordedAtMs: Int64(now.addingTimeInterval(-8 * 86_400).timeIntervalSince1970 * 1000.0)
+        )
         let dailyStoreURL = tmpDir.appendingPathComponent("daily-weekly-quota.json")
         let dailyStore = DailyWeeklyQuotaStore(fileURL: dailyStoreURL)
-        _ = dailyStore.upsert(backfilled + extractedLive, now: now)
+        _ = dailyStore.upsert([staleBadBackfill] + backfilled + extractedLive, now: now)
+        _ = dailyStore.reconcile(
+            liveIncoming: extractedLive,
+            backfillIncoming: backfilled,
+            quotaHistory: histPts,
+            earliestAppLogByApp: [.codex: now.addingTimeInterval(-9.5 * 86_400)],
+            now: now
+        )
         let reloadedDaily = DailyWeeklyQuotaStore(fileURL: dailyStoreURL).loadAll(now: now)
-        try check(reloadedDaily.count == 3, "DailyWeeklyQuotaStore persists and reloads daily records")
+        try check(reloadedDaily.count == 3 && !reloadedDaily.contains(where: { abs($0.estimatedFullCostUSD - 102.63) < 0.1 }), "reconcile purges stale incomplete-cycle backfill while keeping valid records")
         let seriesCut = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: reloadedDaily, appID: .codex)
         try check(seriesCut.count == 1 && seriesCut[0].status == .cut, "flags -35.8% drop vs $810 baseline as .cut")
         try check(seriesCut[0].points.last?.isNewCycle == true && (seriesCut[0].vsPreviousCycleCostPct ?? 0) < -30.0, "marks new weekly cycle boundary and computes vsPreviousCycleCostPct")
@@ -1425,14 +1458,70 @@ enum CoreTests {
         let lowConfDay = DailyWeeklyQuotaRecord(
             dateKey: UsageBillingAggregator.dayKey(for: dayMinus1), appID: "codex", seriesKey: "codex::weekly",
             windowLabel: "周限额", modelGroupLabel: nil,
-            estimatedFullTokens: 100_000_000, estimatedFullCostUSD: 200.0,
-            usedTokens: 2_000_000, usedCostUSD: 4.0, usedPercent: 2.0, remainingPercent: 98.0,
-            requestCount: 4, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            estimatedFullTokens: 100_000_000, estimatedFullCostUSD: 508.65,
+            usedTokens: 7_000_000, usedCostUSD: 35.6, usedPercent: 7.0, remainingPercent: 93.0,
+            requestCount: 40, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
             planLabel: "ChatGPT Pro Lite", hasFallbackPricing: false, sampleSource: "live",
             recordedAtMs: Int64(dayMinus1.timeIntervalSince1970 * 1000.0)
         )
         let seriesLow = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: backfilled + [lowConfDay], appID: .codex)
-        try check(seriesLow.count == 1 && seriesLow[0].status == .lowConfidence, "suppresses cut alarm when latest day usedPercent < 5%")
+        try check(seriesLow.count == 1 && seriesLow[0].status == .lowConfidence && (lowConfDay.roundingUncertaintyPct ?? 0) > 6.0, "suppresses alarm when latest day usedPercent < 10% and computes integer rounding uncertainty")
+
+        // Exact matching for renamed Antigravity Gemini models (Gemini Neon / Carbon / Helium) + model-mix-shift suppression
+        let neonRes = ModelPricingEngine.resolve(for: "Gemini Neon (XHigh)", rules: ModelPriceRule.defaultRules)
+        let carbonRes = ModelPricingEngine.resolve(for: "Gemini Carbon (High)", rules: ModelPriceRule.defaultRules)
+        let heliumRes = ModelPricingEngine.resolve(for: "Gemini Helium (High)", rules: ModelPriceRule.defaultRules)
+        try check(neonRes.matchKind == .exact && neonRes.rule.id == "gemini-neon" && abs(neonRes.rule.inputPerMillion - 3.0) < 1e-6, "Gemini Neon matches exact official pricing")
+        try check(carbonRes.matchKind == .exact && carbonRes.rule.id == "gemini-carbon" && abs(carbonRes.rule.inputPerMillion - 4.0) < 1e-6, "Gemini Carbon matches exact official pricing")
+        try check(heliumRes.matchKind == .exact && heliumRes.rule.id == "gemini-helium" && abs(heliumRes.rule.inputPerMillion - 1.5) < 1e-6, "Gemini Helium matches exact official pricing")
+
+        let agyCarbonDay = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-23", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 1_200_000_000, estimatedFullCostUSD: 800.0,
+            usedTokens: 540_000_000, usedCostUSD: 360.0, usedPercent: 45.0, remainingPercent: 55.0,
+            requestCount: 200, resetsAtMs: Int64(cycle1Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: nil, hasFallbackPricing: false, sampleSource: "backfill",
+            recordedAtMs: Int64(dayMinus5.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 0.75
+        )
+        let agyNeonDay1 = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-27", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 5_000_000_000, estimatedFullCostUSD: 1860.0,
+            usedTokens: 525_000_000, usedCostUSD: 195.3, usedPercent: 10.5, remainingPercent: 89.5,
+            requestCount: 1500, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.89
+        )
+        let agyShift = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: [agyCarbonDay, agyNeonDay1], appID: .antigravity)
+        try check(agyShift.count == 1 && agyShift[0].status == .modelMixShift && !agyShift[0].baselineMatchedSameModel, "switching from Carbon baseline to Neon suppresses false .raised alarm as .modelMixShift")
+
+        let agyNeonDay2Cut = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-28", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 3_500_000_000, estimatedFullCostUSD: 1300.0,
+            usedTokens: 700_000_000, usedCostUSD: 260.0, usedPercent: 20.0, remainingPercent: 80.0,
+            requestCount: 2200, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.addingTimeInterval(86_400).timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.90
+        )
+        let agySameModelCut = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: [agyCarbonDay, agyNeonDay1, agyNeonDay2Cut], appID: .antigravity)
+        try check(agySameModelCut.count == 1 && agySameModelCut[0].baselineMatchedSameModel && agySameModelCut[0].status == .cut, "once same-model high-confidence baseline exists, Neon vs Neon drop accurately triggers .cut")
+
+        let unverifiedDay = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-27", appID: "codex", seriesKey: "codex::weekly",
+            windowLabel: "周限额", modelGroupLabel: nil,
+            estimatedFullTokens: 200_000_000, estimatedFullCostUSD: 400.0,
+            usedTokens: 60_000_000, usedCostUSD: 120.0, usedPercent: 30.0, remainingPercent: 70.0,
+            requestCount: 80, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: "ChatGPT Pro Lite", hasFallbackPricing: true, sampleSource: "live",
+            recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0)
+        )
+        let seriesUnverified = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: backfilled + [unverifiedDay], appID: .codex)
+        try check(seriesUnverified.count == 1 && seriesUnverified[0].status == .unverifiedPricing, "fallback pricing suppresses false cut alarm as .unverifiedPricing")
     }
 
     static func platformFeaturesTests() throws {

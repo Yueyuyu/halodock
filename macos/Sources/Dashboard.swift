@@ -424,6 +424,10 @@ final class Dashboard: ObservableObject {
         networkHealth = snapshot
     }
 
+    func applyUsageBilling(_ snapshot: UsageBillingSnapshot) {
+        usageBilling = snapshot
+    }
+
     private static func migrateLegacyPulseDefaultsIfNeeded(_ defaults: UserDefaults) {
         guard defaults === UserDefaults.standard,
               !defaults.bool(forKey: "halodockMigratedFromPulseV1"),

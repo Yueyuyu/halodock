@@ -754,6 +754,12 @@ namespace CodexCompanion.PulseWebPreview {
     if (v >= 15) return 'var(--green)';
     return 'var(--ink-2)';
   }
+  function shortDomModel(raw) {
+    var s = String(raw || '').trim();
+    if (/^gemini 4 /i.test(s)) return s.slice(9);
+    if (/^gemini /i.test(s)) return s.slice(7);
+    return s;
+  }
   function renderWeeklyQuotaHistory(appId, seriesList) {
     var selKey = state.weeklySeriesByApp[appId];
     var active = seriesList[0];
@@ -766,17 +772,28 @@ namespace CodexCompanion.PulseWebPreview {
     var expanded = !!state.weeklyExpandedApps[appId];
     var rowsRev = pts.slice().reverse();
     var visibleRows = expanded ? rowsRev : rowsRev.slice(0, 5);
+    var latestPt = pts.length ? pts[pts.length - 1] : null;
+    var suppressColor = active.status === 'modelMixShift' || active.status === 'lowConfidence' || active.status === 'unverifiedPricing';
 
     var statusPill = '';
     if (active.status === 'cut') statusPill = '<span class=""pill red"">疑似削减 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
     else if (active.status === 'raised') statusPill = '<span class=""pill green"">疑似上调 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
     else if (active.status === 'stable') statusPill = '<span class=""pill green"">基本稳定 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
-    else if (active.status === 'lowConfidence') statusPill = '<span class=""pill amber"">今日低样本 · 暂不判定</span>';
-    else statusPill = '<span class=""pill"">已记录 ' + pts.length + ' 天 · 持续观察</span>';
+    else if (active.status === 'modelMixShift') statusPill = '<span class=""pill amber"">模型切换 · 改用 ' + esc(shortDomModel(active.latestDominantModel || '新模型')) + '</span>';
+    else if (active.status === 'unverifiedPricing') statusPill = '<span class=""pill amber"">含估算单价 · 暂不判定</span>';
+    else if (active.status === 'lowConfidence') {
+      if (latestPt && latestPt.isLowConfidence) {
+        var errTxt = latestPt.roundingUncertaintyPct != null ? (' · ±' + Number(latestPt.roundingUncertaintyPct).toFixed(0) + '% 误差') : '';
+        statusPill = '<span class=""pill amber"">低样本（已用 ' + Number(latestPt.usedPercent || 0).toFixed(1) + '%' + errTxt + '）</span>';
+      } else {
+        statusPill = '<span class=""pill amber"">尚缺高样本基线 · 暂不判定</span>';
+      }
+    } else statusPill = '<span class=""pill"">已记录 ' + pts.length + ' 天 · 持续观察</span>';
 
     var latestStr = showTok ? (active.latestTokens != null ? fmtTok(active.latestTokens) : '—') : (active.latestCostUSD != null ? fmtUsd(active.latestCostUSD) : '—');
     var baseVal = showTok ? active.baselineTokens : active.baselineCostUSD;
     var baseStr = baseVal != null ? (showTok ? fmtTok(baseVal) : fmtUsd(baseVal)) : '—';
+    var baseTitle = (active.baselineMatchedSameModel && active.baselineDominantModel) ? ('同模型基线（' + shortDomModel(active.baselineDominantModel) + '）') : '近期基线（中位数）';
     var vsBase = showTok ? active.vsBaselineTokensPct : active.vsBaselineCostPct;
     var vsPrev = showTok ? active.vsPreviousDayTokensPct : active.vsPreviousDayCostPct;
     var vsCycle = showTok ? active.vsPreviousCycleTokensPct : active.vsPreviousCycleCostPct;
@@ -795,15 +812,29 @@ namespace CodexCompanion.PulseWebPreview {
       html += '</div>';
     }
 
-    html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"">';
+    html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"">';
     html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">最新预估</div><div class=""mono"" style=""font-size:13px;font-weight:700"">' + esc(latestStr) + '</div></div>';
-    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">近期基线（中位数）</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:var(--ink-2)"">' + esc(baseStr) + '</div></div>';
-    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较基线</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsBase) + '"">' + esc(fmtSignedPct(vsBase)) + '</div></div>';
-    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较前一日</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsPrev) + '"">' + esc(fmtSignedPct(vsPrev)) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">' + esc(baseTitle) + '</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:var(--ink-2)"">' + esc(baseStr) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较基线</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + (suppressColor ? 'var(--ink-2)' : deltaToneColor(vsBase)) + '"">' + esc(fmtSignedPct(vsBase)) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较前一日</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + (suppressColor ? 'var(--ink-2)' : deltaToneColor(vsPrev)) + '"">' + esc(fmtSignedPct(vsPrev)) + '</div></div>';
     if (vsCycle != null) {
-      html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较上周期</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsCycle) + '"">' + esc(fmtSignedPct(vsCycle)) + '</div></div>';
+      html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较上周期</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + (suppressColor ? 'var(--ink-2)' : deltaToneColor(vsCycle)) + '"">' + esc(fmtSignedPct(vsCycle)) + '</div></div>';
     }
     html += '</div>';
+
+    var ctxNote = '';
+    if (active.status === 'modelMixShift') {
+      var shareS = active.latestDominantModelShare != null ? ('（' + Math.round(Number(active.latestDominantModelShare) * 100) + '%）') : '';
+      ctxNote = '当前主用 ' + (active.latestDominantModel || '当前模型') + shareS + '，近期高样本基线主用 ' + (active.baselineDominantModel || '历史模型') + '；共用池不同模型扣额权重不同，待同模型累计满 10% 样本后再判定增减。';
+    } else if (active.status === 'unverifiedPricing') {
+      ctxNote = '本周期包含尚未收录精确单价的模型，暂不判定额度削减或上调，可在「模型单价」同步或校对。';
+    } else if (active.status === 'lowConfidence' && latestPt && latestPt.isLowConfidence) {
+      var eS = latestPt.roundingUncertaintyPct != null ? ('，整数取整误差约 ±' + Number(latestPt.roundingUncertaintyPct).toFixed(1) + '%') : '';
+      ctxNote = '当前周期仅用 ' + Number(latestPt.usedPercent || 0).toFixed(1) + '%（< 10% 低样本阈值' + eS + '），消耗满 10% 后自动参与增减判定。';
+    }
+    if (ctxNote) {
+      html += '<div style=""font-size:10.5px;color:var(--ink-2);background:var(--subtle);padding:6px 9px;border-radius:7px;margin-bottom:8px"">' + esc(ctxNote) + '</div>';
+    }
 
     var maxV = Math.max(1, Number(baseVal || 0));
     recent.forEach(function(pt){ var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0); if (v > maxV) maxV = v; });
@@ -813,8 +844,9 @@ namespace CodexCompanion.PulseWebPreview {
       var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0);
       var h = Math.max(5, Math.round((v / maxV) * 64));
       var dB = showTok ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct;
-      var col = pt.isLowConfidence ? 'var(--amber)' : (dB != null && dB <= -15 ? 'var(--red)' : (dB != null && dB >= 15 ? 'var(--green)' : 'var(--blue)'));
-      var tip = pt.dateKey + '：预估满额 ' + fmtUsd(pt.estimatedFullCostUSD) + ' / ' + fmtTok(pt.estimatedFullTokens) + ' tok（已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '%，' + (pt.requestCount || 0) + ' 次请求）';
+      var col = pt.isLowConfidence ? 'var(--amber)' : ((pt.isModelMixMismatch || pt.hasFallbackPricing || active.status === 'modelMixShift') ? 'var(--blue)' : (dB != null && dB <= -15 ? 'var(--red)' : (dB != null && dB >= 15 ? 'var(--green)' : 'var(--blue)')));
+      var domTip = pt.dominantModel ? (' · 主用 ' + pt.dominantModel + (pt.dominantModelShare != null ? (' ' + Math.round(Number(pt.dominantModelShare) * 100) + '%') : '')) : '';
+      var tip = pt.dateKey + '：预估满额 ' + fmtUsd(pt.estimatedFullCostUSD) + ' / ' + fmtTok(pt.estimatedFullTokens) + ' tok（已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '%，' + (pt.requestCount || 0) + ' 次请求' + domTip + '）';
       html += '<div title=""' + esc(tip) + '"" style=""flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0"">';
       html += '<div style=""width:100%;max-width:28px;height:' + h + 'px;border-radius:4px 4px 2px 2px;background:' + col + ';opacity:' + (pt.isLowConfidence ? '0.5' : '0.88') + '""></div>';
       html += '<span class=""mono"" style=""font-size:9px;color:var(--ink-3)"">' + esc(pt.dateLabel || '') + '</span></div>';
@@ -829,12 +861,17 @@ namespace CodexCompanion.PulseWebPreview {
     visibleRows.forEach(function(pt){
       var d = showTok ? (pt.deltaVsBaselineTokensPct != null ? pt.deltaVsBaselineTokensPct : pt.deltaVsPreviousTokensPct) : (pt.deltaVsBaselineCostPct != null ? pt.deltaVsBaselineCostPct : pt.deltaVsPreviousCostPct);
       var badges = '';
+      if (pt.dominantModel) {
+        var sh = pt.dominantModelShare != null ? (' ' + Math.round(Number(pt.dominantModelShare) * 100) + '%') : '';
+        badges += ' <span class=""pill' + (pt.isModelMixMismatch ? ' blue' : '') + '"">' + esc(shortDomModel(pt.dominantModel) + sh) + '</span>';
+      }
       if (pt.isNewCycle) badges += ' <span class=""pill blue"">新周期</span>';
       if (pt.isLowConfidence) badges += ' <span class=""pill amber"">低样本</span>';
       if (pt.hasFallbackPricing) badges += ' <span class=""pill amber"">估算价</span>';
       if (pt.sampleSource === 'backfill') badges += ' <span class=""pill"">回填</span>';
+      var rowDeltaCol = (pt.isModelMixMismatch || pt.isLowConfidence || pt.hasFallbackPricing) ? 'var(--ink-2)' : deltaToneColor(d);
       html += '<div class=""row-card"" style=""padding:6px 10px""><div class=""row-left""><span class=""mono"" style=""font-size:11px;color:var(--ink-2)"">' + esc(pt.dateKey) + '</span>' + badges + '</div>';
-      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px""><strong style=""color:var(--ink)"">' + esc(fmtUsd(pt.estimatedFullCostUSD)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(pt.estimatedFullTokens)) + ' tok</span><strong style=""color:' + deltaToneColor(d) + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
+      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px""><strong style=""color:var(--ink)"">' + esc(fmtUsd(pt.estimatedFullCostUSD)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(pt.estimatedFullTokens)) + ' tok</span><strong style=""color:' + rowDeltaCol + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
     });
     html += '</div></div>';
     return html;

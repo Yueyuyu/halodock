@@ -154,9 +154,25 @@ namespace CodexQuotaOverlay
         public bool hasFallbackPricing;
         public string sampleSource;
         public long recordedAtMs;
+        public string dominantModel;
+        public string dominantModelKey;
+        public double? dominantModelShare;
 
         internal string RecordId { get { return (dateKey ?? "") + "::" + (seriesKey ?? ""); } }
-        internal bool IsLowConfidence { get { return usedPercent < 5.0 || requestCount < 10; } }
+        internal bool IsLowConfidence { get { return usedPercent < 10.0 || requestCount < 10; } }
+        internal double? RoundingUncertaintyPct
+        {
+            get
+            {
+                if (usedPercent < 1.0 || usedPercent >= 25.0) return null;
+                bool isInteger = string.Equals(sampleSource, "backfill", StringComparison.Ordinal) ||
+                    Math.Abs(remainingPercent - Math.Round(remainingPercent)) < 0.05;
+                if (!isInteger) return null;
+                double half = (0.5 / usedPercent) * 100.0;
+                if (double.IsNaN(half) || double.IsInfinity(half) || half < 1.5) return null;
+                return Math.Round(half, 1);
+            }
+        }
         internal string DateLabel
         {
             get
@@ -247,6 +263,11 @@ namespace CodexQuotaOverlay
                 Rule("gpt-5", "GPT-5 系列", "OpenAI", 1.25, 0.125, 0, 10.00),
                 Rule("o3", "OpenAI o3", "OpenAI", 2.00, 0.50, 0, 8.00),
                 Rule("gpt-oss-120b", "GPT-OSS 120B", "OpenAI", 0.15, 0.04, 0, 0.60),
+                Rule("gemini-carbon", "Gemini Carbon", "Google", 4.00, 0.20, 0, 20.00),
+                Rule("gemini-argon", "Gemini Argon", "Google", 4.00, 0.20, 0, 20.00),
+                Rule("gemini-neon", "Gemini Neon", "Google", 3.00, 0.15, 0, 15.00),
+                Rule("gemini-helium", "Gemini Helium", "Google", 1.50, 0.075, 0, 7.50),
+                Rule("gemini-hydrogen", "Gemini Hydrogen", "Google", 1.50, 0.075, 0, 7.50),
                 Rule("gemini-4-carbon", "Gemini 4 Carbon", "Google", 4.00, 0.20, 0, 20.00),
                 Rule("gemini-4-argon", "Gemini 4 Argon", "Google", 4.00, 0.20, 0, 20.00),
                 Rule("gemini-4-neon", "Gemini 4 Neon", "Google", 3.00, 0.15, 0, 15.00),
@@ -303,11 +324,12 @@ namespace CodexQuotaOverlay
 
             if (lower.IndexOf("orchestrator", StringComparison.Ordinal) >= 0)
             {
-                if (lower.IndexOf("hydrogen", StringComparison.Ordinal) >= 0) return "gemini-4-hydrogen";
-                if (lower.IndexOf("neon", StringComparison.Ordinal) >= 0) return "gemini-4-neon";
-                if (lower.IndexOf("argon", StringComparison.Ordinal) >= 0) return "gemini-4-argon";
-                if (lower.IndexOf("carbon", StringComparison.Ordinal) >= 0) return "gemini-4-carbon";
-                return "gemini-4-carbon";
+                if (lower.IndexOf("helium", StringComparison.Ordinal) >= 0) return "gemini-helium";
+                if (lower.IndexOf("hydrogen", StringComparison.Ordinal) >= 0) return "gemini-hydrogen";
+                if (lower.IndexOf("neon", StringComparison.Ordinal) >= 0) return "gemini-neon";
+                if (lower.IndexOf("argon", StringComparison.Ordinal) >= 0) return "gemini-argon";
+                if (lower.IndexOf("carbon", StringComparison.Ordinal) >= 0) return "gemini-carbon";
+                return "gemini-carbon";
             }
             StringBuilder cleaned = new StringBuilder(lower.Length);
             int depth = 0;
@@ -334,6 +356,44 @@ namespace CodexQuotaOverlay
             if (s == "codex" || s == "claude" || s == "未知模型" || s == "gemini / antigravity") return true;
             if (s.StartsWith("antigravity model #", StringComparison.Ordinal)) return true;
             return false;
+        }
+
+        internal static string CanonicalModelFamilyKey(string rawModel)
+        {
+            string key = NormalizeKey(rawModel);
+            if (key == "gemini-4-carbon") return "gemini-carbon";
+            if (key == "gemini-4-argon") return "gemini-argon";
+            if (key == "gemini-4-neon") return "gemini-neon";
+            if (key == "gemini-4-hydrogen") return "gemini-hydrogen";
+            return key;
+        }
+
+        internal static string FriendlyModelDisplayName(string canonicalKey, IList<UsagePriceRule> rules, string fallbackRaw)
+        {
+            if (rules != null && !string.IsNullOrEmpty(canonicalKey))
+            {
+                for (int i = 0; i < rules.Count; i++)
+                {
+                    if (string.Equals(rules[i].id, canonicalKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return rules[i].displayName;
+                    }
+                }
+            }
+            string lower = (canonicalKey ?? "").ToLowerInvariant();
+            if (lower == "gemini-carbon") return "Gemini Carbon";
+            if (lower == "gemini-argon") return "Gemini Argon";
+            if (lower == "gemini-neon") return "Gemini Neon";
+            if (lower == "gemini-helium") return "Gemini Helium";
+            if (lower == "gemini-hydrogen") return "Gemini Hydrogen";
+            string cleaned = (fallbackRaw ?? "").Trim();
+            int paren = cleaned.IndexOf('(');
+            if (paren > 0)
+            {
+                string prefix = cleaned.Substring(0, paren).Trim();
+                if (prefix.Length > 0) return prefix;
+            }
+            return cleaned.Length > 0 ? cleaned : (canonicalKey ?? "");
         }
 
         internal static string InferProvider(string rawModel)
@@ -395,7 +455,7 @@ namespace CodexQuotaOverlay
             if (family == "google")
             {
                 if (key.IndexOf("flash-lite", StringComparison.Ordinal) >= 0) return "flash-lite";
-                string[] tiers = new string[] { "carbon", "argon", "neon", "hydrogen", "flash", "pro" };
+                string[] tiers = new string[] { "carbon", "argon", "neon", "helium", "hydrogen", "flash", "pro" };
                 for (int i = 0; i < tiers.Length; i++)
                 {
                     if (HasToken(key, tiers[i])) return tiers[i];
@@ -1630,6 +1690,16 @@ namespace CodexQuotaOverlay
 
             List<Dictionary<string, object>> appSummaries = new List<Dictionary<string, object>>();
             List<UsageDailyWeeklyQuotaRecord> liveDailyRecords = new List<UsageDailyWeeklyQuotaRecord>();
+            Dictionary<string, long> earliestAppLogByApp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < reqs.Count; i++)
+            {
+                UsageRequestRecord rr = reqs[i];
+                long curMin;
+                if (!earliestAppLogByApp.TryGetValue(rr.AppId, out curMin) || rr.TimestampMs < curMin)
+                {
+                    earliestAppLogByApp[rr.AppId] = rr.TimestampMs;
+                }
+            }
             string todayKey = FormatLocalDayKey(now);
             string[] order = (appOrder != null && appOrder.Length > 0)
                 ? appOrder
@@ -1665,6 +1735,7 @@ namespace CodexQuotaOverlay
                         double wCost = 0;
                         int wCount = 0;
                         HashSet<string> wFallbacks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        Dictionary<string, ModelCostAcc> costByModelKey = new Dictionary<string, ModelCostAcc>(StringComparer.OrdinalIgnoreCase);
                         if (hasLocal && !isFullUnticking)
                         {
                             for (int k = 0; k < appReqs.Count; k++)
@@ -1672,15 +1743,33 @@ namespace CodexQuotaOverlay
                                 UsageRequestRecord r = appReqs[k];
                                 if (r.TimestampMs < winStartMs || r.TimestampMs > nowMs + 60000L) continue;
                                 if (!MatchesModelGroup(r.ModelName, group)) continue;
+                                double reqCost = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
                                 wTokens += r.TotalTokens;
-                                wCost += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
+                                wCost += reqCost;
                                 wCount++;
-                                if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                                if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName))
                                 {
-                                    wFallbacks.Add(r.ModelName);
+                                    string famKey = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
+                                    if (!string.IsNullOrEmpty(famKey))
+                                    {
+                                        ModelCostAcc acc;
+                                        if (!costByModelKey.TryGetValue(famKey, out acc))
+                                        {
+                                            acc = new ModelCostAcc { Raw = r.ModelName };
+                                            costByModelKey[famKey] = acc;
+                                        }
+                                        acc.Cost += reqCost;
+                                    }
+                                    if (UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                                    {
+                                        wFallbacks.Add(r.ModelName);
+                                    }
                                 }
                             }
                         }
+                        string domName, domKey;
+                        double? domShare;
+                        ResolveDominantModel(costByModelKey, wCost, activeRules, out domName, out domKey, out domShare);
                         string friendlyTitle = FriendlyWindowTitle(win.Label, durMs, group);
                         double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
                         double remFrac = Math.Max(0.0, Math.Min(1.0, remPct / 100.0));
@@ -1726,6 +1815,9 @@ namespace CodexQuotaOverlay
                         row["hasLocalTokenData"] = hasLocal;
                         row["isUnthrottledCompanion"] = false;
                         row["fallbackModels"] = wFallbacks.OrderBy(delegate(string x) { return x; }, StringComparer.OrdinalIgnoreCase).ToArray();
+                        row["dominantModel"] = domName;
+                        row["dominantModelKey"] = domKey;
+                        row["dominantModelShare"] = domShare;
                         winAttrs.Add(row);
                     }
                     // 同模型组内周限额在左、5 小时限额在右
@@ -1800,7 +1892,16 @@ namespace CodexQuotaOverlay
                     long fullTokVal = Convert.ToInt64(wa["estimatedFullTokens"], CultureInfo.InvariantCulture);
                     double fullUsdVal = Convert.ToDouble(wa["estimatedFullCostUSD"], CultureInfo.InvariantCulture);
                     if (fullTokVal <= 0 || fullUsdVal <= 0) continue;
+                    long? resetsVal = wa["resetsAtMs"] is long ? (long?)((long)wa["resetsAtMs"]) : null;
                     string grpLabel = wa["modelGroupLabel"] as string;
+                    long earliestAppMs;
+                    if (resetsVal.HasValue && earliestAppLogByApp.TryGetValue(appId, out earliestAppMs))
+                    {
+                        if (!HasCycleLogCoverage(resetsVal.Value - durMsVal, earliestAppMs, history, appId, grpLabel))
+                        {
+                            continue;
+                        }
+                    }
                     string sKey, sTitle;
                     ResolveWeeklySeriesKeyAndTitle(appId, grpLabel, out sKey, out sTitle);
                     string[] fbs = wa["fallbackModels"] as string[];
@@ -1818,11 +1919,16 @@ namespace CodexQuotaOverlay
                         usedPercent = Math.Round(Convert.ToDouble(wa["usedPercent"], CultureInfo.InvariantCulture), 1),
                         remainingPercent = Math.Round(Convert.ToDouble(wa["remainingPercent"], CultureInfo.InvariantCulture), 1),
                         requestCount = Convert.ToInt32(wa["requestCount"], CultureInfo.InvariantCulture),
-                        resetsAtMs = wa["resetsAtMs"] is long ? (long?)((long)wa["resetsAtMs"]) : null,
+                        resetsAtMs = resetsVal,
                         planLabel = planLabel,
                         hasFallbackPricing = fbs != null && fbs.Length > 0,
                         sampleSource = "live",
-                        recordedAtMs = nowMs
+                        recordedAtMs = nowMs,
+                        dominantModel = wa.ContainsKey("dominantModel") ? (wa["dominantModel"] as string) : null,
+                        dominantModelKey = wa.ContainsKey("dominantModelKey") ? (wa["dominantModelKey"] as string) : null,
+                        dominantModelShare = wa.ContainsKey("dominantModelShare") && wa["dominantModelShare"] != null
+                            ? (double?)Convert.ToDouble(wa["dominantModelShare"], CultureInfo.InvariantCulture)
+                            : null
                     });
                 }
 
@@ -1842,12 +1948,10 @@ namespace CodexQuotaOverlay
             long logHorizonStartMs = nowMs - 38L * 86400L * 1000L;
             List<UsageDailyWeeklyQuotaRecord> preMerged = MergeDailyWeeklyRecords(existingDaily, liveDailyRecords);
             List<UsageDailyWeeklyQuotaRecord> backfilledDaily = BackfillDailyWeeklyRecords(history, reqs, activeRules, plans, preMerged, logHorizonStartMs);
-            List<UsageDailyWeeklyQuotaRecord> combinedIncoming = new List<UsageDailyWeeklyQuotaRecord>(backfilledDaily);
-            combinedIncoming.AddRange(liveDailyRecords);
             List<UsageDailyWeeklyQuotaRecord> persistedDaily;
             lock (syncLock)
             {
-                persistedDaily = UpsertDailyWeeklyLocked(combinedIncoming, now);
+                persistedDaily = ReconcileDailyWeeklyLocked(liveDailyRecords, backfilledDaily, history, earliestAppLogByApp, now);
             }
             for (int i = 0; i < appSummaries.Count; i++)
             {
@@ -2752,6 +2856,159 @@ namespace CodexQuotaOverlay
             }
         }
 
+        private sealed class ModelCostAcc
+        {
+            public double Cost;
+            public string Raw;
+        }
+
+        private static void ResolveDominantModel(
+            Dictionary<string, ModelCostAcc> costByKey,
+            double totalCost,
+            IList<UsagePriceRule> rules,
+            out string dominantName,
+            out string dominantKey,
+            out double? dominantShare)
+        {
+            dominantName = null;
+            dominantKey = null;
+            dominantShare = null;
+            if (totalCost <= 0 || costByKey == null || costByKey.Count == 0) return;
+            string bestKey = null;
+            ModelCostAcc bestAcc = null;
+            foreach (KeyValuePair<string, ModelCostAcc> kv in costByKey)
+            {
+                if (bestAcc == null || kv.Value.Cost > bestAcc.Cost)
+                {
+                    bestKey = kv.Key;
+                    bestAcc = kv.Value;
+                }
+            }
+            if (bestAcc == null || bestAcc.Cost <= 0) return;
+            dominantKey = bestKey;
+            dominantName = UsagePricingCatalog.FriendlyModelDisplayName(bestKey, rules, bestAcc.Raw);
+            dominantShare = Math.Max(0.0, Math.Min(1.0, Math.Round(bestAcc.Cost / totalCost, 2)));
+        }
+
+        private static bool HasCycleLogCoverage(
+            long windowStartMs,
+            long earliestAppLogMs,
+            List<UsageQuotaHistoryPoint> history,
+            string appId,
+            string groupLabel)
+        {
+            long tolMs = 6L * 3600L * 1000L;
+            if (windowStartMs >= earliestAppLogMs - tolMs) return true;
+            if (history == null) return false;
+            long upper = earliestAppLogMs + tolMs;
+            for (int i = 0; i < history.Count; i++)
+            {
+                UsageQuotaHistoryPoint pt = history[i];
+                if (pt == null || !string.Equals(pt.appID, appId, StringComparison.OrdinalIgnoreCase)) continue;
+                long durMs = InferWindowDurationMs(pt.windowLabel, pt.windowID);
+                if (!IsWeeklyDurationMs(durMs)) continue;
+                if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), groupLabel, StringComparison.Ordinal)) continue;
+                }
+                if (pt.timestampMs >= windowStartMs && pt.timestampMs <= upper && pt.EffectiveRemainingPercent >= 99.5)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private List<UsageDailyWeeklyQuotaRecord> ReconcileDailyWeeklyLocked(
+            List<UsageDailyWeeklyQuotaRecord> liveIncoming,
+            List<UsageDailyWeeklyQuotaRecord> backfillIncoming,
+            List<UsageQuotaHistoryPoint> history,
+            Dictionary<string, long> earliestAppLogByApp,
+            DateTimeOffset now)
+        {
+            EnsureDailyWeeklyLoadedLocked(now);
+            List<UsageDailyWeeklyQuotaRecord> merged = PruneDailyWeeklyList(
+                ReconcileDailyWeeklyRecords(dailyWeeklyRecords, liveIncoming, backfillIncoming, history, earliestAppLogByApp),
+                now);
+            bool changed = !AreDailyWeeklyListsEqual(dailyWeeklyRecords, merged);
+            if (changed)
+            {
+                dailyWeeklyRecords = merged;
+                PersistDailyWeeklyLocked();
+            }
+            return new List<UsageDailyWeeklyQuotaRecord>(dailyWeeklyRecords);
+        }
+
+        internal static List<UsageDailyWeeklyQuotaRecord> ReconcileDailyWeeklyRecords(
+            List<UsageDailyWeeklyQuotaRecord> existing,
+            List<UsageDailyWeeklyQuotaRecord> liveIncoming,
+            List<UsageDailyWeeklyQuotaRecord> backfillIncoming,
+            List<UsageQuotaHistoryPoint> history,
+            Dictionary<string, long> earliestAppLogByApp)
+        {
+            Dictionary<string, string[]> boundsByApp = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            if (history != null)
+            {
+                for (int i = 0; i < history.Count; i++)
+                {
+                    UsageQuotaHistoryPoint pt = history[i];
+                    if (pt == null || string.IsNullOrEmpty(pt.appID)) continue;
+                    string dk = FormatLocalDayKeyFromMs(pt.timestampMs);
+                    string[] b;
+                    if (!boundsByApp.TryGetValue(pt.appID, out b))
+                    {
+                        boundsByApp[pt.appID] = new string[] { dk, dk };
+                    }
+                    else
+                    {
+                        if (string.Compare(dk, b[0], StringComparison.Ordinal) < 0) b[0] = dk;
+                        if (string.Compare(dk, b[1], StringComparison.Ordinal) > 0) b[1] = dk;
+                    }
+                }
+            }
+
+            List<UsageDailyWeeklyQuotaRecord> retained = new List<UsageDailyWeeklyQuotaRecord>();
+            if (existing != null)
+            {
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    UsageDailyWeeklyQuotaRecord r = existing[i];
+                    if (r == null) continue;
+                    if (!string.Equals(r.sampleSource, "backfill", StringComparison.Ordinal))
+                    {
+                        retained.Add(r);
+                        continue;
+                    }
+                    long earliestMs;
+                    if (string.IsNullOrEmpty(r.appID) || earliestAppLogByApp == null || !earliestAppLogByApp.TryGetValue(r.appID, out earliestMs))
+                    {
+                        retained.Add(r);
+                        continue;
+                    }
+                    string[] bounds;
+                    if (boundsByApp.TryGetValue(r.appID, out bounds) &&
+                        string.Compare(r.dateKey, bounds[0], StringComparison.Ordinal) >= 0 &&
+                        string.Compare(r.dateKey, bounds[1], StringComparison.Ordinal) <= 0)
+                    {
+                        continue;
+                    }
+                    if (r.resetsAtMs.HasValue)
+                    {
+                        long winStartMs = r.resetsAtMs.Value - 7L * 86400L * 1000L;
+                        if (!HasCycleLogCoverage(winStartMs, earliestMs, history, r.appID, r.modelGroupLabel))
+                        {
+                            continue;
+                        }
+                    }
+                    retained.Add(r);
+                }
+            }
+            List<UsageDailyWeeklyQuotaRecord> incoming = new List<UsageDailyWeeklyQuotaRecord>();
+            if (backfillIncoming != null) incoming.AddRange(backfillIncoming);
+            if (liveIncoming != null) incoming.AddRange(liveIncoming);
+            return MergeDailyWeeklyRecords(retained, incoming);
+        }
+
         private List<UsageDailyWeeklyQuotaRecord> UpsertDailyWeeklyLocked(List<UsageDailyWeeklyQuotaRecord> incoming, DateTimeOffset now)
         {
             EnsureDailyWeeklyLoadedLocked(now);
@@ -2815,7 +3072,10 @@ namespace CodexQuotaOverlay
                     Math.Abs(x.usedPercent - y.usedPercent) > 0.05 ||
                     x.requestCount != y.requestCount ||
                     x.resetsAtMs != y.resetsAtMs ||
-                    x.sampleSource != y.sampleSource)
+                    x.hasFallbackPricing != y.hasFallbackPricing ||
+                    x.sampleSource != y.sampleSource ||
+                    !string.Equals(x.dominantModelKey, y.dominantModelKey, StringComparison.Ordinal) ||
+                    Math.Abs((x.dominantModelShare ?? 0.0) - (y.dominantModelShare ?? 0.0)) > 0.01)
                 {
                     return false;
                 }
@@ -2856,6 +3116,14 @@ namespace CodexQuotaOverlay
                     }
                     if (curLive && !candLive)
                     {
+                        if (string.IsNullOrEmpty(cur.dominantModelKey) && !string.IsNullOrEmpty(cand.dominantModelKey))
+                        {
+                            cur.dominantModel = cand.dominantModel;
+                            cur.dominantModelKey = cand.dominantModelKey;
+                            cur.dominantModelShare = cand.dominantModelShare;
+                            cur.hasFallbackPricing = cur.hasFallbackPricing && cand.hasFallbackPricing;
+                            if (string.IsNullOrEmpty(cur.planLabel)) cur.planLabel = cand.planLabel;
+                        }
                         continue;
                     }
                     if (!curLive && !candLive)
@@ -2870,7 +3138,7 @@ namespace CodexQuotaOverlay
                     }
                     else if (cur.resetsAtMs.HasValue && cand.resetsAtMs.HasValue && cand.resetsAtMs.Value > cur.resetsAtMs.Value)
                     {
-                        if (cand.usedPercent >= 5.0 || cur.usedPercent < 5.0) map[cand.RecordId] = cand;
+                        if (cand.usedPercent >= 10.0 || cur.usedPercent < 10.0) map[cand.RecordId] = cand;
                     }
                     else if (cand.recordedAtMs >= cur.recordedAtMs)
                     {
@@ -2914,7 +3182,7 @@ namespace CodexQuotaOverlay
                 for (int i = 0; i < existingPersisted.Count; i++)
                 {
                     UsageDailyWeeklyQuotaRecord r = existingPersisted[i];
-                    if (r != null && string.Equals(r.sampleSource, "live", StringComparison.Ordinal))
+                    if (r != null && string.Equals(r.sampleSource, "live", StringComparison.Ordinal) && !string.IsNullOrEmpty(r.dominantModelKey))
                     {
                         liveIds.Add(r.RecordId);
                     }
@@ -2922,6 +3190,7 @@ namespace CodexQuotaOverlay
             }
 
             Dictionary<string, List<UsageRequestRecord>> reqsByApp = new Dictionary<string, List<UsageRequestRecord>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, long> earliestReqByApp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < requests.Count; i++)
             {
                 UsageRequestRecord r = requests[i];
@@ -2932,6 +3201,11 @@ namespace CodexQuotaOverlay
                     reqsByApp[r.AppId] = bucket;
                 }
                 bucket.Add(r);
+                long curMin;
+                if (!earliestReqByApp.TryGetValue(r.AppId, out curMin) || r.TimestampMs < curMin)
+                {
+                    earliestReqByApp[r.AppId] = r.TimestampMs;
+                }
             }
 
             Dictionary<string, List<WeeklyHistoryCandidate>> grouped = new Dictionary<string, List<WeeklyHistoryCandidate>>(StringComparer.Ordinal);
@@ -2989,14 +3263,18 @@ namespace CodexQuotaOverlay
                     cList.Add(items[i]);
                 }
                 WeeklyHistoryCandidate picked = null;
-                for (int i = cycleOrder.Count - 1; i >= 0; i--)
+                double[] thresholds = new double[] { 10.0, 5.0 };
+                for (int t = 0; t < thresholds.Length && picked == null; t++)
                 {
-                    List<WeeklyHistoryCandidate> cList = byCycle[cycleOrder[i]];
-                    WeeklyHistoryCandidate last = cList[cList.Count - 1];
-                    if ((100.0 - last.Point.EffectiveRemainingPercent) >= 5.0)
+                    for (int i = cycleOrder.Count - 1; i >= 0; i--)
                     {
-                        picked = last;
-                        break;
+                        List<WeeklyHistoryCandidate> cList = byCycle[cycleOrder[i]];
+                        WeeklyHistoryCandidate last = cList[cList.Count - 1];
+                        if ((100.0 - last.Point.EffectiveRemainingPercent) >= thresholds[t])
+                        {
+                            picked = last;
+                            break;
+                        }
                     }
                 }
                 if (picked == null) picked = items[items.Count - 1];
@@ -3005,6 +3283,12 @@ namespace CodexQuotaOverlay
                 long resetsMs = picked.Point.resetsAtMs.Value;
                 long windowStartMs = resetsMs - 7L * 86400L * 1000L;
                 if (windowStartMs < logHorizonStartMs) continue;
+                long earliestMs;
+                if (!earliestReqByApp.TryGetValue(picked.AppId, out earliestMs) ||
+                    !HasCycleLogCoverage(windowStartMs, earliestMs, history, picked.AppId, picked.GroupLabel))
+                {
+                    continue;
+                }
 
                 double remPct = picked.Point.EffectiveRemainingPercent;
                 double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
@@ -3014,18 +3298,34 @@ namespace CodexQuotaOverlay
                 double wCost = 0;
                 int wCount = 0;
                 bool hasFallback = false;
+                Dictionary<string, ModelCostAcc> costByModelKey = new Dictionary<string, ModelCostAcc>(StringComparer.OrdinalIgnoreCase);
                 List<UsageRequestRecord> appReqs = reqsByApp[picked.AppId];
                 for (int k = 0; k < appReqs.Count; k++)
                 {
                     UsageRequestRecord r = appReqs[k];
                     if (r.TimestampMs < windowStartMs || r.TimestampMs > picked.Point.timestampMs + 60000L) continue;
                     if (!MatchesModelGroup(r.ModelName, picked.GroupLabel)) continue;
+                    double reqCost = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
                     wTokens += r.TotalTokens;
-                    wCost += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
+                    wCost += reqCost;
                     wCount++;
-                    if (!hasFallback && !UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                    if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName))
                     {
-                        hasFallback = true;
+                        string famKey = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
+                        if (!string.IsNullOrEmpty(famKey))
+                        {
+                            ModelCostAcc acc;
+                            if (!costByModelKey.TryGetValue(famKey, out acc))
+                            {
+                                acc = new ModelCostAcc { Raw = r.ModelName };
+                                costByModelKey[famKey] = acc;
+                            }
+                            acc.Cost += reqCost;
+                        }
+                        if (!hasFallback && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                        {
+                            hasFallback = true;
+                        }
                     }
                 }
                 if (wCount < 3 || wTokens <= 0 || wCost <= 0) continue;
@@ -3033,6 +3333,9 @@ namespace CodexQuotaOverlay
                 double fullUsd = wCost / usedFrac;
                 if (double.IsNaN(fullTok) || double.IsInfinity(fullTok) || fullTok <= 0 || double.IsNaN(fullUsd) || double.IsInfinity(fullUsd) || fullUsd <= 0) continue;
 
+                string domName, domKey;
+                double? domShare;
+                ResolveDominantModel(costByModelKey, wCost, activeRules, out domName, out domKey, out domShare);
                 string plan = null;
                 if (plans != null) plans.TryGetValue(picked.AppId, out plan);
                 result.Add(new UsageDailyWeeklyQuotaRecord
@@ -3053,7 +3356,10 @@ namespace CodexQuotaOverlay
                     planLabel = plan,
                     hasFallbackPricing = hasFallback,
                     sampleSource = "backfill",
-                    recordedAtMs = picked.Point.timestampMs
+                    recordedAtMs = picked.Point.timestampMs,
+                    dominantModel = domName,
+                    dominantModelKey = domKey,
+                    dominantModelShare = domShare
                 });
             }
             return result;
@@ -3075,6 +3381,20 @@ namespace CodexQuotaOverlay
             double pct = ((current - reference.Value) / reference.Value) * 100.0;
             if (double.IsNaN(pct) || double.IsInfinity(pct)) return null;
             return Math.Round(pct, 1);
+        }
+
+        private static string EffectiveDominantKey(UsageDailyWeeklyQuotaRecord rec)
+        {
+            if (rec == null || string.IsNullOrEmpty(rec.dominantModelKey)) return null;
+            double share = rec.dominantModelShare.HasValue ? rec.dominantModelShare.Value : 1.0;
+            return share >= 0.55 ? rec.dominantModelKey : null;
+        }
+
+        private sealed class DominantCountAcc
+        {
+            public int Count;
+            public string LatestDate;
+            public string Name;
         }
 
         internal static object[] BuildWeeklyQuotaSeriesDtos(List<UsageDailyWeeklyQuotaRecord> allRecords, string appId)
@@ -3105,13 +3425,67 @@ namespace CodexQuotaOverlay
                 if (sorted.Count == 0) continue;
                 UsageDailyWeeklyQuotaRecord latest = sorted[sorted.Count - 1];
                 List<UsageDailyWeeklyQuotaRecord> prior = sorted.Take(sorted.Count - 1).ToList();
-                List<UsageDailyWeeklyQuotaRecord> reliablePrior = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x) { return !x.IsLowConfidence; }).ToList();
-                List<UsageDailyWeeklyQuotaRecord> poolSrc = reliablePrior.Count > 0 ? reliablePrior : prior;
+                List<UsageDailyWeeklyQuotaRecord> exactConfidentPrior = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x) { return !x.IsLowConfidence && !x.hasFallbackPricing; }).ToList();
+                List<UsageDailyWeeklyQuotaRecord> anyConfidentPrior = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x) { return !x.IsLowConfidence; }).ToList();
+                List<UsageDailyWeeklyQuotaRecord> reliablePrior = exactConfidentPrior.Count > 0 ? exactConfidentPrior : anyConfidentPrior;
+                bool hasReliableBaseline = reliablePrior.Count > 0;
+
+                string latestDomKey = EffectiveDominantKey(latest);
+                List<UsageDailyWeeklyQuotaRecord> sameModelPrior = new List<UsageDailyWeeklyQuotaRecord>();
+                if (!string.IsNullOrEmpty(latestDomKey))
+                {
+                    for (int i = 0; i < reliablePrior.Count; i++)
+                    {
+                        if (string.Equals(EffectiveDominantKey(reliablePrior[i]), latestDomKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            sameModelPrior.Add(reliablePrior[i]);
+                        }
+                    }
+                }
+                bool baselineMatchedSameModel = sameModelPrior.Count > 0;
+                List<UsageDailyWeeklyQuotaRecord> poolSrc = baselineMatchedSameModel ? sameModelPrior : (reliablePrior.Count > 0 ? reliablePrior : prior);
                 List<UsageDailyWeeklyQuotaRecord> pool = poolSrc.Skip(Math.Max(0, poolSrc.Count - 14)).ToList();
 
                 double? baseCost = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return x.estimatedFullCostUSD; }).ToList());
                 double? baseTokD = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return (double)x.estimatedFullTokens; }).ToList());
                 long? baseTok = baseTokD.HasValue ? (long?)((long)Math.Round(baseTokD.Value)) : null;
+
+                string baseDomKey = null;
+                string baseDomName = null;
+                Dictionary<string, DominantCountAcc> domCounts = new Dictionary<string, DominantCountAcc>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    string dk = EffectiveDominantKey(pool[i]);
+                    if (string.IsNullOrEmpty(dk)) continue;
+                    DominantCountAcc acc;
+                    if (!domCounts.TryGetValue(dk, out acc))
+                    {
+                        acc = new DominantCountAcc { Count = 0, LatestDate = pool[i].dateKey, Name = string.IsNullOrEmpty(pool[i].dominantModel) ? dk : pool[i].dominantModel };
+                        domCounts[dk] = acc;
+                    }
+                    acc.Count++;
+                    if (string.Compare(pool[i].dateKey, acc.LatestDate, StringComparison.Ordinal) >= 0)
+                    {
+                        acc.LatestDate = pool[i].dateKey;
+                        if (!string.IsNullOrEmpty(pool[i].dominantModel)) acc.Name = pool[i].dominantModel;
+                    }
+                }
+                DominantCountAcc topAcc = null;
+                foreach (KeyValuePair<string, DominantCountAcc> kv in domCounts)
+                {
+                    if (topAcc == null || kv.Value.Count > topAcc.Count ||
+                        (kv.Value.Count == topAcc.Count && string.Compare(kv.Value.LatestDate, topAcc.LatestDate, StringComparison.Ordinal) > 0))
+                    {
+                        topAcc = kv.Value;
+                        baseDomKey = kv.Key;
+                        baseDomName = kv.Value.Name;
+                    }
+                }
+
+                bool isModelMixShift = !baselineMatchedSameModel &&
+                    !string.IsNullOrEmpty(latestDomKey) &&
+                    !string.IsNullOrEmpty(baseDomKey) &&
+                    !string.Equals(latestDomKey, baseDomKey, StringComparison.OrdinalIgnoreCase);
 
                 UsageDailyWeeklyQuotaRecord prevCycleRec = null;
                 if (latest.resetsAtMs.HasValue)
@@ -3123,14 +3497,35 @@ namespace CodexQuotaOverlay
                     if (earlier.Count > 0)
                     {
                         long prevReset = earlier[earlier.Count - 1].resetsAtMs.Value;
+                        List<UsageDailyWeeklyQuotaRecord> samePrevCycle = new List<UsageDailyWeeklyQuotaRecord>();
                         for (int i = 0; i < earlier.Count; i++)
                         {
-                            UsageDailyWeeklyQuotaRecord cand = earlier[i];
-                            if (Math.Abs(cand.resetsAtMs.Value - prevReset) > 24L * 3600L * 1000L) continue;
-                            if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent + 0.5 ||
-                                (Math.Abs(cand.usedPercent - prevCycleRec.usedPercent) <= 0.5 && cand.recordedAtMs > prevCycleRec.recordedAtMs))
+                            if (Math.Abs(earlier[i].resetsAtMs.Value - prevReset) <= 24L * 3600L * 1000L)
                             {
-                                prevCycleRec = cand;
+                                samePrevCycle.Add(earlier[i]);
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(latestDomKey))
+                        {
+                            for (int i = 0; i < samePrevCycle.Count; i++)
+                            {
+                                UsageDailyWeeklyQuotaRecord cand = samePrevCycle[i];
+                                if (!cand.IsLowConfidence && string.Equals(EffectiveDominantKey(cand), latestDomKey, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent) prevCycleRec = cand;
+                                }
+                            }
+                        }
+                        if (prevCycleRec == null)
+                        {
+                            for (int i = 0; i < samePrevCycle.Count; i++)
+                            {
+                                UsageDailyWeeklyQuotaRecord cand = samePrevCycle[i];
+                                if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent + 0.5 ||
+                                    (Math.Abs(cand.usedPercent - prevCycleRec.usedPercent) <= 0.5 && cand.recordedAtMs > prevCycleRec.recordedAtMs))
+                                {
+                                    prevCycleRec = cand;
+                                }
                             }
                         }
                     }
@@ -3145,6 +3540,9 @@ namespace CodexQuotaOverlay
                     UsageDailyWeeklyQuotaRecord prev = i > 0 ? sorted[i - 1] : null;
                     bool isNewCycle = prev != null && prev.resetsAtMs.HasValue && rec.resetsAtMs.HasValue &&
                         Math.Abs(rec.resetsAtMs.Value - prev.resetsAtMs.Value) > 24L * 3600L * 1000L;
+                    string recDomKey = EffectiveDominantKey(rec);
+                    bool mismatch = !string.IsNullOrEmpty(baseDomKey) && !string.IsNullOrEmpty(recDomKey) &&
+                        !string.Equals(recDomKey, baseDomKey, StringComparison.OrdinalIgnoreCase);
                     double? dPrevCost = PercentChange(rec.estimatedFullCostUSD, prev != null ? (double?)prev.estimatedFullCostUSD : null);
                     double? dBaseCost = PercentChange(rec.estimatedFullCostUSD, baseCost);
                     double? dPrevTok = PercentChange((double)rec.estimatedFullTokens, prev != null ? (double?)((double)prev.estimatedFullTokens) : null);
@@ -3169,8 +3567,13 @@ namespace CodexQuotaOverlay
                         planLabel = rec.planLabel,
                         hasFallbackPricing = rec.hasFallbackPricing,
                         isLowConfidence = rec.IsLowConfidence,
+                        roundingUncertaintyPct = rec.RoundingUncertaintyPct,
                         sampleSource = rec.sampleSource,
                         isNewCycle = isNewCycle,
+                        dominantModel = rec.dominantModel,
+                        dominantModelKey = rec.dominantModelKey,
+                        dominantModelShare = rec.dominantModelShare,
+                        isModelMixMismatch = mismatch,
                         deltaVsPreviousCostPct = dPrevCost,
                         deltaVsBaselineCostPct = dBaseCost,
                         deltaVsPreviousTokensPct = dPrevTok,
@@ -3186,6 +3589,9 @@ namespace CodexQuotaOverlay
                 string status;
                 if (sorted.Count < 2) status = "collecting";
                 else if (latest.IsLowConfidence) status = "lowConfidence";
+                else if (latest.hasFallbackPricing) status = "unverifiedPricing";
+                else if (isModelMixShift) status = "modelMixShift";
+                else if (!hasReliableBaseline) status = "lowConfidence";
                 else if (vsBaseCost.HasValue && vsBaseCost.Value <= -15.0) status = "cut";
                 else if (vsBaseCost.HasValue && vsBaseCost.Value >= 15.0) status = "raised";
                 else status = "stable";
@@ -3209,6 +3615,12 @@ namespace CodexQuotaOverlay
                     vsPreviousDayTokensPct = lastPrevTokDelta,
                     vsBaselineTokensPct = vsBaseTok,
                     vsPreviousCycleTokensPct = vsPrevCycleTok,
+                    baselineDominantModel = baseDomName,
+                    baselineDominantModelKey = baseDomKey,
+                    latestDominantModel = latest.dominantModel,
+                    latestDominantModelKey = latest.dominantModelKey,
+                    latestDominantModelShare = latest.dominantModelShare,
+                    baselineMatchedSameModel = baselineMatchedSameModel,
                     points = ptDtos.ToArray()
                 });
             }
@@ -3284,17 +3696,33 @@ namespace CodexQuotaOverlay
                 throw new Exception("UsageBillingEngine Claude 去重自测失败");
             }
 
-            // 4. 验证每日预估周额度合并与削减检测
+            // 4. 验证新版 Gemini 无 "4" 精确匹配、每日预估周额度合并、模型切换防误报与削减检测
+            UsagePriceResolution rNeon = UsagePricingCatalog.Resolve("Gemini Neon (XHigh)", defaults);
+            if (rNeon.MatchKind != "exact" || rNeon.Rule.id != "gemini-neon" || Math.Abs(rNeon.Rule.inputPerMillion - 3.00) > 1e-6)
+            {
+                throw new Exception("UsageBillingEngine Gemini Neon 精确匹配自测失败");
+            }
             List<UsageDailyWeeklyQuotaRecord> dailySample = new List<UsageDailyWeeklyQuotaRecord>
             {
-                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-20", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 400000000, estimatedFullCostUSD = 800, usedTokens = 120000000, usedCostUSD = 240, usedPercent = 30, remainingPercent = 70, requestCount = 80, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797800000000L },
-                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-21", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 410000000, estimatedFullCostUSD = 820, usedTokens = 205000000, usedCostUSD = 410, usedPercent = 50, remainingPercent = 50, requestCount = 120, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797886400000L },
-                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-27", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 260000000, estimatedFullCostUSD = 520, usedTokens = 78000000, usedCostUSD = 156, usedPercent = 30, remainingPercent = 70, requestCount = 60, resetsAtMs = 1798604800000L, sampleSource = "live", recordedAtMs = 1798400000000L }
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-20", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 400000000, estimatedFullCostUSD = 800, usedTokens = 120000000, usedCostUSD = 240, usedPercent = 30, remainingPercent = 70, requestCount = 80, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797800000000L, dominantModel = "GPT-6.3 Astra", dominantModelKey = "gpt-6.3-astra", dominantModelShare = 1.0 },
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-21", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 410000000, estimatedFullCostUSD = 820, usedTokens = 205000000, usedCostUSD = 410, usedPercent = 50, remainingPercent = 50, requestCount = 120, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797886400000L, dominantModel = "GPT-6.3 Astra", dominantModelKey = "gpt-6.3-astra", dominantModelShare = 1.0 },
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-27", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 260000000, estimatedFullCostUSD = 520, usedTokens = 78000000, usedCostUSD = 156, usedPercent = 30, remainingPercent = 70, requestCount = 60, resetsAtMs = 1798604800000L, sampleSource = "live", recordedAtMs = 1798400000000L, dominantModel = "GPT-6.3 Astra", dominantModelKey = "gpt-6.3-astra", dominantModelShare = 1.0 }
             };
             object[] seriesOut = BuildWeeklyQuotaSeriesDtos(dailySample, "codex");
             if (seriesOut.Length != 1)
             {
                 throw new Exception("UsageBillingEngine 每日预估周额度序列构建失败");
+            }
+            List<UsageDailyWeeklyQuotaRecord> mixShiftSample = new List<UsageDailyWeeklyQuotaRecord>
+            {
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-23", appID = "antigravity", seriesKey = "antigravity::gemini", windowLabel = "Gemini 模型 · 周限额", modelGroupLabel = "Gemini 模型", estimatedFullTokens = 1200000000, estimatedFullCostUSD = 800, usedTokens = 540000000, usedCostUSD = 360, usedPercent = 45, remainingPercent = 55, requestCount = 200, resetsAtMs = 1798161231000L, sampleSource = "backfill", recordedAtMs = 1798030341744L, dominantModel = "Gemini Carbon", dominantModelKey = "gemini-carbon", dominantModelShare = 0.75 },
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-27", appID = "antigravity", seriesKey = "antigravity::gemini", windowLabel = "Gemini 模型 · 周限额", modelGroupLabel = "Gemini 模型", estimatedFullTokens = 5000000000, estimatedFullCostUSD = 1860, usedTokens = 525000000, usedCostUSD = 195, usedPercent = 10.5, remainingPercent = 89.5, requestCount = 1500, resetsAtMs = 1798766031000L, sampleSource = "live", recordedAtMs = 1798360958034L, dominantModel = "Gemini Neon", dominantModelKey = "gemini-neon", dominantModelShare = 0.89 }
+            };
+            object[] mixOut = BuildWeeklyQuotaSeriesDtos(mixShiftSample, "antigravity");
+            string mixJson = new JavaScriptSerializer().Serialize(mixOut);
+            if (mixJson.IndexOf("\"status\":\"modelMixShift\"", StringComparison.Ordinal) < 0)
+            {
+                throw new Exception("UsageBillingEngine 模型切换防误报自测失败");
             }
         }
     }

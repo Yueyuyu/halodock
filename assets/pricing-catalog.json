@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T00:00:00Z",
+  "updatedAt": "2026-12-27T00:00:00Z",
   "rules": [
     {
       "id": "gpt-6.3-astra",
@@ -175,6 +175,51 @@
       "cachedInputPerMillion": 0.04,
       "cacheWritePerMillion": 0.0,
       "outputPerMillion": 0.6
+    },
+    {
+      "id": "gemini-carbon",
+      "displayName": "Gemini Carbon",
+      "provider": "Google",
+      "inputPerMillion": 4.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 20.0
+    },
+    {
+      "id": "gemini-argon",
+      "displayName": "Gemini Argon",
+      "provider": "Google",
+      "inputPerMillion": 4.0,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 20.0
+    },
+    {
+      "id": "gemini-neon",
+      "displayName": "Gemini Neon",
+      "provider": "Google",
+      "inputPerMillion": 3.0,
+      "cachedInputPerMillion": 0.15,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 15.0
+    },
+    {
+      "id": "gemini-helium",
+      "displayName": "Gemini Helium",
+      "provider": "Google",
+      "inputPerMillion": 1.5,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 7.5
+    },
+    {
+      "id": "gemini-hydrogen",
+      "displayName": "Gemini Hydrogen",
+      "provider": "Google",
+      "inputPerMillion": 1.5,
+      "cachedInputPerMillion": 0.075,
+      "cacheWritePerMillion": 0.0,
+      "outputPerMillion": 7.5
     },
     {
       "id": "gemini-4-carbon",
