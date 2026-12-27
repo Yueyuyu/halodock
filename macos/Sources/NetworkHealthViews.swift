@@ -206,15 +206,16 @@ struct PulseNetworkSlotView: View {
     }
 }
 
-/// 物理直连 vs 代理通道双折线延迟趋势图。
+/// 物理直连 vs 代理通道双折线延迟趋势图（极简 24pt，峰值内置右上角）。
 struct PulseDualLatencySparkline: View {
     let directValues: [Double]
     let proxyValues: [Double]
+    var peakLabel: String? = nil
     @Environment(\.floatingTheme) private var theme
 
     private var ceilingMs: Double {
         let maxVal = max(directValues.max() ?? 0, proxyValues.max() ?? 0)
-        return max(40.0, maxVal * 1.15)
+        return max(40.0, maxVal * 1.25)
     }
 
     var body: some View {
@@ -229,9 +230,9 @@ struct PulseDualLatencySparkline: View {
 
                 if proxyValues.count >= 2 {
                     seriesPath(values: proxyValues, width: w, height: h, maxVal: maxY)
-                        .stroke(theme.proxyCyan, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                        .stroke(theme.proxyCyan, style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
                     if let lastPt = lastPoint(values: proxyValues, width: w, height: h, maxVal: maxY) {
-                        Circle().fill(theme.proxyCyan).frame(width: 4, height: 4).position(lastPt)
+                        Circle().fill(theme.proxyCyan).frame(width: 3.5, height: 3.5).position(lastPt)
                     }
                 }
 
@@ -239,23 +240,40 @@ struct PulseDualLatencySparkline: View {
                     fillPath(values: directValues, width: w, height: h, maxVal: maxY)
                         .fill(theme.green.opacity(0.14))
                     seriesPath(values: directValues, width: w, height: h, maxVal: maxY)
-                        .stroke(theme.green, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .stroke(theme.green, style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round))
                     if let lastPt = lastPoint(values: directValues, width: w, height: h, maxVal: maxY) {
-                        Circle().fill(theme.green).frame(width: 4, height: 4).position(lastPt)
+                        Circle().fill(theme.green).frame(width: 3.5, height: 3.5).position(lastPt)
                     }
+                }
+
+                if let peakLabel, !peakLabel.isEmpty {
+                    Text(verbatim: peakLabel)
+                        .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted.opacity(0.9))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(theme.surface.opacity(0.75))
+                        )
+                        .padding(.top, 2)
+                        .padding(.trailing, 3)
                 }
             }
         }
-        .frame(height: 30)
+        .frame(height: 28)
     }
 
     private func points(values: [Double], width: CGFloat, height: CGFloat, maxVal: Double) -> [CGPoint] {
         guard !values.isEmpty else { return [] }
         let stepX = values.count > 1 ? width / CGFloat(values.count - 1) : 0
+        let topInset: CGFloat = (peakLabel?.isEmpty == false) ? 13 : 4
+        let usableH = max(1, height - topInset - 3)
         return values.enumerated().map { idx, val in
             let norm = CGFloat(min(max(val / maxVal, 0), 1))
             let x = values.count > 1 ? CGFloat(idx) * stepX : width / 2
-            let y = height - 3 - norm * max(1, height - 8)
+            let y = height - 3 - norm * usableH
             return CGPoint(x: x, y: y)
         }
     }
@@ -285,10 +303,11 @@ struct PulseDualLatencySparkline: View {
     }
 }
 
-/// 悬停展开后的 270pt 网络分层诊断气泡主体。
+/// 悬停展开后的 270pt 精简网络速览气泡（方案 A：结论卡 + 双链路核心卡 + 极简微折线 + 可折叠 5 层细节与最近 1 条异常）。
 struct PulseNetworkBubbleBodyView: View {
     @ObservedObject var model: Dashboard
-    @Binding var showIncidents: Bool
+    @Binding var showLayerDetails: Bool
+    var onOpenDiagnostics: (() -> Void)? = nil
     @Environment(\.floatingTheme) private var theme
 
     private var snap: NetworkHealthSnapshot { model.networkHealth }
@@ -304,115 +323,408 @@ struct PulseNetworkBubbleBodyView: View {
         }
     }
 
+    private var shouldOfferOfflineReset: Bool {
+        snap.physicalStatus == .failed || snap.proxyStatus == .failed || model.networkResetInProgress || (model.networkResetNotice?.isEmpty == false)
+    }
+
+    private var abnormalLayerCount: Int {
+        let ifaceStatus: LayerHealthStatus = snap.interface.isConnected
+            ? (snap.interface.wifi?.isWeakSignal == true ? .degraded : .healthy)
+            : .failed
+        let statuses: [LayerHealthStatus] = [
+            ifaceStatus,
+            snap.gateway.status,
+            snap.directPublic.status,
+            snap.localDNS.status,
+            snap.proxyConfig.mode.isActive ? snap.proxyChannel.status : .inactive
+        ]
+        return statuses.filter { $0 == .failed || $0 == .degraded }.count
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            verdictBanner
-            layerStackSection
-            if snap.directHistoryMs.count >= 2 || snap.proxyHistoryMs.count >= 2 {
-                trendSection
-            }
-            incidentsSection
-            offlineRecoverySection
+        VStack(alignment: .leading, spacing: 8) {
+            verdictSection
+            dualChannelSection
+            collapsibleDetailsSection
         }
     }
 
-    private var verdictBanner: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
+    @ViewBuilder
+    private var verdictSection: some View {
+        if snap.verdictCode == .allHealthy && !shouldOfferOfflineReset {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(verdictColor)
-                    .frame(width: 7, height: 7)
-                Text(verbatim: snap.verdictHeadline)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .fill(theme.green)
+                    .frame(width: 6.5, height: 6.5)
+                Text(verbatim: snap.proxyConfig.mode.isActive
+                     ? "网络通畅 · \(snap.interface.kind.displayName) + \(snap.proxyConfig.mode.displayName)"
+                     : "网络通畅 · \(snap.interface.kind.displayName)直连")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
                     .foregroundStyle(theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            Text(verbatim: snap.verdictDetail)
-                .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 2)
+        } else if snap.verdictCode == .probing && !shouldOfferOfflineReset {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(theme.muted)
+                    .frame(width: 6.5, height: 6.5)
+                Text("正在检测网络链路…")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(theme.muted)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 2)
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 6) {
+                    Circle()
+                        .fill(verdictColor)
+                        .frame(width: 7, height: 7)
+                    Text(verbatim: snap.verdictHeadline)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if shouldOfferOfflineReset {
+                        Button {
+                            model.triggerOfflineNetworkReset()
+                        } label: {
+                            Text(model.networkResetInProgress ? "复位中…" : "离线复位")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(theme.amber)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(theme.amber.opacity(theme.isLight ? 0.14 : 0.18))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.networkResetInProgress)
+                        .help("断网或严重丢包时纯离线清代理残留、恢复自动 DNS 并重连 Wi-Fi（需二次确认与系统密码授权）")
+                    }
+                }
+                Text(verbatim: snap.verdictDetail)
+                    .font(.system(size: 10.5, design: .rounded))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let notice = model.networkResetNotice, !notice.isEmpty {
+                    Text(verbatim: notice)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(notice.contains("失败") ? theme.red : theme.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(verdictColor.opacity(theme.isLight ? 0.08 : 0.11))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(verdictColor.opacity(0.30), lineWidth: 1)
+                    )
+            )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+    }
+
+    private var dualChannelSection: some View {
+        let directLegendDot: Color = (snap.physicalStatus == .healthy || snap.physicalStatus == .filtered)
+            ? theme.green
+            : theme.color(for: snap.physicalStatus)
+        let proxyLegendDot: Color = {
+            if !snap.proxyConfig.mode.isActive { return theme.muted }
+            if snap.proxyStatus == .healthy || snap.proxyStatus == .filtered { return theme.proxyCyan }
+            return theme.color(for: snap.proxyStatus)
+        }()
+        let peakMs = max(
+            snap.directHistoryMs.max() ?? 0,
+            snap.proxyConfig.mode.isActive ? (snap.proxyHistoryMs.max() ?? 0) : 0
+        )
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                channelCard(
+                    title: "直连",
+                    tag: snap.interface.isConnected ? snap.interface.kind.displayName : "断开",
+                    dotColor: directLegendDot,
+                    value: directPrimaryMetric,
+                    valueColor: (snap.physicalStatus == .healthy || snap.physicalStatus == .filtered) ? theme.ink : theme.color(for: snap.physicalStatus),
+                    subtitle: directStatusSubtitle,
+                    subtitleColor: (snap.physicalStatus == .failed || snap.physicalStatus == .degraded) ? theme.color(for: snap.physicalStatus) : theme.muted
+                )
+                channelCard(
+                    title: "代理",
+                    tag: snap.proxyConfig.mode.isActive ? snap.proxyConfig.mode.displayName : "未启用",
+                    dotColor: proxyLegendDot,
+                    value: proxyPrimaryMetric,
+                    valueColor: (!snap.proxyConfig.mode.isActive || snap.proxyStatus == .healthy || snap.proxyStatus == .filtered)
+                        ? (snap.proxyConfig.mode.isActive ? theme.ink : theme.muted)
+                        : theme.color(for: snap.proxyStatus),
+                    subtitle: proxyStatusSubtitle,
+                    subtitleColor: (snap.proxyConfig.mode.isActive && (snap.proxyStatus == .failed || snap.proxyStatus == .degraded))
+                        ? theme.color(for: snap.proxyStatus)
+                        : theme.muted
+                )
+            }
+
+            if snap.directHistoryMs.count >= 2 || (snap.proxyConfig.mode.isActive && snap.proxyHistoryMs.count >= 2) {
+                PulseDualLatencySparkline(
+                    directValues: snap.directHistoryMs,
+                    proxyValues: snap.proxyConfig.mode.isActive ? snap.proxyHistoryMs : [],
+                    peakLabel: peakMs > 0 ? "峰 \(NetworkHealthSnapshot.formatShortLatency(peakMs))" : nil
+                )
+            }
+        }
+    }
+
+    private func channelCard(
+        title: String,
+        tag: String,
+        dotColor: Color,
+        value: String,
+        valueColor: Color,
+        subtitle: String,
+        subtitleColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5.5, height: 5.5)
+                Text(verbatim: title)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(theme.muted)
+                Spacer(minLength: 2)
+                Text(verbatim: tag)
+                    .font(.system(size: 9.5, design: .rounded))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+            }
+            Text(verbatim: value)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(verbatim: subtitle)
+                .font(.system(size: 9.5, design: .rounded))
+                .foregroundStyle(subtitleColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(verdictColor.opacity(theme.isLight ? 0.09 : 0.11))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(theme.subtleFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(verdictColor.opacity(0.32), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(theme.subtleStroke, lineWidth: 1)
                 )
         )
     }
 
-    private var layerStackSection: some View {
-        VStack(alignment: .leading, spacing: 5.5) {
-            HStack {
-                Text("链路分层诊断")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(theme.muted)
-                Spacer()
-                Text(verbatim: snap.proxyConfig.mode.displayName)
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(snap.proxyConfig.mode.isActive ? theme.proxyCyan : theme.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(theme.subtleFill)
+    private var directPrimaryMetric: String {
+        if !snap.interface.isConnected { return "断网" }
+        if snap.directPublic.status == .probing { return "测中" }
+        if let ms = snap.directPublic.latencyMs { return NetworkHealthSnapshot.formatShortLatency(ms) }
+        if snap.directPublic.status == .failed { return "超时" }
+        return snap.directPublic.status.label
+    }
+
+    private var directStatusSubtitle: String {
+        if !snap.interface.isConnected { return "网口未连接" }
+        if snap.gateway.status == .failed { return "网关不可达" }
+        if snap.directPublic.lossPercent > 0 { return "丢包 \(snap.directPublic.lossPercent)%" }
+        if snap.gateway.lossPercent > 0 { return "网关丢包 \(snap.gateway.lossPercent)%" }
+        if snap.localDNS.status == .failed { return "DNS 无响应" }
+        if snap.directPublic.status == .degraded || snap.gateway.status == .degraded { return "偏慢 / 抖动" }
+        if snap.interface.wifi?.isWeakSignal == true { return "Wi-Fi 信号弱" }
+        if snap.directPublic.status == .probing { return "探测中…" }
+        return "稳定"
+    }
+
+    private var proxyPrimaryMetric: String {
+        if !snap.proxyConfig.mode.isActive { return "直连" }
+        if snap.verdictCode == .proxyPortUnreachable { return "无响应" }
+        if snap.proxyChannel.status == .probing { return "测中" }
+        if let ms = snap.proxyChannel.latencyMs { return NetworkHealthSnapshot.formatShortLatency(ms) }
+        if snap.proxyChannel.status == .failed { return "超时" }
+        return snap.proxyChannel.status.label
+    }
+
+    private var proxyStatusSubtitle: String {
+        if !snap.proxyConfig.mode.isActive { return "未开启代理" }
+        if snap.verdictCode == .proxyPortUnreachable { return "端口未连通" }
+        if snap.proxyChannel.lossPercent > 0 { return "丢包 \(snap.proxyChannel.lossPercent)%" }
+        if snap.proxyChannel.status == .failed { return "通道异常" }
+        if snap.proxyChannel.status == .degraded { return "节点偏慢" }
+        if snap.proxyChannel.status == .probing { return "探测中…" }
+        return "正常"
+    }
+
+    private var collapsibleDetailsSection: some View {
+        let issues = abnormalLayerCount
+        let summaryColor: Color = issues == 0 ? theme.muted : ((snap.physicalStatus == .failed || snap.proxyStatus == .failed) ? theme.red : theme.amber)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Rectangle().fill(theme.line).frame(height: 1)
+
+            // 1. 折叠抽屉：5 层链路细节（默认收起）
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) { showLayerDetails.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("链路细节")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(theme.ink)
+                    Text(verbatim: issues > 0 ? "\(issues) 项波动" : "5 层正常")
+                        .font(.system(size: 9.5, weight: issues > 0 ? .semibold : .regular, design: .rounded))
+                        .foregroundStyle(summaryColor)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(issues > 0 ? summaryColor.opacity(0.14) : theme.subtleFill)
+                        )
+                    Spacer(minLength: 4)
+                    Image(systemName: showLayerDetails ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(theme.muted)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showLayerDetails {
+                VStack(alignment: .leading, spacing: 4) {
+                    compactLayerRow(
+                        title: "网卡",
+                        status: snap.interface.isConnected ? (snap.interface.wifi?.isWeakSignal == true ? .degraded : .healthy) : .failed,
+                        target: compactInterfaceTarget,
+                        metric: snap.interface.isConnected ? snap.interface.kind.displayName : "断开",
+                        help: physicalInterfaceDetail
                     )
+                    compactLayerRow(
+                        title: "网关",
+                        status: snap.gateway.status,
+                        target: snap.gateway.targetLabel,
+                        metric: compactProbeMetric(snap.gateway),
+                        help: "\(snap.gateway.targetLabel) · \(snap.gateway.detail)"
+                    )
+                    compactLayerRow(
+                        title: "直连",
+                        status: snap.directPublic.status,
+                        target: snap.directPublic.targetLabel,
+                        metric: compactProbeMetric(snap.directPublic),
+                        help: "绕过代理 · \(snap.directPublic.targetLabel) · \(snap.directPublic.detail)"
+                    )
+                    compactLayerRow(
+                        title: "DNS",
+                        status: snap.localDNS.status,
+                        target: snap.localDNS.targetLabel,
+                        metric: compactProbeMetric(snap.localDNS),
+                        help: snap.localDNS.detail
+                    )
+                    compactLayerRow(
+                        title: "代理",
+                        status: snap.proxyConfig.mode.isActive ? snap.proxyChannel.status : .inactive,
+                        target: snap.proxyConfig.mode.isActive ? snap.proxyConfig.endpointSummary : "未启用",
+                        metric: snap.proxyConfig.mode.isActive ? compactProxyMetric : "—",
+                        help: snap.proxyChannel.detail
+                    )
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(theme.subtleFill)
+                )
             }
 
-            // 1. 物理接口层
-            layerRow(
-                title: "物理网卡",
-                badge: snap.interface.hasMultipleInterfaces ? "多网卡" : nil,
-                badgeColor: theme.amber,
-                status: snap.interface.isConnected ? (snap.interface.wifi?.isWeakSignal == true ? .degraded : .healthy) : .failed,
-                metric: snap.interface.isConnected ? snap.interface.kind.displayName : "断开",
-                detail: physicalInterfaceDetail
-            )
-
-            // 2. 局域网网关层
-            layerRow(
-                title: "默认网关",
-                badge: nil,
-                badgeColor: theme.muted,
-                status: snap.gateway.status,
-                metric: metricText(for: snap.gateway),
-                detail: "\(snap.gateway.targetLabel) · \(snap.gateway.detail)"
-            )
-
-            // 3. 物理直连公网层
-            layerRow(
-                title: "物理直连",
-                badge: "绕过代理",
-                badgeColor: theme.green,
-                status: snap.directPublic.status,
-                metric: metricText(for: snap.directPublic),
-                detail: "\(snap.directPublic.targetLabel) · \(snap.directPublic.detail)"
-            )
-
-            // 4. 本地 DNS 层
-            layerRow(
-                title: "本地 DNS",
-                badge: nil,
-                badgeColor: theme.muted,
-                status: snap.localDNS.status,
-                metric: metricText(for: snap.localDNS),
-                detail: snap.localDNS.detail
-            )
-
-            // 5. 代理 / VPN 通道层
-            layerRow(
-                title: "代理通道",
-                badge: nil,
-                badgeColor: theme.proxyCyan,
-                status: snap.proxyChannel.status,
-                metric: proxyMetricText,
-                detail: snap.proxyChannel.detail
-            )
+            // 2. 最近 1 条异常单行入口（点击直达控制中心看完整时间线与历史记录）
+            if let latest = snap.incidents.first {
+                Button {
+                    if let onOpenDiagnostics {
+                        onOpenDiagnostics()
+                    } else {
+                        model.onOpenControlCenter?(.diagnostics)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(theme.color(for: latest.severity))
+                            .frame(width: 5.5, height: 5.5)
+                        Text(verbatim: latest.title)
+                            .font(.system(size: 10.5, design: .rounded))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(verbatim: Self.shortTimeFormatter.string(from: latest.timestamp))
+                            .font(.system(size: 9.5, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.muted)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(theme.muted.opacity(0.75))
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(latest.detail)\n点击打开控制中心查看完整异常记录")
+            }
         }
+    }
+
+    private func compactLayerRow(
+        title: String,
+        status: LayerHealthStatus,
+        target: String,
+        metric: String,
+        help: String
+    ) -> some View {
+        let dotColor = theme.color(for: status)
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(verbatim: title)
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .foregroundStyle(theme.ink)
+                .frame(width: 28, alignment: .leading)
+            Text(verbatim: target)
+                .font(.system(size: 10, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(0)
+            Spacer(minLength: 4)
+            Text(verbatim: metric)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(status == .healthy || status == .inactive ? theme.ink : dotColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+        }
+        .help(help)
+    }
+
+    private var compactInterfaceTarget: String {
+        guard snap.interface.isConnected else { return "未连接" }
+        if let name = snap.interface.name, let ip = snap.interface.localIP {
+            return "\(name) · \(ip)"
+        }
+        return snap.interface.name ?? snap.interface.localIP ?? "已连接"
     }
 
     private var physicalInterfaceDetail: String {
@@ -427,265 +739,31 @@ struct PulseNetworkBubbleBodyView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func metricText(for layer: ProbeLayerMetrics) -> String {
+    private func compactProbeMetric(_ layer: ProbeLayerMetrics) -> String {
         switch layer.status {
         case .probing: return "测中"
-        case .inactive: return "未启"
+        case .inactive: return "—"
         case .filtered: return "禁 Ping"
-        case .failed:
+        case .failed, .degraded:
+            if let ms = layer.latencyMs, layer.lossPercent > 0 {
+                return "\(NetworkHealthSnapshot.formatShortLatency(ms)) 丢\(layer.lossPercent)%"
+            }
             if let ms = layer.latencyMs { return NetworkHealthSnapshot.formatShortLatency(ms) }
             return layer.lossPercent > 0 ? "丢\(layer.lossPercent)%" : "超时"
-        case .degraded, .healthy:
+        case .healthy:
             if let ms = layer.latencyMs { return NetworkHealthSnapshot.formatShortLatency(ms) }
-            return layer.status.label
+            return "正常"
         }
     }
 
-    private var proxyMetricText: String {
+    private var compactProxyMetric: String {
         if snap.verdictCode == .proxyPortUnreachable { return "端口无响应" }
-        return metricText(for: snap.proxyChannel)
+        return compactProbeMetric(snap.proxyChannel)
     }
 
-    private func layerRow(
-        title: String,
-        badge: String?,
-        badgeColor: Color,
-        status: LayerHealthStatus,
-        metric: String,
-        detail: String
-    ) -> some View {
-        let dotColor = theme.color(for: status)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: 5) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(theme.ink)
-                if let badge {
-                    Text(verbatim: badge)
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .foregroundStyle(badgeColor)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(badgeColor.opacity(0.14))
-                        )
-                }
-                Spacer(minLength: 4)
-                Text(verbatim: metric)
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(status == .healthy ? theme.ink : dotColor)
-            }
-            Text(verbatim: detail)
-                .font(.system(size: 10, design: .rounded))
-                .foregroundStyle(theme.muted)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.leading, 11)
-        }
-    }
-
-    private var trendSection: some View {
-        let peakMs = max(snap.directHistoryMs.max() ?? 0, (snap.proxyConfig.mode.isActive ? (snap.proxyHistoryMs.max() ?? 0) : 0))
-        return VStack(alignment: .leading, spacing: 4) {
-            Rectangle().fill(theme.line).frame(height: 1)
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Circle().fill(theme.green).frame(width: 5, height: 5)
-                    Text(verbatim: "直连 \(snap.directPublic.latencyMs.map(NetworkHealthSnapshot.formatShortLatency) ?? "—")")
-                        .font(.system(size: 10.5, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.ink)
-                }
-                if snap.proxyConfig.mode.isActive {
-                    HStack(spacing: 4) {
-                        Circle().fill(theme.proxyCyan).frame(width: 5, height: 5)
-                        Text(verbatim: "代理 \(snap.proxyChannel.latencyMs.map(NetworkHealthSnapshot.formatShortLatency) ?? "—")")
-                            .font(.system(size: 10.5, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.ink)
-                    }
-                }
-                Spacer(minLength: 2)
-                if peakMs > 0 {
-                    Text(verbatim: "峰 \(NetworkHealthSnapshot.formatShortLatency(peakMs))")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.muted)
-                }
-            }
-            PulseDualLatencySparkline(
-                directValues: snap.directHistoryMs,
-                proxyValues: snap.proxyConfig.mode.isActive ? snap.proxyHistoryMs : []
-            )
-        }
-    }
-
-    private var incidentsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Rectangle().fill(theme.line).frame(height: 1)
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) { showIncidents.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("异常黑匣子")
-                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(theme.ink)
-                        Text(verbatim: "\(snap.incidents.count)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(snap.incidents.isEmpty ? theme.muted : theme.amber)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(theme.subtleFill))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    model.openNetworkHistoryFolder()
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 20, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("在访达中打开长期网络记录目录（按天 JSONL，自动保留 30 天）")
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) { showIncidents.toggle() }
-                } label: {
-                    Image(systemName: showIncidents ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 16, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            if let today = snap.todaySummary, today.totalSamples > 0 {
-                HStack(spacing: 6) {
-                    Text(verbatim: "今日 \(today.totalSamples) 次")
-                        .foregroundStyle(theme.muted)
-                    if let physPct = today.physicalAvailabilityPercent {
-                        Text(verbatim: String(format: "直 %.0f%%", physPct))
-                            .foregroundStyle(physPct >= 98 ? theme.green : (physPct >= 90 ? theme.amber : theme.red))
-                    }
-                    if let proxyPct = today.proxyAvailabilityPercent {
-                        Text(verbatim: String(format: "代 %.0f%%", proxyPct))
-                            .foregroundStyle(proxyPct >= 95 ? theme.proxyCyan : (proxyPct >= 85 ? theme.amber : theme.red))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .font(.system(size: 10, design: .rounded))
-                .monospacedDigit()
-            }
-
-            if showIncidents {
-                if snap.incidents.isEmpty {
-                    Text("近期链路稳定，断网、高丢包或网卡切换时自动抓拍。")
-                        .font(.system(size: 10.5, design: .rounded))
-                        .foregroundStyle(theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(snap.incidents.prefix(6)) { ev in
-                            HStack(alignment: .top, spacing: 6) {
-                                Circle()
-                                    .fill(theme.color(for: ev.severity))
-                                    .frame(width: 5.5, height: 5.5)
-                                    .padding(.top, 4)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 5) {
-                                        Text(verbatim: ev.title)
-                                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                            .foregroundStyle(theme.ink)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        Text(verbatim: Self.timeFormatter.string(from: ev.timestamp))
-                                            .font(.system(size: 9.5, design: .rounded))
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.muted)
-                                    }
-                                    Text(verbatim: ev.detail)
-                                        .font(.system(size: 10, design: .rounded))
-                                        .foregroundStyle(theme.muted)
-                                        .lineLimit(2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var offlineRecoverySection: some View {
-        let emphasize = (snap.physicalStatus == .failed || snap.proxyStatus == .failed)
-        let accent = emphasize ? theme.amber : theme.muted
-        return VStack(alignment: .leading, spacing: 5) {
-            Rectangle().fill(theme.line).frame(height: 1)
-            Button {
-                model.triggerOfflineNetworkReset()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: model.networkResetInProgress ? "hourglass" : "arrow.counterclockwise.circle")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(emphasize ? theme.amber : theme.ink)
-                    Text(model.networkResetInProgress ? "正在复位网络…" : "离线复位网络")
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(theme.ink)
-                    Spacer(minLength: 4)
-                    Text("二次确认")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .foregroundStyle(theme.muted)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(emphasize ? theme.amber.opacity(0.11) : theme.subtleFill)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(accent.opacity(emphasize ? 0.38 : 0.24), lineWidth: 1)
-                        )
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.networkResetInProgress)
-            .help("断网时纯离线切回默认位置、关闭残留系统代理、清空手动 DNS 并重连 Wi-Fi（需二次确认与系统密码授权）")
-
-            if let notice = model.networkResetNotice, !notice.isEmpty {
-                Text(verbatim: notice)
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(notice.contains("失败") ? theme.red : theme.green)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("纯离线清代理残留、恢复自动 DNS 并重连 Wi-Fi，不删密码。")
-                    .font(.system(size: 9.5, design: .rounded))
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private static let timeFormatter: DateFormatter = {
+    private static let shortTimeFormatter: DateFormatter = {
         let df = DateFormatter()
-        df.dateFormat = "HH:mm:ss"
+        df.dateFormat = "HH:mm"
         return df
     }()
 }

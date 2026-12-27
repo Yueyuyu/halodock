@@ -778,6 +778,30 @@ enum CoreTests {
             proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
         ))
         try check(wanDown.verdictCode == .ispOrWanIssue && wanDown.physicalStatus == .failed && wanDown.railPhysicalReadout == "断网", "gateway ok + direct down -> ISP/WAN fault")
+        try check(wanDown.verdictDetail.contains("不可达"), "100% direct outage reports unreachable/outage wording")
+
+        // 网关与直连仅部分丢包（15%）且有延迟读数 -> 报丢包波动而非“中断”
+        let partialLossDiag = NetworkHealthEvaluator.diagnose(
+            interface: ethIface,
+            proxyConfig: sysProxy,
+            gateway: ProbeLayerMetrics(status: .degraded, latencyMs: 2.0, lossPercent: 15, jitterMs: 0.4, targetLabel: "192.168.0.1", detail: "丢包 15%"),
+            direct: ProbeLayerMetrics(status: .failed, latencyMs: 50.0, lossPercent: 15, jitterMs: 5.0, targetLabel: "119.29.29.29", detail: "严重丢包 15%"),
+            dns: ProbeLayerMetrics(status: .degraded, latencyMs: 4.0, lossPercent: 15, jitterMs: nil, targetLabel: "192.168.0.1", detail: "192.168.0.1 · 失败率 15%"),
+            proxy: ProbeLayerMetrics(status: .healthy, latencyMs: 346.0, lossPercent: 0, jitterMs: 12.0, targetLabel: "cp.cloudflare.com", detail: "127.0.0.1:7890 · cp.cloudflare.com"),
+            proxyPortReachable: true
+        )
+        try check(partialLossDiag.0 == NetworkVerdictCode.wifiOrLanIssue && partialLossDiag.2.contains("丢包") && !partialLossDiag.2.contains("中断"), "partial packet loss with live latency reports packet-loss jitter rather than outage")
+        let partialLossSnap = NetworkHealthSnapshot(
+            updatedAt: t0, interface: ethIface, proxyConfig: sysProxy,
+            gateway: ProbeLayerMetrics(status: .degraded, latencyMs: 2.0, lossPercent: 15, jitterMs: 0.4, targetLabel: "192.168.0.1", detail: "丢包 15%"),
+            directPublic: ProbeLayerMetrics(status: .failed, latencyMs: 50.0, lossPercent: 15, jitterMs: 5.0, targetLabel: "119.29.29.29", detail: "严重丢包 15%"),
+            localDNS: ProbeLayerMetrics(status: .degraded, latencyMs: 4.0, lossPercent: 15, jitterMs: nil, targetLabel: "192.168.0.1", detail: "失败率 15%"),
+            proxyChannel: ProbeLayerMetrics(status: .healthy, latencyMs: 346.0, lossPercent: 0, jitterMs: 12.0, targetLabel: "cp.cloudflare.com", detail: "正常"),
+            verdictCode: .wifiOrLanIssue, verdictHeadline: partialLossDiag.1, verdictDetail: partialLossDiag.2,
+            physicalScore: 0, physicalStatus: .failed, proxyScore: 86, proxyStatus: .healthy,
+            directHistoryMs: [50], proxyHistoryMs: [346], incidents: [], isProbing: false, pollingIntervalSeconds: 3, todaySummary: nil
+        )
+        try check(partialLossSnap.railPhysicalReadout == "丢15%", "rail readout shows 丢15% instead of 断网 when reachable with partial packet loss")
 
         // 本地 DNS 异常（物理直连正常）
         var dnsEval = NetworkHealthEvaluator()

@@ -13,7 +13,7 @@ final class PulseDockState: ObservableObject {
     @Published var pinned: Bool = false
     @Published var selectedApp: PulseAppID = .codex
     @Published var selectedNetwork: Bool = false
-    @Published var showNetworkIncidents: Bool = true
+    @Published var showNetworkLayerDetails: Bool = false
     @Published var reorderingApp: PulseAppID? = nil
     @Published var reorderEdgeDirection: Int = 0
     @Published var isHoveringRail: Bool = false
@@ -734,7 +734,14 @@ private struct PulseDesktopDockView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if isNetwork {
-                        PulseNetworkBubbleBodyView(model: model, showIncidents: $dock.showNetworkIncidents)
+                        PulseNetworkBubbleBodyView(
+                            model: model,
+                            showLayerDetails: $dock.showNetworkLayerDetails,
+                            onOpenDiagnostics: {
+                                model.onOpenControlCenter?(.diagnostics)
+                                if !dock.pinned { onCollapse() }
+                            }
+                        )
                     } else {
                     if model.showTasks && activeApp == .codex { AttentionList(model: model, compact: true) }
                     if model.showQuota {
@@ -992,13 +999,20 @@ private struct PulseDesktopDockView: View {
                     if isNetwork {
                         let net = model.networkHealth
                         let cadenceText = "\(Int(net.pollingIntervalSeconds.rounded()))s"
-                        let statusText = net.updatedAt.map { "\(Self.netTimeFormatter.string(from: $0)) · \(cadenceText)" } ?? "检测中…"
-                        Text(verbatim: statusText)
-                            .font(.system(size: 10.5, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(net.isFastCadence ? theme.amber : theme.muted)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                        let refreshHelp = net.updatedAt.map { "立即复测（上次 \(Self.netTimeFormatter.string(from: $0)) · 每 \(cadenceText) 自动检测）" } ?? "立即复测"
+                        Button {
+                            model.onOpenControlCenter?(.diagnostics)
+                            if !dock.pinned { onCollapse() }
+                        } label: {
+                            Text("完整诊断")
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(theme.proxyCyan)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开控制中心查看完整 5 层诊断、异常黑匣子与历史记录")
                         Spacer(minLength: 4)
                         Button { model.refreshNetworkHealth() } label: {
                             Text("复测")
@@ -1009,6 +1023,7 @@ private struct PulseDesktopDockView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .help(refreshHelp)
                     } else {
                         Spacer(minLength: 4)
                         Button { model.openUsageBilling(for: activeApp) } label: {
@@ -2230,7 +2245,8 @@ final class FloatingWindowController: NSObject {
                                     side: DockSide = .right, selectedApp: PulseAppID = .codex,
                                     selectedNetwork: Bool = false,
                                     expandedSpeedDetails: Bool = false,
-                                    expandedFloatingSettings: Bool = false) -> NSBitmapImageRep? {
+                                    expandedFloatingSettings: Bool = false,
+                                    expandedNetworkLayerDetails: Bool = false) -> NSBitmapImageRep? {
         let canvasH = previewCanvasHeight(for: model, mode: mode, attached: attached, selectedApp: selectedApp, selectedNetwork: selectedNetwork)
         let railScale = FloatingPlacement.clampRailScale(model.floatingRailScale)
         let scaledW = FloatingPlacement.scaledCanvasWidth(scale: railScale)
@@ -2243,6 +2259,7 @@ final class FloatingWindowController: NSObject {
         state.selectedNetwork = selectedNetwork
         state.showSpeedDetails = expandedSpeedDetails
         state.showFloatingSettings = expandedFloatingSettings
+        state.showNetworkLayerDetails = expandedNetworkLayerDetails
         state.canvasHeight = CGFloat(canvasH)
         let view = PulseDesktopDockView(
             model: model, dock: state,

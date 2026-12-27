@@ -281,7 +281,11 @@ struct NetworkHealthSnapshot: Equatable {
         case .probing:
             return "测中"
         case .failed:
-            return interface.isConnected ? "断网" : "断开"
+            if !interface.isConnected { return "断开" }
+            if directPublic.latencyMs != nil && directPublic.lossPercent > 0 && directPublic.lossPercent < 100 {
+                return "丢\(directPublic.lossPercent)%"
+            }
+            return "断网"
         case .degraded:
             if directPublic.lossPercent >= 10 { return "丢\(directPublic.lossPercent)%" }
             if let ms = directPublic.latencyMs { return Self.formatShortLatency(ms) }
@@ -761,10 +765,18 @@ struct NetworkHealthEvaluator {
             return (.wifiOrLanIssue, "局域网 / \(interface.kind.displayName) 断开", "无法到达默认网关 \(gateway.targetLabel)，请检查路由器或 \(interface.kind.displayName)（非 VPN 问题）")
         }
         if direct.status == .failed {
+            let isPartialLoss = direct.lossPercent < 100 && direct.latencyMs != nil
             if gateway.status == .degraded {
-                return (.wifiOrLanIssue, "\(interface.kind.displayName) / 局域网严重波动", "网关已出现丢包或高延迟，连带物理直连中断（非 VPN 问题）")
+                if isPartialLoss {
+                    let peakLoss = max(direct.lossPercent, gateway.lossPercent)
+                    return (.wifiOrLanIssue, "\(interface.kind.displayName) / 局域网波动", "网关与直连出现丢包（\(peakLoss)%），非代理问题")
+                }
+                return (.wifiOrLanIssue, "\(interface.kind.displayName) / 局域网严重波动", "网关已出现丢包或高延迟，连带物理直连中断（非代理问题）")
             }
-            return (.ispOrWanIssue, "宽带 / 出口网络中断", "局域网网关正常，但物理直连公网不可达，属运营商或出口网络故障（非 VPN 问题）")
+            if isPartialLoss {
+                return (.ispOrWanIssue, "宽带直连严重丢包", "局域网网关正常，但物理直连丢包 \(direct.lossPercent)%（非代理问题）")
+            }
+            return (.ispOrWanIssue, "宽带 / 出口网络中断", "局域网网关正常，但物理直连公网不可达，属运营商或出口网络故障（非代理问题）")
         }
         if dns.status == .failed {
             return (.localDNSIssue, "本地 DNS 解析异常", "物理线路通畅（直连 \(direct.latencyMs.map(NetworkHealthSnapshot.formatShortLatency) ?? "正常")），但本地 DNS 无响应（非 VPN 问题）")
