@@ -388,6 +388,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
     var floatingLivingMotion: Bool
     var floatingNetworkMonitor: Bool
     var floatingAppsPerPage: Int
+    var floatingRailScale: Double
     var floatingVisibilityMode: String
     var floatingDisplayMode: String
     var preferredDisplayID: UInt32?
@@ -424,6 +425,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         floatingLivingMotion: Bool = true,
         floatingNetworkMonitor: Bool = true,
         floatingAppsPerPage: Int = FloatingPlacement.defaultAppsPerPage,
+        floatingRailScale: Double = FloatingPlacement.defaultRailScale,
         floatingVisibilityMode: String = FloatingVisibilityMode.alwaysShow.rawValue,
         floatingDisplayMode: String = FloatingDisplayMode.primaryScreen.rawValue,
         preferredDisplayID: UInt32? = nil,
@@ -450,6 +452,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         self.floatingLivingMotion = floatingLivingMotion
         self.floatingNetworkMonitor = floatingNetworkMonitor
         self.floatingAppsPerPage = FloatingPlacement.clampAppsPerPage(floatingAppsPerPage)
+        self.floatingRailScale = FloatingPlacement.clampRailScale(floatingRailScale)
         self.floatingVisibilityMode = floatingVisibilityMode
         self.floatingDisplayMode = floatingDisplayMode
         self.preferredDisplayID = preferredDisplayID
@@ -480,6 +483,7 @@ struct HaloConfigBackup: Codable, Equatable, Sendable {
         floatingLivingMotion = (try? c.decode(Bool.self, forKey: .floatingLivingMotion)) ?? true
         floatingNetworkMonitor = (try? c.decode(Bool.self, forKey: .floatingNetworkMonitor)) ?? true
         floatingAppsPerPage = FloatingPlacement.clampAppsPerPage((try? c.decode(Int.self, forKey: .floatingAppsPerPage)) ?? FloatingPlacement.defaultAppsPerPage)
+        floatingRailScale = FloatingPlacement.clampRailScale((try? c.decode(Double.self, forKey: .floatingRailScale)) ?? FloatingPlacement.defaultRailScale)
         floatingVisibilityMode = (try? c.decode(String.self, forKey: .floatingVisibilityMode)) ?? FloatingVisibilityMode.alwaysShow.rawValue
         floatingDisplayMode = (try? c.decode(String.self, forKey: .floatingDisplayMode)) ?? FloatingDisplayMode.primaryScreen.rawValue
         preferredDisplayID = try? c.decodeIfPresent(UInt32.self, forKey: .preferredDisplayID)

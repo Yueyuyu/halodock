@@ -122,7 +122,52 @@ namespace CodexQuotaOverlay
         public string windowID;
         public string windowLabel;
         public int remaining;
+        public double? remainingPercent;
         public long? resetsAtMs;
+
+        internal double EffectiveRemainingPercent
+        {
+            get
+            {
+                double val = remainingPercent.HasValue ? remainingPercent.Value : (double)remaining;
+                return Math.Max(0.0, Math.Min(100.0, val));
+            }
+        }
+    }
+
+    internal sealed class UsageDailyWeeklyQuotaRecord
+    {
+        public string dateKey;
+        public string appID;
+        public string seriesKey;
+        public string windowLabel;
+        public string modelGroupLabel;
+        public long estimatedFullTokens;
+        public double estimatedFullCostUSD;
+        public long usedTokens;
+        public double usedCostUSD;
+        public double usedPercent;
+        public double remainingPercent;
+        public int requestCount;
+        public long? resetsAtMs;
+        public string planLabel;
+        public bool hasFallbackPricing;
+        public string sampleSource;
+        public long recordedAtMs;
+
+        internal string RecordId { get { return (dateKey ?? "") + "::" + (seriesKey ?? ""); } }
+        internal bool IsLowConfidence { get { return usedPercent < 5.0 || requestCount < 10; } }
+        internal string DateLabel
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(dateKey) && dateKey.Length == 10)
+                {
+                    return dateKey.Substring(5).Replace('-', '/');
+                }
+                return dateKey ?? "";
+            }
+        }
     }
 
     internal sealed class UsageLiveWindowInfo
@@ -1042,6 +1087,8 @@ namespace CodexQuotaOverlay
         private UsageRemotePricingCache remoteCache;
         private List<UsageQuotaHistoryPoint> quotaHistory = new List<UsageQuotaHistoryPoint>();
         private bool historyLoaded;
+        private List<UsageDailyWeeklyQuotaRecord> dailyWeeklyRecords = new List<UsageDailyWeeklyQuotaRecord>();
+        private bool dailyWeeklyLoaded;
         private string codexLogStamp = "";
         private List<UsageErrorRecord> codexLogErrors = new List<UsageErrorRecord>();
         private List<UsageRequestRecord> lastRequests = new List<UsageRequestRecord>();
@@ -1064,6 +1111,7 @@ namespace CodexQuotaOverlay
         private string PricingFilePath { get { return Path.Combine(storageDirectory, "usage-pricing.json"); } }
         private string RemotePricingFilePath { get { return Path.Combine(storageDirectory, "usage-pricing-remote.json"); } }
         private string HistoryFilePath { get { return Path.Combine(storageDirectory, "quota-history.jsonl"); } }
+        private string DailyWeeklyFilePath { get { return Path.Combine(storageDirectory, "daily-weekly-quota.json"); } }
 
         internal List<UsagePriceRule> GetPricingRules()
         {
@@ -1425,7 +1473,8 @@ namespace CodexQuotaOverlay
                                 break;
                             }
                         }
-                        if (lastSame != null && lastSame.remaining == w.Remaining && (nowMs - lastSame.timestampMs) < 600000L)
+                        double roundedPct = Math.Round((w.RemainingPercent > 0 || w.Remaining == 0 ? w.RemainingPercent : (double)w.Remaining), 1);
+                        if (lastSame != null && lastSame.remaining == w.Remaining && Math.Abs(lastSame.EffectiveRemainingPercent - roundedPct) < 0.05 && (nowMs - lastSame.timestampMs) < 600000L)
                         {
                             continue;
                         }
@@ -1436,6 +1485,7 @@ namespace CodexQuotaOverlay
                             windowID = w.Id,
                             windowLabel = w.Label,
                             remaining = w.Remaining,
+                            remainingPercent = roundedPct,
                             resetsAtMs = w.ResetsAtMs
                         };
                         quotaHistory.Add(pt);
@@ -1520,7 +1570,7 @@ namespace CodexQuotaOverlay
         internal void ScanLocalLogsNow()
         {
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            DateTime cutoffUtc = now.UtcDateTime.AddDays(-31);
+            DateTime cutoffUtc = now.UtcDateTime.AddDays(-38);
             List<UsageRequestRecord> allReqs = new List<UsageRequestRecord>();
             List<UsageErrorRecord> allErrs = new List<UsageErrorRecord>();
             Dictionary<string, string> plans = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1560,22 +1610,27 @@ namespace CodexQuotaOverlay
             Dictionary<string, string> plans;
             List<UsagePriceRule> activeRules;
             List<UsageQuotaHistoryPoint> history;
+            List<UsageDailyWeeklyQuotaRecord> existingDaily;
             DateTimeOffset? updatedAt;
             UsageRemotePricingCache remoteSnap;
 
             lock (syncLock)
             {
                 EnsureHistoryLoadedLocked(nowMs);
+                EnsureDailyWeeklyLoadedLocked(now);
                 reqs = new List<UsageRequestRecord>(lastRequests);
                 errs = new List<UsageErrorRecord>(lastErrors);
                 plans = new Dictionary<string, string>(lastPlans, StringComparer.OrdinalIgnoreCase);
                 activeRules = rules.Select(delegate(UsagePriceRule r) { return r.Clone(); }).ToList();
                 history = new List<UsageQuotaHistoryPoint>(quotaHistory);
+                existingDaily = new List<UsageDailyWeeklyQuotaRecord>(dailyWeeklyRecords);
                 updatedAt = lastUpdatedAtUtc;
                 remoteSnap = remoteCache;
             }
 
-            List<object> appSummaries = new List<object>();
+            List<Dictionary<string, object>> appSummaries = new List<Dictionary<string, object>>();
+            List<UsageDailyWeeklyQuotaRecord> liveDailyRecords = new List<UsageDailyWeeklyQuotaRecord>();
+            string todayKey = FormatLocalDayKey(now);
             string[] order = (appOrder != null && appOrder.Length > 0)
                 ? appOrder
                 : new string[] { "codex", "cursor", "claude", "grok-bot", "zcode", "kimi", "doubao-work", "workbuddy", "antigravity" };
@@ -1735,17 +1790,69 @@ namespace CodexQuotaOverlay
                 string planLabel;
                 plans.TryGetValue(appId, out planLabel);
 
-                appSummaries.Add(new
+                for (int w = 0; w < winAttrs.Count; w++)
                 {
-                    id = appId,
-                    capability = capCode,
-                    capabilityBadge = capBadge,
-                    capabilityNote = capNote,
-                    planLabel = planLabel,
-                    hasLocalEvents = hasLocal,
-                    windowAttributions = winAttrs.ToArray(),
-                    quotaTrend = trend
-                });
+                    Dictionary<string, object> wa = winAttrs[w];
+                    bool isComp = wa.ContainsKey("isUnthrottledCompanion") && wa["isUnthrottledCompanion"] is bool && (bool)wa["isUnthrottledCompanion"];
+                    long durMsVal = wa.ContainsKey("durationMs") && wa["durationMs"] is long ? (long)wa["durationMs"] : 0L;
+                    if (isComp || !IsWeeklyDurationMs(durMsVal)) continue;
+                    if (wa["estimatedFullTokens"] == null || wa["estimatedFullCostUSD"] == null) continue;
+                    long fullTokVal = Convert.ToInt64(wa["estimatedFullTokens"], CultureInfo.InvariantCulture);
+                    double fullUsdVal = Convert.ToDouble(wa["estimatedFullCostUSD"], CultureInfo.InvariantCulture);
+                    if (fullTokVal <= 0 || fullUsdVal <= 0) continue;
+                    string grpLabel = wa["modelGroupLabel"] as string;
+                    string sKey, sTitle;
+                    ResolveWeeklySeriesKeyAndTitle(appId, grpLabel, out sKey, out sTitle);
+                    string[] fbs = wa["fallbackModels"] as string[];
+                    liveDailyRecords.Add(new UsageDailyWeeklyQuotaRecord
+                    {
+                        dateKey = todayKey,
+                        appID = appId,
+                        seriesKey = sKey,
+                        windowLabel = string.IsNullOrEmpty(grpLabel) ? "周限额" : (sTitle + " · 周限额"),
+                        modelGroupLabel = grpLabel,
+                        estimatedFullTokens = fullTokVal,
+                        estimatedFullCostUSD = Math.Round(fullUsdVal, 4),
+                        usedTokens = Convert.ToInt64(wa["totalTokens"], CultureInfo.InvariantCulture),
+                        usedCostUSD = Math.Round(Convert.ToDouble(wa["estimatedCostUSD"], CultureInfo.InvariantCulture), 4),
+                        usedPercent = Math.Round(Convert.ToDouble(wa["usedPercent"], CultureInfo.InvariantCulture), 1),
+                        remainingPercent = Math.Round(Convert.ToDouble(wa["remainingPercent"], CultureInfo.InvariantCulture), 1),
+                        requestCount = Convert.ToInt32(wa["requestCount"], CultureInfo.InvariantCulture),
+                        resetsAtMs = wa["resetsAtMs"] is long ? (long?)((long)wa["resetsAtMs"]) : null,
+                        planLabel = planLabel,
+                        hasFallbackPricing = fbs != null && fbs.Length > 0,
+                        sampleSource = "live",
+                        recordedAtMs = nowMs
+                    });
+                }
+
+                Dictionary<string, object> summaryObj = new Dictionary<string, object>();
+                summaryObj["id"] = appId;
+                summaryObj["capability"] = capCode;
+                summaryObj["capabilityBadge"] = capBadge;
+                summaryObj["capabilityNote"] = capNote;
+                summaryObj["planLabel"] = planLabel;
+                summaryObj["hasLocalEvents"] = hasLocal;
+                summaryObj["windowAttributions"] = winAttrs.ToArray();
+                summaryObj["quotaTrend"] = trend;
+                summaryObj["weeklyQuotaSeries"] = new object[0];
+                appSummaries.Add(summaryObj);
+            }
+
+            long logHorizonStartMs = nowMs - 38L * 86400L * 1000L;
+            List<UsageDailyWeeklyQuotaRecord> preMerged = MergeDailyWeeklyRecords(existingDaily, liveDailyRecords);
+            List<UsageDailyWeeklyQuotaRecord> backfilledDaily = BackfillDailyWeeklyRecords(history, reqs, activeRules, plans, preMerged, logHorizonStartMs);
+            List<UsageDailyWeeklyQuotaRecord> combinedIncoming = new List<UsageDailyWeeklyQuotaRecord>(backfilledDaily);
+            combinedIncoming.AddRange(liveDailyRecords);
+            List<UsageDailyWeeklyQuotaRecord> persistedDaily;
+            lock (syncLock)
+            {
+                persistedDaily = UpsertDailyWeeklyLocked(combinedIncoming, now);
+            }
+            for (int i = 0; i < appSummaries.Count; i++)
+            {
+                string aid = appSummaries[i]["id"] as string;
+                appSummaries[i]["weeklyQuotaSeries"] = BuildWeeklyQuotaSeriesDtos(persistedDaily, aid);
             }
 
             // 汇总本机日志中尚未收录精确单价的模型
@@ -2580,6 +2687,534 @@ namespace CodexQuotaOverlay
             return null;
         }
 
+        private static bool IsWeeklyDurationMs(long durationMs)
+        {
+            long weekMs = 7L * 86400L * 1000L;
+            return Math.Abs(durationMs - weekMs) <= 86400L * 1000L;
+        }
+
+        private static string FormatLocalDayKey(DateTimeOffset dto)
+        {
+            return dto.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private static string FormatLocalDayKeyFromMs(long timestampMs)
+        {
+            DateTimeOffset dto = new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMilliseconds(timestampMs);
+            return FormatLocalDayKey(dto);
+        }
+
+        private static void ResolveWeeklySeriesKeyAndTitle(string appId, string modelGroupLabel, out string key, out string title)
+        {
+            string raw = (modelGroupLabel ?? "").Trim();
+            if (raw.Length > 0)
+            {
+                string lower = raw.ToLowerInvariant();
+                if (lower.IndexOf("gemini", StringComparison.Ordinal) >= 0 &&
+                    lower.IndexOf("claude", StringComparison.Ordinal) < 0 &&
+                    lower.IndexOf("gpt", StringComparison.Ordinal) < 0)
+                {
+                    key = appId + "::gemini";
+                    title = "Gemini 模型";
+                    return;
+                }
+                if (lower.IndexOf("claude", StringComparison.Ordinal) >= 0 ||
+                    lower.IndexOf("gpt", StringComparison.Ordinal) >= 0)
+                {
+                    key = appId + "::claude-gpt";
+                    title = "Claude / GPT 模型";
+                    return;
+                }
+                string slug = lower.Replace(' ', '-').Replace('/', '-');
+                key = appId + "::" + slug;
+                title = raw;
+                return;
+            }
+            key = appId + "::weekly";
+            title = "周限额";
+        }
+
+        private void EnsureDailyWeeklyLoadedLocked(DateTimeOffset now)
+        {
+            if (dailyWeeklyLoaded) return;
+            dailyWeeklyLoaded = true;
+            try
+            {
+                if (!File.Exists(DailyWeeklyFilePath)) return;
+                List<UsageDailyWeeklyQuotaRecord> loaded = json.Deserialize<List<UsageDailyWeeklyQuotaRecord>>(File.ReadAllText(DailyWeeklyFilePath, Encoding.UTF8));
+                if (loaded != null)
+                {
+                    dailyWeeklyRecords = PruneDailyWeeklyList(loaded, now);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private List<UsageDailyWeeklyQuotaRecord> UpsertDailyWeeklyLocked(List<UsageDailyWeeklyQuotaRecord> incoming, DateTimeOffset now)
+        {
+            EnsureDailyWeeklyLoadedLocked(now);
+            if (incoming == null || incoming.Count == 0)
+            {
+                return new List<UsageDailyWeeklyQuotaRecord>(dailyWeeklyRecords);
+            }
+            List<UsageDailyWeeklyQuotaRecord> merged = PruneDailyWeeklyList(MergeDailyWeeklyRecords(dailyWeeklyRecords, incoming), now);
+            bool changed = !AreDailyWeeklyListsEqual(dailyWeeklyRecords, merged);
+            if (changed)
+            {
+                dailyWeeklyRecords = merged;
+                PersistDailyWeeklyLocked();
+            }
+            return new List<UsageDailyWeeklyQuotaRecord>(dailyWeeklyRecords);
+        }
+
+        private void PersistDailyWeeklyLocked()
+        {
+            try
+            {
+                Directory.CreateDirectory(storageDirectory);
+                string tmp = DailyWeeklyFilePath + ".tmp";
+                File.WriteAllText(tmp, json.Serialize(dailyWeeklyRecords), new UTF8Encoding(false));
+                if (File.Exists(DailyWeeklyFilePath)) File.Replace(tmp, DailyWeeklyFilePath, null);
+                else File.Move(tmp, DailyWeeklyFilePath);
+            }
+            catch
+            {
+            }
+        }
+
+        private static List<UsageDailyWeeklyQuotaRecord> PruneDailyWeeklyList(List<UsageDailyWeeklyQuotaRecord> list, DateTimeOffset now)
+        {
+            string cutoffKey = FormatLocalDayKey(now.AddDays(-365));
+            List<UsageDailyWeeklyQuotaRecord> cleaned = list
+                .Where(delegate(UsageDailyWeeklyQuotaRecord r) { return r != null && !string.IsNullOrEmpty(r.dateKey) && !string.IsNullOrEmpty(r.seriesKey) && string.Compare(r.dateKey, cutoffKey, StringComparison.Ordinal) >= 0; })
+                .ToList();
+            cleaned.Sort(delegate(UsageDailyWeeklyQuotaRecord a, UsageDailyWeeklyQuotaRecord b)
+            {
+                int cmp = string.Compare(a.dateKey, b.dateKey, StringComparison.Ordinal);
+                return cmp != 0 ? cmp : string.Compare(a.seriesKey, b.seriesKey, StringComparison.Ordinal);
+            });
+            if (cleaned.Count > 2000)
+            {
+                cleaned = cleaned.Skip(cleaned.Count - 2000).ToList();
+            }
+            return cleaned;
+        }
+
+        private static bool AreDailyWeeklyListsEqual(List<UsageDailyWeeklyQuotaRecord> a, List<UsageDailyWeeklyQuotaRecord> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                UsageDailyWeeklyQuotaRecord x = a[i];
+                UsageDailyWeeklyQuotaRecord y = b[i];
+                if (x.RecordId != y.RecordId ||
+                    x.estimatedFullTokens != y.estimatedFullTokens ||
+                    Math.Abs(x.estimatedFullCostUSD - y.estimatedFullCostUSD) > 1e-4 ||
+                    Math.Abs(x.usedPercent - y.usedPercent) > 0.05 ||
+                    x.requestCount != y.requestCount ||
+                    x.resetsAtMs != y.resetsAtMs ||
+                    x.sampleSource != y.sampleSource)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static List<UsageDailyWeeklyQuotaRecord> MergeDailyWeeklyRecords(
+            List<UsageDailyWeeklyQuotaRecord> existing,
+            List<UsageDailyWeeklyQuotaRecord> incoming)
+        {
+            Dictionary<string, UsageDailyWeeklyQuotaRecord> map = new Dictionary<string, UsageDailyWeeklyQuotaRecord>(StringComparer.Ordinal);
+            if (existing != null)
+            {
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    if (existing[i] != null) map[existing[i].RecordId] = existing[i];
+                }
+            }
+            if (incoming != null)
+            {
+                for (int i = 0; i < incoming.Count; i++)
+                {
+                    UsageDailyWeeklyQuotaRecord cand = incoming[i];
+                    if (cand == null) continue;
+                    UsageDailyWeeklyQuotaRecord cur;
+                    if (!map.TryGetValue(cand.RecordId, out cur))
+                    {
+                        map[cand.RecordId] = cand;
+                        continue;
+                    }
+                    bool curLive = string.Equals(cur.sampleSource, "live", StringComparison.Ordinal);
+                    bool candLive = string.Equals(cand.sampleSource, "live", StringComparison.Ordinal);
+                    if (!curLive && candLive)
+                    {
+                        map[cand.RecordId] = cand;
+                        continue;
+                    }
+                    if (curLive && !candLive)
+                    {
+                        continue;
+                    }
+                    if (!curLive && !candLive)
+                    {
+                        map[cand.RecordId] = cand;
+                        continue;
+                    }
+                    bool sameCycle = !cur.resetsAtMs.HasValue || !cand.resetsAtMs.HasValue || Math.Abs(cur.resetsAtMs.Value - cand.resetsAtMs.Value) <= 3600000L;
+                    if (sameCycle)
+                    {
+                        if (cand.recordedAtMs >= cur.recordedAtMs) map[cand.RecordId] = cand;
+                    }
+                    else if (cur.resetsAtMs.HasValue && cand.resetsAtMs.HasValue && cand.resetsAtMs.Value > cur.resetsAtMs.Value)
+                    {
+                        if (cand.usedPercent >= 5.0 || cur.usedPercent < 5.0) map[cand.RecordId] = cand;
+                    }
+                    else if (cand.recordedAtMs >= cur.recordedAtMs)
+                    {
+                        map[cand.RecordId] = cand;
+                    }
+                }
+            }
+            List<UsageDailyWeeklyQuotaRecord> list = map.Values.ToList();
+            list.Sort(delegate(UsageDailyWeeklyQuotaRecord a, UsageDailyWeeklyQuotaRecord b)
+            {
+                int cmp = string.Compare(a.dateKey, b.dateKey, StringComparison.Ordinal);
+                return cmp != 0 ? cmp : string.Compare(a.seriesKey, b.seriesKey, StringComparison.Ordinal);
+            });
+            return list;
+        }
+
+        private sealed class WeeklyHistoryCandidate
+        {
+            public UsageQuotaHistoryPoint Point;
+            public string AppId;
+            public string DateKey;
+            public string SeriesKey;
+            public string SeriesTitle;
+            public string GroupLabel;
+        }
+
+        private static List<UsageDailyWeeklyQuotaRecord> BackfillDailyWeeklyRecords(
+            List<UsageQuotaHistoryPoint> history,
+            List<UsageRequestRecord> requests,
+            List<UsagePriceRule> activeRules,
+            Dictionary<string, string> plans,
+            List<UsageDailyWeeklyQuotaRecord> existingPersisted,
+            long logHorizonStartMs)
+        {
+            List<UsageDailyWeeklyQuotaRecord> result = new List<UsageDailyWeeklyQuotaRecord>();
+            if (history == null || history.Count == 0 || requests == null || requests.Count == 0) return result;
+
+            HashSet<string> liveIds = new HashSet<string>(StringComparer.Ordinal);
+            if (existingPersisted != null)
+            {
+                for (int i = 0; i < existingPersisted.Count; i++)
+                {
+                    UsageDailyWeeklyQuotaRecord r = existingPersisted[i];
+                    if (r != null && string.Equals(r.sampleSource, "live", StringComparison.Ordinal))
+                    {
+                        liveIds.Add(r.RecordId);
+                    }
+                }
+            }
+
+            Dictionary<string, List<UsageRequestRecord>> reqsByApp = new Dictionary<string, List<UsageRequestRecord>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < requests.Count; i++)
+            {
+                UsageRequestRecord r = requests[i];
+                List<UsageRequestRecord> bucket;
+                if (!reqsByApp.TryGetValue(r.AppId, out bucket))
+                {
+                    bucket = new List<UsageRequestRecord>();
+                    reqsByApp[r.AppId] = bucket;
+                }
+                bucket.Add(r);
+            }
+
+            Dictionary<string, List<WeeklyHistoryCandidate>> grouped = new Dictionary<string, List<WeeklyHistoryCandidate>>(StringComparer.Ordinal);
+            for (int i = 0; i < history.Count; i++)
+            {
+                UsageQuotaHistoryPoint pt = history[i];
+                if (pt == null || string.IsNullOrEmpty(pt.appID) || !reqsByApp.ContainsKey(pt.appID)) continue;
+                long durMs = InferWindowDurationMs(pt.windowLabel, pt.windowID);
+                if (!IsWeeklyDurationMs(durMs)) continue;
+                if (!pt.resetsAtMs.HasValue || pt.resetsAtMs.Value <= pt.timestampMs) continue;
+                double remPct = pt.EffectiveRemainingPercent;
+                double usedPct = Math.Max(0.0, Math.Min(100.0, 100.0 - remPct));
+                if (usedPct < 1.0) continue;
+
+                string group = string.Equals(pt.appID, "antigravity", StringComparison.OrdinalIgnoreCase) ? InferAntigravityGroup(pt.windowLabel) : null;
+                string sKey, sTitle;
+                ResolveWeeklySeriesKeyAndTitle(pt.appID, group, out sKey, out sTitle);
+                string dKey = FormatLocalDayKeyFromMs(pt.timestampMs);
+                string recId = dKey + "::" + sKey;
+                if (liveIds.Contains(recId)) continue;
+
+                List<WeeklyHistoryCandidate> list;
+                if (!grouped.TryGetValue(recId, out list))
+                {
+                    list = new List<WeeklyHistoryCandidate>();
+                    grouped[recId] = list;
+                }
+                list.Add(new WeeklyHistoryCandidate
+                {
+                    Point = pt,
+                    AppId = pt.appID,
+                    DateKey = dKey,
+                    SeriesKey = sKey,
+                    SeriesTitle = sTitle,
+                    GroupLabel = group
+                });
+            }
+
+            foreach (KeyValuePair<string, List<WeeklyHistoryCandidate>> pair in grouped)
+            {
+                List<WeeklyHistoryCandidate> items = pair.Value;
+                items.Sort(delegate(WeeklyHistoryCandidate a, WeeklyHistoryCandidate b) { return a.Point.timestampMs.CompareTo(b.Point.timestampMs); });
+                List<long> cycleOrder = new List<long>();
+                Dictionary<long, List<WeeklyHistoryCandidate>> byCycle = new Dictionary<long, List<WeeklyHistoryCandidate>>();
+                for (int i = 0; i < items.Count; i++)
+                {
+                    long bucket = (items[i].Point.resetsAtMs.HasValue ? items[i].Point.resetsAtMs.Value : 0L) / 3600000L;
+                    List<WeeklyHistoryCandidate> cList;
+                    if (!byCycle.TryGetValue(bucket, out cList))
+                    {
+                        cycleOrder.Add(bucket);
+                        cList = new List<WeeklyHistoryCandidate>();
+                        byCycle[bucket] = cList;
+                    }
+                    cList.Add(items[i]);
+                }
+                WeeklyHistoryCandidate picked = null;
+                for (int i = cycleOrder.Count - 1; i >= 0; i--)
+                {
+                    List<WeeklyHistoryCandidate> cList = byCycle[cycleOrder[i]];
+                    WeeklyHistoryCandidate last = cList[cList.Count - 1];
+                    if ((100.0 - last.Point.EffectiveRemainingPercent) >= 5.0)
+                    {
+                        picked = last;
+                        break;
+                    }
+                }
+                if (picked == null) picked = items[items.Count - 1];
+                if (!picked.Point.resetsAtMs.HasValue) continue;
+
+                long resetsMs = picked.Point.resetsAtMs.Value;
+                long windowStartMs = resetsMs - 7L * 86400L * 1000L;
+                if (windowStartMs < logHorizonStartMs) continue;
+
+                double remPct = picked.Point.EffectiveRemainingPercent;
+                double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
+                if (usedFrac < 0.01) continue;
+
+                long wTokens = 0;
+                double wCost = 0;
+                int wCount = 0;
+                bool hasFallback = false;
+                List<UsageRequestRecord> appReqs = reqsByApp[picked.AppId];
+                for (int k = 0; k < appReqs.Count; k++)
+                {
+                    UsageRequestRecord r = appReqs[k];
+                    if (r.TimestampMs < windowStartMs || r.TimestampMs > picked.Point.timestampMs + 60000L) continue;
+                    if (!MatchesModelGroup(r.ModelName, picked.GroupLabel)) continue;
+                    wTokens += r.TotalTokens;
+                    wCost += UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
+                    wCount++;
+                    if (!hasFallback && !UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                    {
+                        hasFallback = true;
+                    }
+                }
+                if (wCount < 3 || wTokens <= 0 || wCost <= 0) continue;
+                double fullTok = (double)wTokens / usedFrac;
+                double fullUsd = wCost / usedFrac;
+                if (double.IsNaN(fullTok) || double.IsInfinity(fullTok) || fullTok <= 0 || double.IsNaN(fullUsd) || double.IsInfinity(fullUsd) || fullUsd <= 0) continue;
+
+                string plan = null;
+                if (plans != null) plans.TryGetValue(picked.AppId, out plan);
+                result.Add(new UsageDailyWeeklyQuotaRecord
+                {
+                    dateKey = picked.DateKey,
+                    appID = picked.AppId,
+                    seriesKey = picked.SeriesKey,
+                    windowLabel = string.IsNullOrEmpty(picked.GroupLabel) ? "周限额" : (picked.SeriesTitle + " · 周限额"),
+                    modelGroupLabel = picked.GroupLabel,
+                    estimatedFullTokens = (long)Math.Round(fullTok),
+                    estimatedFullCostUSD = Math.Round(fullUsd, 4),
+                    usedTokens = wTokens,
+                    usedCostUSD = Math.Round(wCost, 4),
+                    usedPercent = Math.Round(usedFrac * 100.0, 1),
+                    remainingPercent = Math.Round(remPct, 1),
+                    requestCount = wCount,
+                    resetsAtMs = resetsMs,
+                    planLabel = plan,
+                    hasFallbackPricing = hasFallback,
+                    sampleSource = "backfill",
+                    recordedAtMs = picked.Point.timestampMs
+                });
+            }
+            return result;
+        }
+
+        private static double? MedianDouble(List<double> values)
+        {
+            if (values == null || values.Count == 0) return null;
+            List<double> sorted = new List<double>(values);
+            sorted.Sort();
+            int mid = sorted.Count / 2;
+            if (sorted.Count % 2 == 1) return sorted[mid];
+            return (sorted[mid - 1] + sorted[mid]) / 2.0;
+        }
+
+        private static double? PercentChange(double current, double? reference)
+        {
+            if (!reference.HasValue || reference.Value <= 0.0001) return null;
+            double pct = ((current - reference.Value) / reference.Value) * 100.0;
+            if (double.IsNaN(pct) || double.IsInfinity(pct)) return null;
+            return Math.Round(pct, 1);
+        }
+
+        internal static object[] BuildWeeklyQuotaSeriesDtos(List<UsageDailyWeeklyQuotaRecord> allRecords, string appId)
+        {
+            if (allRecords == null || allRecords.Count == 0 || string.IsNullOrEmpty(appId)) return new object[0];
+            Dictionary<string, List<UsageDailyWeeklyQuotaRecord>> bySeries = new Dictionary<string, List<UsageDailyWeeklyQuotaRecord>>(StringComparer.Ordinal);
+            for (int i = 0; i < allRecords.Count; i++)
+            {
+                UsageDailyWeeklyQuotaRecord r = allRecords[i];
+                if (r == null || !string.Equals(r.appID, appId, StringComparison.OrdinalIgnoreCase)) continue;
+                List<UsageDailyWeeklyQuotaRecord> list;
+                if (!bySeries.TryGetValue(r.seriesKey, out list))
+                {
+                    list = new List<UsageDailyWeeklyQuotaRecord>();
+                    bySeries[r.seriesKey] = list;
+                }
+                list.Add(r);
+            }
+            List<string> keys = bySeries.Keys.ToList();
+            keys.Sort(StringComparer.Ordinal);
+            List<object> seriesDtos = new List<object>();
+
+            for (int s = 0; s < keys.Count; s++)
+            {
+                string key = keys[s];
+                List<UsageDailyWeeklyQuotaRecord> sorted = bySeries[key];
+                sorted.Sort(delegate(UsageDailyWeeklyQuotaRecord a, UsageDailyWeeklyQuotaRecord b) { return string.Compare(a.dateKey, b.dateKey, StringComparison.Ordinal); });
+                if (sorted.Count == 0) continue;
+                UsageDailyWeeklyQuotaRecord latest = sorted[sorted.Count - 1];
+                List<UsageDailyWeeklyQuotaRecord> prior = sorted.Take(sorted.Count - 1).ToList();
+                List<UsageDailyWeeklyQuotaRecord> reliablePrior = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x) { return !x.IsLowConfidence; }).ToList();
+                List<UsageDailyWeeklyQuotaRecord> poolSrc = reliablePrior.Count > 0 ? reliablePrior : prior;
+                List<UsageDailyWeeklyQuotaRecord> pool = poolSrc.Skip(Math.Max(0, poolSrc.Count - 14)).ToList();
+
+                double? baseCost = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return x.estimatedFullCostUSD; }).ToList());
+                double? baseTokD = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return (double)x.estimatedFullTokens; }).ToList());
+                long? baseTok = baseTokD.HasValue ? (long?)((long)Math.Round(baseTokD.Value)) : null;
+
+                UsageDailyWeeklyQuotaRecord prevCycleRec = null;
+                if (latest.resetsAtMs.HasValue)
+                {
+                    List<UsageDailyWeeklyQuotaRecord> earlier = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x)
+                    {
+                        return x.resetsAtMs.HasValue && Math.Abs(latest.resetsAtMs.Value - x.resetsAtMs.Value) > 24L * 3600L * 1000L;
+                    }).ToList();
+                    if (earlier.Count > 0)
+                    {
+                        long prevReset = earlier[earlier.Count - 1].resetsAtMs.Value;
+                        for (int i = 0; i < earlier.Count; i++)
+                        {
+                            UsageDailyWeeklyQuotaRecord cand = earlier[i];
+                            if (Math.Abs(cand.resetsAtMs.Value - prevReset) > 24L * 3600L * 1000L) continue;
+                            if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent + 0.5 ||
+                                (Math.Abs(cand.usedPercent - prevCycleRec.usedPercent) <= 0.5 && cand.recordedAtMs > prevCycleRec.recordedAtMs))
+                            {
+                                prevCycleRec = cand;
+                            }
+                        }
+                    }
+                }
+
+                List<object> ptDtos = new List<object>();
+                double? lastPrevCostDelta = null;
+                double? lastPrevTokDelta = null;
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    UsageDailyWeeklyQuotaRecord rec = sorted[i];
+                    UsageDailyWeeklyQuotaRecord prev = i > 0 ? sorted[i - 1] : null;
+                    bool isNewCycle = prev != null && prev.resetsAtMs.HasValue && rec.resetsAtMs.HasValue &&
+                        Math.Abs(rec.resetsAtMs.Value - prev.resetsAtMs.Value) > 24L * 3600L * 1000L;
+                    double? dPrevCost = PercentChange(rec.estimatedFullCostUSD, prev != null ? (double?)prev.estimatedFullCostUSD : null);
+                    double? dBaseCost = PercentChange(rec.estimatedFullCostUSD, baseCost);
+                    double? dPrevTok = PercentChange((double)rec.estimatedFullTokens, prev != null ? (double?)((double)prev.estimatedFullTokens) : null);
+                    double? dBaseTok = PercentChange((double)rec.estimatedFullTokens, baseTokD);
+                    if (i == sorted.Count - 1)
+                    {
+                        lastPrevCostDelta = dPrevCost;
+                        lastPrevTokDelta = dPrevTok;
+                    }
+                    ptDtos.Add(new
+                    {
+                        dateKey = rec.dateKey,
+                        dateLabel = rec.DateLabel,
+                        estimatedFullTokens = rec.estimatedFullTokens,
+                        estimatedFullCostUSD = Math.Round(rec.estimatedFullCostUSD, 4),
+                        usedTokens = rec.usedTokens,
+                        usedCostUSD = Math.Round(rec.usedCostUSD, 4),
+                        usedPercent = rec.usedPercent,
+                        remainingPercent = rec.remainingPercent,
+                        requestCount = rec.requestCount,
+                        resetsAtMs = rec.resetsAtMs,
+                        planLabel = rec.planLabel,
+                        hasFallbackPricing = rec.hasFallbackPricing,
+                        isLowConfidence = rec.IsLowConfidence,
+                        sampleSource = rec.sampleSource,
+                        isNewCycle = isNewCycle,
+                        deltaVsPreviousCostPct = dPrevCost,
+                        deltaVsBaselineCostPct = dBaseCost,
+                        deltaVsPreviousTokensPct = dPrevTok,
+                        deltaVsBaselineTokensPct = dBaseTok
+                    });
+                }
+
+                double? vsBaseCost = PercentChange(latest.estimatedFullCostUSD, baseCost);
+                double? vsPrevCycleCost = PercentChange(latest.estimatedFullCostUSD, prevCycleRec != null ? (double?)prevCycleRec.estimatedFullCostUSD : null);
+                double? vsBaseTok = PercentChange((double)latest.estimatedFullTokens, baseTokD);
+                double? vsPrevCycleTok = PercentChange((double)latest.estimatedFullTokens, prevCycleRec != null ? (double?)((double)prevCycleRec.estimatedFullTokens) : null);
+
+                string status;
+                if (sorted.Count < 2) status = "collecting";
+                else if (latest.IsLowConfidence) status = "lowConfidence";
+                else if (vsBaseCost.HasValue && vsBaseCost.Value <= -15.0) status = "cut";
+                else if (vsBaseCost.HasValue && vsBaseCost.Value >= 15.0) status = "raised";
+                else status = "stable";
+
+                string resolvedKey, resolvedTitle;
+                ResolveWeeklySeriesKeyAndTitle(appId, latest.modelGroupLabel, out resolvedKey, out resolvedTitle);
+                seriesDtos.Add(new
+                {
+                    id = key,
+                    appId = appId,
+                    title = resolvedTitle,
+                    modelGroupLabel = latest.modelGroupLabel,
+                    status = status,
+                    baselineCostUSD = baseCost.HasValue ? (double?)Math.Round(baseCost.Value, 4) : null,
+                    baselineTokens = baseTok,
+                    latestCostUSD = Math.Round(latest.estimatedFullCostUSD, 4),
+                    latestTokens = latest.estimatedFullTokens,
+                    vsPreviousDayCostPct = lastPrevCostDelta,
+                    vsBaselineCostPct = vsBaseCost,
+                    vsPreviousCycleCostPct = vsPrevCycleCost,
+                    vsPreviousDayTokensPct = lastPrevTokDelta,
+                    vsBaselineTokensPct = vsBaseTok,
+                    vsPreviousCycleTokensPct = vsPrevCycleTok,
+                    points = ptDtos.ToArray()
+                });
+            }
+            return seriesDtos.ToArray();
+        }
+
         internal static void RunSelfTest()
         {
             // 1. 验证 Codex 成对 token_usage_record + token_count 去重
@@ -2647,6 +3282,19 @@ namespace CodexQuotaOverlay
             if (claudeParsed.Requests.Count != 1 || claudeParsed.Requests[0].OutputTokens != 400)
             {
                 throw new Exception("UsageBillingEngine Claude 去重自测失败");
+            }
+
+            // 4. 验证每日预估周额度合并与削减检测
+            List<UsageDailyWeeklyQuotaRecord> dailySample = new List<UsageDailyWeeklyQuotaRecord>
+            {
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-20", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 400000000, estimatedFullCostUSD = 800, usedTokens = 120000000, usedCostUSD = 240, usedPercent = 30, remainingPercent = 70, requestCount = 80, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797800000000L },
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-21", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 410000000, estimatedFullCostUSD = 820, usedTokens = 205000000, usedCostUSD = 410, usedPercent = 50, remainingPercent = 50, requestCount = 120, resetsAtMs = 1798000000000L, sampleSource = "live", recordedAtMs = 1797886400000L },
+                new UsageDailyWeeklyQuotaRecord { dateKey = "2026-12-27", appID = "codex", seriesKey = "codex::weekly", windowLabel = "周限额", estimatedFullTokens = 260000000, estimatedFullCostUSD = 520, usedTokens = 78000000, usedCostUSD = 156, usedPercent = 30, remainingPercent = 70, requestCount = 60, resetsAtMs = 1798604800000L, sampleSource = "live", recordedAtMs = 1798400000000L }
+            };
+            object[] seriesOut = BuildWeeklyQuotaSeriesDtos(dailySample, "codex");
+            if (seriesOut.Length != 1)
+            {
+                throw new Exception("UsageBillingEngine 每日预估周额度序列构建失败");
             }
         }
     }

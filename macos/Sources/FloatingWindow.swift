@@ -334,6 +334,11 @@ private struct PulseDesktopDockView: View {
     }
 
     var body: some View {
+        let railScale = FloatingPlacement.clampRailScale(model.floatingRailScale)
+        let scaledW = CGFloat(FloatingPlacement.scaledCanvasWidth(scale: railScale))
+        let scaledH = CGFloat(FloatingPlacement.scaledCanvasHeight(logicalHeight: Double(dock.canvasHeight), scale: railScale))
+        let scaleAnchor: UnitPoint = (dock.side == .right) ? .topTrailing : .topLeading
+        let frameAlign: Alignment = (dock.side == .right) ? .topTrailing : .topLeading
         ZStack(alignment: .topLeading) {
             Color.clear
             if dock.mode == .docked {
@@ -361,6 +366,8 @@ private struct PulseDesktopDockView: View {
         .frame(width: CGFloat(FloatingPlacement.canvasWidth),
                height: dock.canvasHeight,
                alignment: .topLeading)
+        .scaleEffect(CGFloat(railScale), anchor: scaleAnchor)
+        .frame(width: scaledW, height: scaledH, alignment: frameAlign)
     }
 
     private var dockedSliverView: some View {
@@ -836,6 +843,63 @@ private struct PulseDesktopDockView: View {
                                     .labelsHidden()
                                     .toggleStyle(.checkbox)
                                     .tint(theme.green)
+                                }
+
+                                HStack {
+                                    Text("浮窗大小")
+                                        .font(.system(size: 12, design: .rounded))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    let scaleVal = FloatingPlacement.clampRailScale(model.floatingRailScale)
+                                    let scalePct = FloatingPlacement.railScalePercent(scaleVal)
+                                    HStack(spacing: 0) {
+                                        Button {
+                                            model.adjustFloatingRailScale(by: -FloatingPlacement.railScaleStep)
+                                        } label: {
+                                            Text("−")
+                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(scaleVal > FloatingPlacement.minRailScale + 0.001 ? theme.ink : theme.muted.opacity(0.35))
+                                                .frame(width: 22, height: 20)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(scaleVal <= FloatingPlacement.minRailScale + 0.001)
+                                        .help("缩小浮窗（最小 75%）")
+
+                                        Button {
+                                            model.resetFloatingRailScale()
+                                        } label: {
+                                            Text(verbatim: "\(scalePct)%")
+                                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                                .monospacedDigit()
+                                                .foregroundStyle(theme.ink)
+                                                .frame(minWidth: 36, minHeight: 20)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("点击恢复默认大小（100%）")
+
+                                        Button {
+                                            model.adjustFloatingRailScale(by: FloatingPlacement.railScaleStep)
+                                        } label: {
+                                            Text("+")
+                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(scaleVal < FloatingPlacement.maxRailScale - 0.001 ? theme.ink : theme.muted.opacity(0.35))
+                                                .frame(width: 22, height: 20)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(scaleVal >= FloatingPlacement.maxRailScale - 0.001)
+                                        .help("放大浮窗（最大 150%）")
+                                    }
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(theme.subtleFill)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .stroke(theme.subtleStroke, lineWidth: 1)
+                                            )
+                                    )
                                 }
 
                                 HStack {
@@ -1420,6 +1484,8 @@ private struct PulseDesktopDockView: View {
 private final class NonActivatingPulsePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    // 侧轨屏内保护由 FloatingPlacement 显式管理；允许透明预留画布超出屏幕/菜单栏边界，避免 setFrame 与 setFrameOrigin 产生位置跳动。
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
@@ -1430,6 +1496,7 @@ private final class PulseCanvasHostView: NSView {
     weak var bubbleAnchorView: NSView?
     var railHitRectProvider: (() -> CGRect)?
     var panelHitRectProvider: (() -> CGRect?)?
+    var railScaleProvider: (() -> Double)?
     var onHoverRailChanged: ((Bool, NSPoint?) -> Void)?
     var onHoverPanelActive: (() -> Void)?
     var onRailClick: ((Double, Double) -> Void)?
@@ -1517,8 +1584,9 @@ private final class PulseCanvasHostView: NSView {
             super.mouseDown(with: event)
             return
         }
-        let clickXFromLeft = Double(local.x - rail.minX)
-        let clickYFromTop = Double(rail.maxY - local.y)
+        let scale = max(railScaleProvider?() ?? 1.0, 0.1)
+        let clickXFromLeft = Double(local.x - rail.minX) / scale
+        let clickYFromTop = Double(rail.maxY - local.y) / scale
         let startMouse = NSEvent.mouseLocation
         var allowReorder = (canReorderAtYProvider?(clickYFromTop) == true)
         let longPressDeadline = Date().addingTimeInterval(0.35)
@@ -1553,7 +1621,8 @@ private final class PulseCanvasHostView: NSView {
                     let winPt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
                     let pt = convert(winPt, from: nil)
                     if let curRail = railHitRectProvider?() {
-                        onReorderMove?(Double(curRail.maxY - pt.y))
+                        let curScale = max(railScaleProvider?() ?? 1.0, 0.1)
+                        onReorderMove?(Double(curRail.maxY - pt.y) / curScale)
                     }
                     continue
                 }
@@ -1578,7 +1647,8 @@ private final class PulseCanvasHostView: NSView {
                     let winPt = window.convertPoint(fromScreen: current)
                     let pt = convert(winPt, from: nil)
                     if let curRail = railHitRectProvider?() {
-                        onReorderMove?(Double(curRail.maxY - pt.y))
+                        let curScale = max(railScaleProvider?() ?? 1.0, 0.1)
+                        onReorderMove?(Double(curRail.maxY - pt.y) / curScale)
                     }
                 }
             case .leftMouseUp:
@@ -1630,8 +1700,10 @@ final class FloatingWindowController: NSObject {
     private var dragStartWasAttached = false
     private var dragStartSize = FloatingSize(width: FloatingPlacement.railWidth, height: FloatingPlacement.floatingRailHeight)
     private var lastSyncedRailHeight: Double = FloatingPlacement.floatingRailHeight
+    private var lastSyncedRailWidth: Double = FloatingPlacement.railWidth
     private var appliedRailStyle: FloatingRailStyle
     private var appliedAutoRetract: Bool
+    private var appliedRailScale: Double
     private var isDragging = false
     private var reorderEdgeEnteredAt: Date?
     private var reorderEdgeDirection: Int = 0
@@ -1644,6 +1716,7 @@ final class FloatingWindowController: NSObject {
     private static let railXKey = "pulseRailOriginX"
     private static let railYKey = "pulseRailOriginY"
     private static let railHeightKey = "pulseRailHeight"
+    private static let railWidthKey = "pulseRailWidth"
     private static let sideKey = "pulseDockSide"
     private static let attachedKey = "pulseDockAttached"
     private static let pinnedKey = "pulseDockPinned"
@@ -1653,6 +1726,7 @@ final class FloatingWindowController: NSObject {
         self.defaults = defaults
         self.appliedRailStyle = dashboard.floatingRailStyle
         self.appliedAutoRetract = dashboard.floatingDockAutoRetract
+        self.appliedRailScale = FloatingPlacement.clampRailScale(dashboard.floatingRailScale)
         super.init()
         if let rawSide = defaults.string(forKey: Self.sideKey), let savedSide = DockSide(rawValue: rawSide) {
             dockState.side = savedSide
@@ -1757,8 +1831,28 @@ final class FloatingWindowController: NSObject {
         }
     }
 
+    private func currentRailScale() -> Double {
+        FloatingPlacement.clampRailScale(dashboard.floatingRailScale)
+    }
+
+    private func currentScaledRailWidth() -> Double {
+        FloatingPlacement.railWidth * currentRailScale()
+    }
+
+    private func currentScaledSliverSize() -> FloatingSize {
+        FloatingPlacement.scaledRailSize(mode: .docked, attached: true, scale: currentRailScale())
+    }
+
     private func currentRailSize() -> FloatingSize {
-        FloatingPlacement.railSize(mode: dockState.mode, attached: dockState.attached, slots: currentRailSlots(), hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true)
+        FloatingPlacement.scaledRailSize(
+            mode: dockState.mode,
+            attached: dockState.attached,
+            slots: currentRailSlots(),
+            hasPager: currentHasPager(),
+            hasTopPin: hasTopNetworkPin,
+            hasPanelButton: true,
+            scale: currentRailScale()
+        )
     }
 
     private func currentMultiLayout() -> MultiAppRailLayout {
@@ -1828,6 +1922,7 @@ final class FloatingWindowController: NSObject {
             }
             railOrigin = nextOrigin
             lastSyncedRailHeight = newSize.height
+            lastSyncedRailWidth = newSize.width
             saveRailOrigin()
             syncWindowFrame()
         } else {
@@ -1838,20 +1933,62 @@ final class FloatingWindowController: NSObject {
     private func applyStyleAndRetractPolicyIfNeeded() {
         let targetStyle = dashboard.floatingRailStyle
         let targetAutoRetract = dashboard.floatingDockAutoRetract
+        let targetScale = currentRailScale()
         let styleChanged = (targetStyle != appliedRailStyle)
         let retractChanged = (targetAutoRetract != appliedAutoRetract)
-        guard styleChanged || retractChanged else { return }
+        let scaleChanged = abs(targetScale - appliedRailScale) > 0.001
+        guard styleChanged || retractChanged || scaleChanged else { return }
 
+        let oldScale = appliedRailScale
         appliedRailStyle = targetStyle
         appliedAutoRetract = targetAutoRetract
+        appliedRailScale = targetScale
 
         let screens = orderedVisibleFrames()
         let visible = screenContainingRail(screens) ?? screens.first
 
+        if scaleChanged && !styleChanged {
+            let oldSize = FloatingPlacement.scaledRailSize(
+                mode: dockState.mode,
+                attached: dockState.attached,
+                slots: currentRailSlots(),
+                hasPager: currentHasPager(),
+                hasTopPin: hasTopNetworkPin,
+                hasPanelButton: true,
+                scale: oldScale
+            )
+            let newSize = currentRailSize()
+            if let visible {
+                let centeredY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldSize.height, toHeight: newSize.height)
+                if dockState.attached {
+                    railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: centeredY, railSize: newSize, visibleFrame: visible)
+                } else {
+                    let centeredX = railOrigin.x + (oldSize.width - newSize.width) / 2.0
+                    let clampedY = min(max(centeredY, visible.minY), max(visible.minY, visible.maxY - newSize.height))
+                    railOrigin = FloatingPlacement.clampRailOrigin(
+                        FloatingPoint(x: centeredX, y: clampedY),
+                        railSize: newSize,
+                        visibleFrame: visible
+                    )
+                }
+            }
+            lastSyncedRailHeight = newSize.height
+            lastSyncedRailWidth = newSize.width
+            saveRailOrigin()
+        }
+
         if styleChanged {
             let wasDocked = (dockState.mode == .docked)
             let oldAttached = dockState.attached
-            let oldSize = currentRailSize()
+            let oldSize = FloatingPlacement.scaledRailSize(
+                mode: dockState.mode,
+                attached: oldAttached,
+                slots: currentRailSlots(),
+                hasPager: currentHasPager(),
+                hasTopPin: hasTopNetworkPin,
+                hasPanelButton: true,
+                scale: oldScale
+            )
             switch targetStyle {
             case .berth:
                 if let visible {
@@ -1869,19 +2006,21 @@ final class FloatingWindowController: NSObject {
                     if dockState.mode == .docked {
                         nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldSize.height, toHeight: newSize.height)
                     } else if wasDocked {
-                        nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight, toHeight: newSize.height)
+                        nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight * oldScale, toHeight: newSize.height)
                     } else {
                         nextY = FloatingPlacement.alignedOriginY(
                             fromOriginY: railOrigin.y,
                             fromHeight: oldSize.height,
                             fromAttached: oldAttached,
                             toHeight: newSize.height,
-                            toAttached: true
+                            toAttached: true,
+                            scale: targetScale
                         )
                     }
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: nextY, railSize: newSize, visibleFrame: visible)
                 }
                 lastSyncedRailHeight = newSize.height
+                lastSyncedRailWidth = newSize.width
             case .capsule:
                 dockState.attached = false
                 if dockState.mode == .docked {
@@ -1894,14 +2033,15 @@ final class FloatingWindowController: NSObject {
                         : railOrigin.x
                     let rawY: Double
                     if wasDocked {
-                        rawY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight, toHeight: newSize.height)
+                        rawY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight * oldScale, toHeight: newSize.height)
                     } else {
                         rawY = FloatingPlacement.alignedOriginY(
                             fromOriginY: railOrigin.y,
                             fromHeight: oldSize.height,
                             fromAttached: oldAttached,
                             toHeight: newSize.height,
-                            toAttached: false
+                            toAttached: false,
+                            scale: targetScale
                         )
                     }
                     let maxY = max(visible.minY, visible.maxY - newSize.height)
@@ -1913,6 +2053,7 @@ final class FloatingWindowController: NSObject {
                     )
                 }
                 lastSyncedRailHeight = newSize.height
+                lastSyncedRailWidth = newSize.width
             }
             saveDockFlags()
             saveRailOrigin()
@@ -1922,12 +2063,13 @@ final class FloatingWindowController: NSObject {
                 if dockState.mode == .compact && !dockState.pinned && !isDragging && !dockState.isHoveringRail {
                     let oldHeight = currentRailSize().height
                     dockState.mode = .docked
-                    let sliverSize = FloatingPlacement.railSize(mode: .docked, attached: true)
+                    let sliverSize = currentScaledSliverSize()
                     if let visible {
                         let nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldHeight, toHeight: sliverSize.height)
                         railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: nextY, railSize: sliverSize, visibleFrame: visible)
                     }
                     lastSyncedRailHeight = sliverSize.height
+                    lastSyncedRailWidth = sliverSize.width
                     saveDockFlags()
                     saveRailOrigin()
                 }
@@ -1935,10 +2077,11 @@ final class FloatingWindowController: NSObject {
                 dockState.mode = .compact
                 let berthSize = currentRailSize()
                 if let visible {
-                    let nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight, toHeight: berthSize.height)
+                    let nextY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: FloatingPlacement.sliverHeight * targetScale, toHeight: berthSize.height)
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: nextY, railSize: berthSize, visibleFrame: visible)
                 }
                 lastSyncedRailHeight = berthSize.height
+                lastSyncedRailWidth = berthSize.width
                 saveDockFlags()
                 saveRailOrigin()
             }
@@ -1977,6 +2120,7 @@ final class FloatingWindowController: NSObject {
         defaults.removeObject(forKey: Self.railXKey)
         defaults.removeObject(forKey: Self.railYKey)
         defaults.removeObject(forKey: Self.railHeightKey)
+        defaults.removeObject(forKey: Self.railWidthKey)
         let isBerth = dashboard.floatingRailStyle == .berth
         dockState.attached = isBerth
         dockState.side = .right
@@ -1990,9 +2134,10 @@ final class FloatingWindowController: NSObject {
                 let defaultY = screen.minY + max(24.0, (screen.height - size.height) * 0.42)
                 railOrigin = FloatingPlacement.attachedRailOrigin(side: .right, railY: defaultY, railSize: size, visibleFrame: screen)
             } else {
-                railOrigin = FloatingPlacement.defaultRailOrigin(visibleFrame: screen, railHeight: size.height)
+                railOrigin = FloatingPlacement.defaultRailOrigin(visibleFrame: screen, railHeight: size.height, railWidth: size.width)
             }
             lastSyncedRailHeight = size.height
+            lastSyncedRailWidth = size.width
             saveRailOrigin()
             syncWindowFrame()
         }
@@ -2006,18 +2151,19 @@ final class FloatingWindowController: NSObject {
         let screens = orderedVisibleFrames()
         let currentScreen = screenContainingRail(screens) ?? screens.first
         guard let visible = currentScreen else { return }
-        let oldHeight = currentRailSize().height
+        let oldSize = currentRailSize()
         let side = dockState.attached
             ? dockState.side
-            : FloatingPlacement.preferredSide(forRailOrigin: railOrigin, visibleFrame: visible)
+            : FloatingPlacement.preferredSide(forRailOrigin: railOrigin, railWidth: oldSize.width, visibleFrame: visible)
         dockState.side = side
         dockState.attached = true
         dockState.pinned = false
         dockState.mode = .docked
-        let sliverSize = FloatingPlacement.railSize(mode: .docked, attached: true)
-        let centeredY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldHeight, toHeight: sliverSize.height)
+        let sliverSize = currentScaledSliverSize()
+        let centeredY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldSize.height, toHeight: sliverSize.height)
         railOrigin = FloatingPlacement.attachedRailOrigin(side: side, railY: centeredY, railSize: sliverSize, visibleFrame: visible)
         lastSyncedRailHeight = sliverSize.height
+        lastSyncedRailWidth = sliverSize.width
         saveDockFlags()
         saveRailOrigin()
         syncWindowFrame()
@@ -2067,10 +2213,13 @@ final class FloatingWindowController: NSObject {
             onOpenTask: { _ in }, onPanelHeightChange: { _ in },
             onBubbleAnchorView: { _ in }
         )
+        let railScale = FloatingPlacement.clampRailScale(model.floatingRailScale)
+        let scaledW = FloatingPlacement.scaledCanvasWidth(scale: railScale)
+        let scaledH = FloatingPlacement.scaledCanvasHeight(logicalHeight: canvasH, scale: railScale)
         let renderer = ImageRenderer(content: view)
         renderer.proposedSize = ProposedViewSize(
-            width: CGFloat(FloatingPlacement.canvasWidth),
-            height: CGFloat(canvasH)
+            width: CGFloat(scaledW),
+            height: CGFloat(scaledH)
         )
         renderer.scale = 2
         guard let image = renderer.cgImage else { return nil }
@@ -2083,6 +2232,9 @@ final class FloatingWindowController: NSObject {
                                     expandedSpeedDetails: Bool = false,
                                     expandedFloatingSettings: Bool = false) -> NSBitmapImageRep? {
         let canvasH = previewCanvasHeight(for: model, mode: mode, attached: attached, selectedApp: selectedApp, selectedNetwork: selectedNetwork)
+        let railScale = FloatingPlacement.clampRailScale(model.floatingRailScale)
+        let scaledW = FloatingPlacement.scaledCanvasWidth(scale: railScale)
+        let scaledH = FloatingPlacement.scaledCanvasHeight(logicalHeight: canvasH, scale: railScale)
         let state = PulseDockState()
         state.mode = mode
         state.attached = attached
@@ -2098,7 +2250,7 @@ final class FloatingWindowController: NSObject {
             onOpenTask: { _ in }, onPanelHeightChange: { _ in },
             onBubbleAnchorView: { _ in }
         )
-        let rect = NSRect(x: 0, y: 0, width: FloatingPlacement.canvasWidth, height: canvasH)
+        let rect = NSRect(x: 0, y: 0, width: scaledW, height: scaledH)
         let host = FirstMouseHostingView(rootView: view)
         host.frame = rect
         let win = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -2119,7 +2271,11 @@ final class FloatingWindowController: NSObject {
 
     private func ensurePanel() {
         if panel != nil { return }
-        let canvasSize = NSSize(width: FloatingPlacement.canvasWidth, height: FloatingPlacement.canvasHeight)
+        let s = currentRailScale()
+        let canvasSize = NSSize(
+            width: FloatingPlacement.scaledCanvasWidth(scale: s),
+            height: FloatingPlacement.scaledCanvasHeight(logicalHeight: FloatingPlacement.canvasHeight, scale: s)
+        )
         let window = NonActivatingPulsePanel(
             contentRect: NSRect(origin: .zero, size: canvasSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -2179,6 +2335,9 @@ final class FloatingWindowController: NSObject {
             guard let self, self.dockState.mode == .expanded else { return nil }
             return self.currentPanelHitRectInCanvas()
         }
+        host.railScaleProvider = { [weak self] in
+            self?.currentRailScale() ?? 1.0
+        }
         host.onHoverRailChanged = { [weak self] hovering, localPoint in
             self?.handleHoverRail(hovering, localPoint: localPoint)
         }
@@ -2214,25 +2373,37 @@ final class FloatingWindowController: NSObject {
     }
 
     private func currentPanelHitRectInCanvas() -> CGRect {
-        if let live = canvasHost?.liveBubbleRectInCanvas() {
+        let s = currentRailScale()
+        if abs(s - 1.0) <= 0.001, let live = canvasHost?.liveBubbleRectInCanvas() {
             return live
         }
+        let scaledW = FloatingPlacement.scaledCanvasWidth(scale: s)
+        let scaledH = FloatingPlacement.scaledCanvasHeight(logicalHeight: Double(dockState.canvasHeight), scale: s)
         return FloatingPlacement.panelFrameInCanvas(
             panelHeight: Double(dockState.measuredPanelHeight),
             panelTopOffset: currentPanelTopOffset(),
             side: dockState.side,
-            canvasHeight: Double(dockState.canvasHeight)
+            canvasWidth: scaledW,
+            canvasHeight: scaledH,
+            scale: s
         ).cgRect
     }
 
     private func currentRailHitRectInCanvas() -> CGRect {
+        let s = currentRailScale()
         let size = currentRailSize()
-        let canvasH = Double(dockState.canvasHeight)
-        var rect = FloatingPlacement.railFrameInCanvas(railSize: size, side: dockState.side, canvasHeight: canvasH).cgRect
+        let scaledW = FloatingPlacement.scaledCanvasWidth(scale: s)
+        let scaledH = FloatingPlacement.scaledCanvasHeight(logicalHeight: Double(dockState.canvasHeight), scale: s)
+        var rect = FloatingPlacement.railFrameInCanvas(
+            railSize: size,
+            side: dockState.side,
+            canvasWidth: scaledW,
+            canvasHeight: scaledH
+        ).cgRect
         if dockState.mode == .docked {
             let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true).railHeight
-            let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
-            rect.origin.y = CGFloat(canvasH - topOffset - FloatingPlacement.sliverHeight)
+            let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0) * s
+            rect.origin.y = CGFloat(scaledH - topOffset - FloatingPlacement.sliverHeight * s)
         }
         return rect
     }
@@ -2274,7 +2445,7 @@ final class FloatingWindowController: NSObject {
             cancelLeaveGrace()
             let railRect = currentRailHitRectInCanvas()
             if let localPoint, dockState.mode != .docked {
-                let yFromTop = Double(railRect.maxY - localPoint.y)
+                let yFromTop = Double(railRect.maxY - localPoint.y) / currentRailScale()
                 if isBottomPanelButtonRegion(yFromTop: yFromTop) {
                     if !dockState.isHoveringPanelButton { dockState.isHoveringPanelButton = true }
                     cancelPendingAppSwitch()
@@ -2378,11 +2549,12 @@ final class FloatingWindowController: NSObject {
 
     private func expandTemporarily() {
         dashboard.checkSettings()
+        let s = currentRailScale()
         if dockState.mode == .docked {
             let screens = orderedVisibleFrames()
             if let visible = screenContainingRail(screens) ?? screens.first {
-                let berthSize = FloatingPlacement.railSize(mode: .expanded, attached: true, slots: currentRailSlots(), hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true)
-                let centerDelta = max(0.0, (berthSize.height - FloatingPlacement.sliverHeight) / 2.0)
+                let berthSize = FloatingPlacement.scaledRailSize(mode: .expanded, attached: true, slots: currentRailSlots(), hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true, scale: s)
+                let centerDelta = max(0.0, (berthSize.height - FloatingPlacement.sliverHeight * s) / 2.0)
                 railOrigin = FloatingPlacement.attachedRailOrigin(
                     side: dockState.side,
                     railY: railOrigin.y - centerDelta,
@@ -2390,6 +2562,7 @@ final class FloatingWindowController: NSObject {
                     visibleFrame: visible
                 )
                 lastSyncedRailHeight = berthSize.height
+                lastSyncedRailWidth = berthSize.width
             }
         }
         dockState.mode = .expanded
@@ -2399,6 +2572,7 @@ final class FloatingWindowController: NSObject {
 
     private func collapsePanel() {
         cancelLeaveGrace()
+        let s = currentRailScale()
         let wasExpandedAttached = (dockState.mode == .expanded && dockState.attached)
         let oldHeight = currentRailSize().height
         let shouldRetractToSliver = dockState.attached && dashboard.floatingDockAutoRetract
@@ -2407,8 +2581,8 @@ final class FloatingWindowController: NSObject {
         if wasExpandedAttached && shouldRetractToSliver {
             let screens = orderedVisibleFrames()
             if let visible = screenContainingRail(screens) ?? screens.first {
-                let sliverSize = FloatingPlacement.railSize(mode: .docked, attached: true)
-                let centerDelta = max(0.0, (oldHeight - FloatingPlacement.sliverHeight) / 2.0)
+                let sliverSize = currentScaledSliverSize()
+                let centerDelta = max(0.0, (oldHeight - FloatingPlacement.sliverHeight * s) / 2.0)
                 railOrigin = FloatingPlacement.attachedRailOrigin(
                     side: dockState.side,
                     railY: railOrigin.y + centerDelta,
@@ -2416,6 +2590,7 @@ final class FloatingWindowController: NSObject {
                     visibleFrame: visible
                 )
                 lastSyncedRailHeight = sliverSize.height
+                lastSyncedRailWidth = sliverSize.width
             }
         }
         saveDockFlags()
@@ -2469,6 +2644,7 @@ final class FloatingWindowController: NSObject {
             let oldTop = railOrigin.y + lastSyncedRailHeight
             railOrigin = FloatingPoint(x: railOrigin.x, y: oldTop - newSize.height)
             lastSyncedRailHeight = newSize.height
+            lastSyncedRailWidth = newSize.width
         }
         syncWindowFrame()
     }
@@ -2580,12 +2756,13 @@ final class FloatingWindowController: NSObject {
         isDragging = true
         cancelLeaveGrace()
         stopExpansionMonitors()
-        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, slots: currentRailSlots(), hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true)
+        let s = currentRailScale()
+        let floatingSize = FloatingPlacement.scaledRailSize(mode: .compact, attached: false, slots: currentRailSlots(), hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true, scale: s)
         if dockState.mode == .docked {
             let oldSize = currentRailSize()
             let deltaY = (oldSize.height - floatingSize.height) / 2.0
             let newX: Double = (dockState.side == .right)
-                ? (railOrigin.x + oldSize.width - FloatingPlacement.railWidth)
+                ? (railOrigin.x + oldSize.width - floatingSize.width)
                 : railOrigin.x
             railOrigin = FloatingPoint(x: newX, y: railOrigin.y + deltaY)
             dockState.attached = false
@@ -2593,12 +2770,14 @@ final class FloatingWindowController: NSObject {
             dragStartWasAttached = false
             dragStartSize = floatingSize
             lastSyncedRailHeight = floatingSize.height
+            lastSyncedRailWidth = floatingSize.width
         } else if dashboard.floatingRailStyle == .berth {
             if !dockState.pinned { dockState.mode = .compact }
             let size = currentRailSize()
             dragStartWasAttached = dockState.attached
             dragStartSize = size
             lastSyncedRailHeight = size.height
+            lastSyncedRailWidth = size.width
         } else {
             if dockState.attached {
                 let oldSize = currentRailSize()
@@ -2607,10 +2786,11 @@ final class FloatingWindowController: NSObject {
                     fromHeight: oldSize.height,
                     fromAttached: true,
                     toHeight: floatingSize.height,
-                    toAttached: false
+                    toAttached: false,
+                    scale: s
                 )
                 let newX: Double = (dockState.side == .right)
-                    ? (railOrigin.x + oldSize.width - FloatingPlacement.railWidth)
+                    ? (railOrigin.x + oldSize.width - floatingSize.width)
                     : railOrigin.x
                 railOrigin = FloatingPoint(x: newX, y: newY)
                 dockState.attached = false
@@ -2619,21 +2799,24 @@ final class FloatingWindowController: NSObject {
             dragStartWasAttached = false
             dragStartSize = floatingSize
             lastSyncedRailHeight = floatingSize.height
+            lastSyncedRailWidth = floatingSize.width
         }
         dragStartRailOrigin = railOrigin
         syncWindowFrame()
     }
 
     private func handleDragMove(dx: Double, dy: Double) {
+        let s = currentRailScale()
         let slots = currentRailSlots()
         let hasPager = currentHasPager()
-        let floatingSize = FloatingPlacement.railSize(mode: .compact, attached: false, slots: slots, hasPager: hasPager, hasTopPin: hasTopNetworkPin, hasPanelButton: true)
+        let floatingSize = FloatingPlacement.scaledRailSize(mode: .compact, attached: false, slots: slots, hasPager: hasPager, hasTopPin: hasTopNetworkPin, hasPanelButton: true, scale: s)
         let baseFloatingY = FloatingPlacement.alignedOriginY(
             fromOriginY: dragStartRailOrigin.y,
             fromHeight: dragStartSize.height,
             fromAttached: dragStartWasAttached,
             toHeight: floatingSize.height,
-            toAttached: false
+            toAttached: false,
+            scale: s
         )
         let candidate = FloatingPoint(x: dragStartRailOrigin.x + dx, y: baseFloatingY + dy)
         let screens = orderedVisibleFrames()
@@ -2649,9 +2832,10 @@ final class FloatingWindowController: NSObject {
                candidate: candidate,
                currentAttached: dockState.attached,
                currentSide: dockState.side,
+               railWidth: floatingSize.width,
                visibleFrame: activeScreen
            ) {
-            let berthSize = FloatingPlacement.railSize(mode: .compact, attached: true, slots: slots, hasPager: hasPager, hasTopPin: hasTopNetworkPin, hasPanelButton: true)
+            let berthSize = FloatingPlacement.scaledRailSize(mode: .compact, attached: true, slots: slots, hasPager: hasPager, hasTopPin: hasTopNetworkPin, hasPanelButton: true, scale: s)
             let berthY: Double
             if dragStartWasAttached {
                 berthY = dragStartRailOrigin.y + dy
@@ -2661,7 +2845,8 @@ final class FloatingWindowController: NSObject {
                     fromHeight: floatingSize.height,
                     fromAttached: false,
                     toHeight: berthSize.height,
-                    toAttached: true
+                    toAttached: true,
+                    scale: s
                 )
             }
             if !dockState.attached {
@@ -2674,13 +2859,14 @@ final class FloatingWindowController: NSObject {
             }
             railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: berthY, railSize: berthSize, visibleFrame: activeScreen)
             lastSyncedRailHeight = berthSize.height
+            lastSyncedRailWidth = berthSize.width
         } else {
             if dockState.attached {
                 dockState.attached = false
                 shapeChanged = true
             }
             if let activeScreen {
-                let nextSide = FloatingPlacement.preferredSide(forRailOrigin: candidate, visibleFrame: activeScreen)
+                let nextSide = FloatingPlacement.preferredSide(forRailOrigin: candidate, railWidth: floatingSize.width, visibleFrame: activeScreen)
                 if dockState.side != nextSide {
                     dockState.side = nextSide
                     shapeChanged = true
@@ -2690,6 +2876,7 @@ final class FloatingWindowController: NSObject {
                 railOrigin = candidate
             }
             lastSyncedRailHeight = floatingSize.height
+            lastSyncedRailWidth = floatingSize.width
         }
         syncWindowFrame(forceAtomicLayout: shapeChanged, skipInputRegionRefresh: !shapeChanged)
     }
@@ -2697,16 +2884,19 @@ final class FloatingWindowController: NSObject {
     private func handleDragEnd(dx: Double, dy: Double) {
         handleDragMove(dx: dx, dy: dy)
         isDragging = false
+        let s = currentRailScale()
         let screens = orderedVisibleFrames()
         if let visible = screenContainingRail(screens) ?? screens.first {
+            let currentSize = currentRailSize()
             if let edge = FloatingPlacement.dragEndAttachSide(
                 style: dashboard.floatingRailStyle,
                 autoDock: dashboard.floatingAutoDock,
                 railOrigin: railOrigin,
+                railWidth: currentSize.width,
                 visibleFrame: visible
             ) {
                 let oldAttached = dockState.attached
-                let oldSize = currentRailSize()
+                let oldSize = currentSize
                 dockState.side = edge
                 dockState.attached = true
                 if dockState.pinned {
@@ -2717,16 +2907,19 @@ final class FloatingWindowController: NSObject {
                         fromHeight: oldSize.height,
                         fromAttached: oldAttached,
                         toHeight: berthSize.height,
-                        toAttached: true
+                        toAttached: true,
+                        scale: s
                     )
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: alignedY, railSize: berthSize, visibleFrame: visible)
                     lastSyncedRailHeight = berthSize.height
+                    lastSyncedRailWidth = berthSize.width
                 } else if dashboard.floatingDockAutoRetract {
                     dockState.mode = .docked
-                    let sliverSize = FloatingPlacement.railSize(mode: .docked, attached: true)
+                    let sliverSize = currentScaledSliverSize()
                     let centeredY = FloatingPlacement.centeredOriginY(fromOriginY: railOrigin.y, fromHeight: oldSize.height, toHeight: sliverSize.height)
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: centeredY, railSize: sliverSize, visibleFrame: visible)
                     lastSyncedRailHeight = sliverSize.height
+                    lastSyncedRailWidth = sliverSize.width
                 } else {
                     dockState.mode = .compact
                     let berthSize = currentRailSize()
@@ -2735,13 +2928,15 @@ final class FloatingWindowController: NSObject {
                         fromHeight: oldSize.height,
                         fromAttached: oldAttached,
                         toHeight: berthSize.height,
-                        toAttached: true
+                        toAttached: true,
+                        scale: s
                     )
                     railOrigin = FloatingPlacement.attachedRailOrigin(side: edge, railY: alignedY, railSize: berthSize, visibleFrame: visible)
                     lastSyncedRailHeight = berthSize.height
+                    lastSyncedRailWidth = berthSize.width
                 }
             } else {
-                dockState.side = FloatingPlacement.preferredSide(forRailOrigin: railOrigin, visibleFrame: visible)
+                dockState.side = FloatingPlacement.preferredSide(forRailOrigin: railOrigin, railWidth: currentSize.width, visibleFrame: visible)
                 dockState.attached = false
             }
         }
@@ -2850,40 +3045,55 @@ final class FloatingWindowController: NSObject {
 
     private func syncWindowFrame(forceAtomicLayout: Bool = false, skipInputRegionRefresh: Bool = false) {
         guard let panel else { return }
-        let canvasH = currentCanvasHeight()
-        let canvasChanged = abs(dockState.canvasHeight - CGFloat(canvasH)) > 0.5
+        let s = currentRailScale()
+        let logicalCanvasH = currentCanvasHeight()
+        let scaledW = FloatingPlacement.scaledCanvasWidth(scale: s)
+        let scaledH = FloatingPlacement.scaledCanvasHeight(logicalHeight: logicalCanvasH, scale: s)
+        let canvasChanged = abs(dockState.canvasHeight - CGFloat(logicalCanvasH)) > 0.5
         let targetOrigin: FloatingPoint
         if dockState.mode == .docked {
             let attachedHeight = FloatingPlacement.multiAppLayout(slots: currentRailSlots(), attached: true, hasPager: currentHasPager(), hasTopPin: hasTopNetworkPin, hasPanelButton: true).railHeight
-            let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0)
+            let topOffset = max(0.0, (attachedHeight - FloatingPlacement.sliverHeight) / 2.0) * s
+            let sliverHitW = FloatingPlacement.sliverHitWidth * s
+            let sliverH = FloatingPlacement.sliverHeight * s
             targetOrigin = FloatingPoint(
-                x: dockState.side == .right ? (railOrigin.x + FloatingPlacement.sliverHitWidth - FloatingPlacement.canvasWidth) : railOrigin.x,
-                y: railOrigin.y + FloatingPlacement.sliverHeight + topOffset - canvasH
+                x: dockState.side == .right ? (railOrigin.x + sliverHitW - scaledW) : railOrigin.x,
+                y: railOrigin.y + sliverH + topOffset - scaledH
             )
         } else {
             let size = currentRailSize()
             lastSyncedRailHeight = size.height
-            targetOrigin = FloatingPlacement.canvasOrigin(forRailOrigin: railOrigin, railSize: size, side: dockState.side, canvasHeight: canvasH)
+            lastSyncedRailWidth = size.width
+            targetOrigin = FloatingPlacement.canvasOrigin(
+                forRailOrigin: railOrigin,
+                railSize: size,
+                side: dockState.side,
+                canvasWidth: scaledW,
+                canvasHeight: scaledH
+            )
         }
-        let targetFrame = NSRect(origin: targetOrigin.cgPoint, size: NSSize(width: FloatingPlacement.canvasWidth, height: canvasH))
+        let alignedOrigin = CGPoint(x: targetOrigin.x.rounded(), y: targetOrigin.y.rounded())
+        let targetFrame = NSRect(origin: alignedOrigin, size: NSSize(width: scaledW, height: scaledH))
         let sizeChanged = abs(panel.frame.size.height - targetFrame.size.height) > 0.5
             || abs(panel.frame.size.width - targetFrame.size.width) > 0.5
+        let originChanged = abs(panel.frame.origin.x - alignedOrigin.x) > 0.5
+            || abs(panel.frame.origin.y - alignedOrigin.y) > 0.5
         if canvasChanged || sizeChanged || forceAtomicLayout {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if canvasChanged {
-                dockState.canvasHeight = CGFloat(canvasH)
+                dockState.canvasHeight = CGFloat(logicalCanvasH)
             }
             if sizeChanged {
                 panel.setFrame(targetFrame, display: false)
-            } else if panel.frame.origin != targetOrigin.cgPoint {
-                panel.setFrameOrigin(targetOrigin.cgPoint)
+            } else if originChanged {
+                panel.setFrameOrigin(alignedOrigin)
             }
             hostingView?.layoutSubtreeIfNeeded()
             panel.displayIfNeeded()
             CATransaction.commit()
-        } else if panel.frame.origin != targetOrigin.cgPoint {
-            panel.setFrameOrigin(targetOrigin.cgPoint)
+        } else if originChanged {
+            panel.setFrameOrigin(alignedOrigin)
         }
         if !skipInputRegionRefresh {
             refreshInputRegion()
@@ -2899,7 +3109,8 @@ final class FloatingWindowController: NSObject {
             rail: currentRailHitRectInCanvas(), side: dockState.side, mode: dockState.mode,
             attached: dockState.attached,
             bubble: dockState.mode == .expanded ? currentPanelHitRectInCanvas() : nil,
-            pointerCentre: CGFloat((slot?.ringCenterY ?? 40) - currentPanelTopOffset()))
+            pointerCentre: CGFloat((slot?.ringCenterY ?? 40) - currentPanelTopOffset()),
+            scale: CGFloat(currentRailScale()))
         routePointer(NSEvent.mouseLocation)
     }
 
@@ -2922,11 +3133,15 @@ final class FloatingWindowController: NSObject {
 
     private func restoreOrInitPosition() {
         let screens = orderedVisibleFrames()
+        let s = currentRailScale()
         let size = currentRailSize()
         lastSyncedRailHeight = size.height
+        lastSyncedRailWidth = size.width
         if let resolved = FloatingPlacement.resolveRailOrigin(
             saved: savedRailOrigin(), railSize: size, screens: screens,
-            savedHeight: defaults.double(forKey: Self.railHeightKey)
+            savedHeight: defaults.double(forKey: Self.railHeightKey),
+            savedWidth: defaults.double(forKey: Self.railWidthKey),
+            scale: s
         ) {
             if dockState.attached {
                 railOrigin = FloatingPlacement.attachedRailOrigin(side: dockState.side, railY: resolved.origin.y, railSize: size, visibleFrame: resolved.screen)
@@ -3281,6 +3496,7 @@ final class FloatingWindowController: NSObject {
         defaults.set(railOrigin.x, forKey: Self.railXKey)
         defaults.set(railOrigin.y, forKey: Self.railYKey)
         defaults.set(lastSyncedRailHeight, forKey: Self.railHeightKey)
+        defaults.set(lastSyncedRailWidth, forKey: Self.railWidthKey)
     }
 
     private func saveDockFlags() {
@@ -3321,6 +3537,26 @@ final class FloatingWindowController: NSObject {
         }
         styleParent.submenu = styleMenu
         menu.addItem(styleParent)
+
+        let scalePct = FloatingPlacement.railScalePercent(dashboard.floatingRailScale)
+        let sizeParent = NSMenuItem(
+            title: HaloI18n.text("浮窗大小（\(scalePct)%）", en: "Rail Size (\(scalePct)%)", language: lang),
+            action: nil, keyEquivalent: ""
+        )
+        let sizeMenu = NSMenu()
+        for preset in [0.75, 0.80, 0.90, 1.00, 1.15, 1.30, 1.50] {
+            let pct = FloatingPlacement.railScalePercent(preset)
+            let label = pct == 100
+                ? HaloI18n.text("100%（标准）", en: "100% (Default)", language: lang)
+                : "\(pct)%"
+            let item = NSMenuItem(title: label, action: #selector(handleSelectRailScale(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = pct
+            item.state = (pct == scalePct) ? .on : .off
+            sizeMenu.addItem(item)
+        }
+        sizeParent.submenu = sizeMenu
+        menu.addItem(sizeParent)
 
         let autoRetractItem = NSMenuItem(title: "贴边后自动收回", action: #selector(handleToggleDockAutoRetract), keyEquivalent: "")
         autoRetractItem.target = self
@@ -3502,6 +3738,9 @@ final class FloatingWindowController: NSObject {
         if let raw = sender.representedObject as? String, let style = FloatingRailStyle(rawValue: raw) {
             dashboard.setFloatingRailStyle(style)
         }
+    }
+    @objc private func handleSelectRailScale(_ sender: NSMenuItem) {
+        dashboard.setFloatingRailScale(Double(sender.tag) / 100.0)
     }
     @objc private func handleToggleDockAutoRetract() { dashboard.toggleFloatingDockAutoRetract() }
     @objc private func handleToggleAutoDock() { dashboard.toggleFloatingAutoDock() }

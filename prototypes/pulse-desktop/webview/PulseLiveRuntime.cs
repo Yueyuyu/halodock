@@ -519,6 +519,18 @@ namespace CodexCompanion.PulseWebPreview {
         }
         return;
       }
+      if(type=="set-scale") {
+        double? num=GetDouble(message,"value");
+        if(num.HasValue) {
+          double s=num.Value;
+          if(s!=1&&s!=1.25&&s!=1.5&&s!=2)s=1;
+          preferences.Scale=s;
+          if(!verification)preferences.Save();
+          widget.Send("scale",s);
+          Publish();
+        }
+        return;
+      }
       if(type=="move-app-order") {
         string aid=GetStr(message,"applicationId");
         double? delta=GetDouble(message,"delta");

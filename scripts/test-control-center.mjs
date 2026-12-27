@@ -8,8 +8,8 @@ const raw = source.split('<script>')[1].split('</script>')[0];
 assert.ok(!raw.replaceAll('""', '').includes('"'), 'C# string escaping');
 const body = raw.replaceAll('""', '"').split("  document.getElementById('refreshBtn').onclick")[0];
 const context = {navigator:{language:'zh-CN'}, localStorage:{getItem:() => JSON.stringify({antigravity:'Gemini'})}};
-runInNewContext(body + 'globalThis.page={state,renderTasks,renderOverview,renderUsage,getApps};})();', context);
-const {state, renderTasks, renderOverview, renderUsage, getApps} = context.page;
+runInNewContext(body + 'globalThis.page={state,renderTasks,renderOverview,renderUsage,renderPreferences,getApps};})();', context);
+const {state, renderTasks, renderOverview, renderUsage, renderPreferences, getApps} = context.page;
 const sample = {tokensPerSecond:42.5, updatedAtMs:Date.now()-600000};
 const codex = {id:'codex', open:true, canRead:true, state:{
   quotaState:'ready', tasksState:'ready', remaining:85, telemetry:sample,
@@ -49,7 +49,18 @@ state.payload.usage = {
       requestCount: 100, hasLocalTokenData: true, isUnthrottledCompanion: false,
       fallbackModels: ['gpt-6.9-astra']
     }],
-    quotaTrend: []
+    quotaTrend: [],
+    weeklyQuotaSeries: [{
+      id: 'codex::weekly', appId: 'codex', title: '周限额', status: 'cut',
+      baselineCostUSD: 900.0, baselineTokens: 420000000,
+      latestCostUSD: 620.0, latestTokens: 290000000,
+      vsPreviousDayCostPct: -29.5, vsBaselineCostPct: -31.1, vsPreviousCycleCostPct: -31.1,
+      vsPreviousDayTokensPct: -29.3, vsBaselineTokensPct: -31.0, vsPreviousCycleTokensPct: -31.0,
+      points: [
+        { dateKey: '2026-12-20', dateLabel: '12/20', estimatedFullTokens: 420000000, estimatedFullCostUSD: 900.0, usedPercent: 40.0, requestCount: 80, isLowConfidence: false, isNewCycle: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
+        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 290000000, estimatedFullCostUSD: 620.0, usedPercent: 30.0, requestCount: 60, isLowConfidence: false, isNewCycle: true, sampleSource: 'live', deltaVsPreviousCostPct: -31.1, deltaVsBaselineCostPct: -31.1 }
+      ]
+    }]
   }],
   requests: [{
     id: 'r1', appId: 'codex', timestampMs: Date.now(), modelName: 'gpt-6.9-astra',
@@ -73,8 +84,17 @@ state.payload.usage = {
   remoteSyncedAtMs: Date.now(), remoteRuleCount: 42, remoteSources: ['HaloDock 公开价目']
 };
 state.usageTab = 'quota';
-assert.match(renderUsage(), /含估算单价/);
-assert.match(renderUsage(), /ChatGPT Pro Lite/);
+const quotaHtml = renderUsage();
+assert.match(quotaHtml, /含估算单价/);
+assert.match(quotaHtml, /ChatGPT Pro Lite/);
+assert.match(quotaHtml, /每日预估周额度记录/);
+assert.match(quotaHtml, /疑似削减 -31\.1%/);
+assert.match(quotaHtml, /新周期/);
+state.prefTab = 'appearance';
+state.payload.preferences.scale = 1.25;
+const prefHtml = renderPreferences();
+assert.match(prefHtml, /浮窗大小/);
+assert.match(prefHtml, /data-set-scale="1\.25"/);
 state.usageTab = 'overview';
 assert.match(renderUsage(), /同档估算 · GPT-6\.3 Astra/);
 state.usageTab = 'pricing';

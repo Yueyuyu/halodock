@@ -406,6 +406,9 @@ final class ControlCenterUIState: ObservableObject {
     @Published var usageNewCachedText: String = "0.2"
     @Published var usageNewCacheWriteText: String = "0"
     @Published var usageNewOutputText: String = "10.0"
+    @Published var usageWeeklyQuotaMetric: String = "cost" // "cost" | "tokens"
+    @Published var usageSelectedWeeklySeries: [PulseAppID: String] = [:]
+    @Published var usageExpandedWeeklyHistoryApps: Set<PulseAppID> = []
 
     init(section: ControlCenterSection = .overview) {
         self.section = section
@@ -1940,6 +1943,10 @@ private struct PreferencesSectionView: View {
 
                 Divider().overlay(palette.border)
 
+                floatingRailScaleRow
+
+                Divider().overlay(palette.border)
+
                 LazyVGrid(columns: twoCols, alignment: .leading, spacing: 10) {
                     compactToggleTile(
                         title: t("显示浮窗", "Show Rail"),
@@ -2371,6 +2378,98 @@ private struct PreferencesSectionView: View {
         )
     }
 
+    private var floatingRailScaleRow: some View {
+        let currentScale = FloatingPlacement.clampRailScale(model.floatingRailScale)
+        let currentPct = FloatingPlacement.railScalePercent(currentScale)
+        let railWidthPt = Int((FloatingPlacement.railWidth * currentScale).rounded())
+        let isDefault = (currentPct == 100)
+        let presets: [(scale: Double, zh: String, en: String)] = [
+            (0.80, "小巧 80%", "Small 80%"),
+            (0.90, "紧凑 90%", "Compact 90%"),
+            (1.00, "标准 100%", "Default 100%"),
+            (1.15, "偏大 115%", "Large 115%"),
+            (1.30, "大号 130%", "XL 130%")
+        ]
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("浮窗大小", "Rail Size"))
+                        .font(.system(size: 13, weight: .medium))
+                    Text(t("调节桌面悬浮轨与展开气泡的整体缩放（75%–150%，实时生效）", "Scale the floating rail and detail bubble (75%–150%, live preview)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 7) {
+                    Text(verbatim: "\(currentPct)% · \(railWidthPt)pt")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .fixedSize()
+                    Button(t("恢复默认", "Reset")) {
+                        model.resetFloatingRailScale()
+                    }
+                    .buttonStyle(ControlCenterGhostButtonStyle())
+                    .fixedSize()
+                    .disabled(isDefault)
+                    .opacity(isDefault ? 0.45 : 1)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("75%")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted)
+                    .fixedSize()
+                Slider(
+                    value: Binding(
+                        get: { FloatingPlacement.clampRailScale(model.floatingRailScale) },
+                        set: { model.setFloatingRailScale($0) }
+                    ),
+                    in: FloatingPlacement.minRailScale...FloatingPlacement.maxRailScale,
+                    step: FloatingPlacement.railScaleStep
+                )
+                .tint(palette.green)
+                .accessibilityLabel(t("浮窗大小", "Rail Size"))
+                .accessibilityValue("\(currentPct)%")
+                Text("150%")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted)
+                    .fixedSize()
+            }
+
+            HStack(spacing: 6) {
+                ForEach(presets, id: \.scale) { item in
+                    let itemPct = FloatingPlacement.railScalePercent(item.scale)
+                    let selected = (itemPct == currentPct)
+                    Button {
+                        model.setFloatingRailScale(item.scale)
+                    } label: {
+                        Text(t(item.zh, item.en))
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 5)
+                            .background(selected ? palette.cardElevatedBg : palette.subtleFill, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(selected ? palette.green.opacity(0.75) : palette.border, lineWidth: 1)
+                            )
+                            .foregroundStyle(selected ? palette.inkPrimary : palette.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
     private var floatingSurfaceColorRow: some View {
         let currentHex = model.floatingSurfaceHex
         let isDefaultBlack = (currentHex == FloatingRGBColor.defaultBlack.hexString)
@@ -2557,9 +2656,12 @@ private struct PreferencesSectionView: View {
                             .stroke(previewTheme.needsOutline ? previewTheme.outline : palette.border, lineWidth: 1)
                     )
             )
+            .scaleEffect(CGFloat(min(max(0.86 + (FloatingPlacement.clampRailScale(model.floatingRailScale) - 1.0) * 0.28, 0.80), 1.12)), anchor: .leading)
+            .animation(.easeOut(duration: 0.14), value: model.floatingRailScale)
 
-            Text(t("浮窗预览", "Rail preview"))
+            Text(verbatim: "\(t("浮窗预览", "Rail preview")) · \(FloatingPlacement.railScalePercent(model.floatingRailScale))%")
                 .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(palette.inkSecondary)
             Spacer(minLength: 0)
         }

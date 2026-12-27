@@ -133,8 +133,22 @@ extension FloatingWindowController {
         tc.handleDragEnd(dx: -35, dy: -60)
         precondition(tc.dockState.attached && tc.dockState.mode == .compact, "drag end stays attached berth when auto-retract is off")
 
+        // Verify live rail scaling (0.80 / 1.30 / 1.00) keeps berth flush to screen edge and updates window size cleanly
+        for targetScale in [0.80, 1.30, 1.00] {
+            tm.setFloatingRailScale(targetScale)
+            let expectedW = FloatingPlacement.scaledCanvasWidth(scale: targetScale)
+            let expectedRailW = FloatingPlacement.railWidth * targetScale
+            precondition(abs(Double(tc.panel!.frame.width) - expectedW) < 0.6, "scaled window width mismatch at \(targetScale): \(tc.panel!.frame.width) vs \(expectedW)")
+            precondition(abs(tc.railOrigin.x + expectedRailW - Double(safe.maxX)) < 1.0, "scaled right berth stays flush to right screen edge at \(targetScale)")
+            let scaledBaseFrame = tc.panel!.frame
+            tc.expandTemporarily()
+            precondition(tc.panel!.frame == scaledBaseFrame, "scaled panel frame must not shift on expand at \(targetScale): \(scaledBaseFrame) -> \(tc.panel!.frame)")
+            tc.collapsePanel()
+            precondition(tc.panel!.frame == scaledBaseFrame, "scaled panel frame must not shift on collapse at \(targetScale): \(scaledBaseFrame) -> \(tc.panel!.frame)")
+        }
+
         tc.panel?.orderOut(nil)
-        print("PASS live rail style, zero-jitter canvas & edge-drag hysteresis")
+        print("PASS live rail style, scaling, zero-jitter canvas & edge-drag hysteresis")
     }
     let point = NSPoint(x:safe.midX,y:safe.midY)
     let frame = NSRect(x:point.x-36,y:point.y-16,width:72,height:32)
@@ -216,6 +230,55 @@ extension FloatingWindowController {
     }
     precondition(target.count == 10)
     print("PASS underlying button callbacks", target.count)
+
+    // Verify WindowServer routing & transparent pass-through at 80% and 130% scales
+    let scaledSuite = "scaledRouting." + UUID().uuidString
+    let scaledDefaults = UserDefaults(suiteName: scaledSuite)!
+    defer { scaledDefaults.removePersistentDomain(forName: scaledSuite) }
+    scaledDefaults.set(true, forKey: "halodockMigratedFromPulseV1")
+    let sm = Dashboard(defaults: scaledDefaults)
+    let sc = FloatingWindowController(dashboard: sm, defaults: scaledDefaults)
+    sm.onFloatingSettingsChange = { [weak sc] in sc?.applyVisibilityAndLevel() }
+    sc.ensurePanel()
+    let spanel = sc.panel!
+    spanel.isFloatingPanel = false
+    spanel.level = .normal
+    spanel.hasShadow = false
+    spanel.isReleasedWhenClosed = false
+    defer { spanel.orderOut(nil) }
+    spanel.order(.below, relativeTo: sentinel.windowNumber)
+    sidecar.order(.below, relativeTo: spanel.windowNumber)
+    for testScale in [0.80, 1.30] {
+        sm.setFloatingRailScale(testScale)
+        for side in [DockSide.left, .right] {
+            for (mode, attached) in [(DockMode.compact, true), (.expanded, true), (.docked, true), (.compact, false)] {
+                sc.dockState.side = side
+                sc.dockState.mode = mode
+                sc.dockState.attached = attached
+                sc.syncWindowFrame(forceAtomicLayout: true)
+                let rail = sc.inputRegion!.rail
+                let center = CGPoint(x: rail.midX, y: rail.midY)
+                func hitScaled(_ p: CGPoint, _ expected: Bool, _ name: String) {
+                    sc.routePointer(spanel.convertPoint(toScreen: p))
+                    precondition(spanel.ignoresMouseEvents == !expected, "scaled(\(testScale)) failed: " + name)
+                }
+                hitScaled(center, true, "rail center")
+                hitScaled(CGPoint(x: rail.midX, y: rail.minY - 18), false, "below rail")
+                if mode == .compact && attached {
+                    let outerX = side == .right ? rail.minX + 2 : rail.maxX - 2
+                    hitScaled(CGPoint(x: outerX, y: rail.maxY - 2), false, "berth top flare cutout")
+                }
+                if mode == .docked {
+                    precondition(abs(rail.width - CGFloat(FloatingPlacement.sliverWidth * testScale)) < 0.5, "scaled sliver width")
+                }
+                if let b = sc.inputRegion?.bubble {
+                    hitScaled(CGPoint(x: b.midX, y: b.midY), true, "scaled bubble")
+                    hitScaled(CGPoint(x: side == .right ? b.maxX + 3 : b.minX - 3, y: b.midY), false, "scaled corridor")
+                }
+            }
+        }
+        print("PASS scaled routing", testScale, spanel.frame.size)
+    }
  }
 }
 @MainActor final class ActionCounter: NSObject {

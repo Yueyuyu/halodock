@@ -117,6 +117,11 @@ enum FloatingPlacement {
     static let minAppsPerPage: Int = 1
     static let maxAppsPerPage: Int = 9
     static let defaultAppsPerPage: Int = 3
+    static let minRailScale: Double = 0.75
+    static let maxRailScale: Double = 1.50
+    static let defaultRailScale: Double = 1.00
+    static let railScaleStep: Double = 0.05
+    static let railScalePresets: [Double] = [0.80, 0.90, 1.00, 1.15, 1.30]
     static let maxStaticPointerCentre: Double = 210.0
     static let floatingEndPad: Double = 22.0
     static let bottomSpeedExtraPad: Double = 4.0  // 底部项带 tok/s 时额外抬高 4pt，避开胶囊底部圆弧收窄区
@@ -150,6 +155,51 @@ enum FloatingPlacement {
 
     static func clampAppsPerPage(_ value: Int) -> Int {
         min(max(value, minAppsPerPage), maxAppsPerPage)
+    }
+
+    static func clampRailScale(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultRailScale }
+        let clamped = min(max(value, minRailScale), maxRailScale)
+        return (clamped * 20.0).rounded() / 20.0
+    }
+
+    static func railScalePercent(_ value: Double) -> Int {
+        Int((clampRailScale(value) * 100.0).rounded())
+    }
+
+    static func scaled(_ value: Double, scale: Double) -> Double {
+        value * clampRailScale(scale)
+    }
+
+    static func scaledCanvasWidth(scale: Double = defaultRailScale) -> Double {
+        let s = clampRailScale(scale)
+        return abs(s - 1.0) < 0.001 ? canvasWidth : ceil(canvasWidth * s)
+    }
+
+    static func scaledCanvasHeight(logicalHeight: Double, scale: Double = defaultRailScale) -> Double {
+        let s = clampRailScale(scale)
+        return abs(s - 1.0) < 0.001 ? logicalHeight : ceil(logicalHeight * s)
+    }
+
+    static func scaledRailSize(
+        mode: DockMode,
+        attached: Bool,
+        slots: [RailSlotSpec] = [RailSlotSpec(hasSpeed: false, hasDualQuota: false)],
+        hasPager: Bool = false,
+        hasTopPin: Bool = false,
+        hasPanelButton: Bool = false,
+        scale: Double = defaultRailScale
+    ) -> FloatingSize {
+        let base = railSize(
+            mode: mode,
+            attached: attached,
+            slots: slots,
+            hasPager: hasPager,
+            hasTopPin: hasTopPin,
+            hasPanelButton: hasPanelButton
+        )
+        let s = clampRailScale(scale)
+        return FloatingSize(width: base.width * s, height: base.height * s)
     }
 
     static func pageCount(totalApps: Int, perPage: Int) -> Int {
@@ -372,7 +422,7 @@ enum FloatingPlacement {
     }
 
     /// 默认靠主屏右侧中下部浮动停放，展开时详情气泡向左延展。
-    static func defaultRailOrigin(visibleFrame: FloatingRect, railHeight: Double = floatingRailHeight) -> FloatingPoint {
+    static func defaultRailOrigin(visibleFrame: FloatingRect, railHeight: Double = floatingRailHeight, railWidth: Double = railWidth) -> FloatingPoint {
         let x = visibleFrame.maxX - railWidth - defaultRightMargin
         let y = visibleFrame.minY + max(24.0, (visibleFrame.height - railHeight) * 0.42)
         return clampRailOrigin(FloatingPoint(x: x, y: y), railSize: FloatingSize(width: railWidth, height: railHeight), visibleFrame: visibleFrame)
@@ -472,10 +522,12 @@ enum FloatingPlacement {
         fromHeight: Double,
         fromAttached: Bool,
         toHeight: Double,
-        toAttached: Bool
+        toAttached: Bool,
+        scale: Double = defaultRailScale
     ) -> Double {
-        let oldEndPad = fromAttached ? attachedEndPad : floatingEndPad
-        let newEndPad = toAttached ? attachedEndPad : floatingEndPad
+        let s = clampRailScale(scale)
+        let oldEndPad = (fromAttached ? attachedEndPad : floatingEndPad) * s
+        let newEndPad = (toAttached ? attachedEndPad : floatingEndPad) * s
         return y + (fromHeight - oldEndPad) - (toHeight - newEndPad)
     }
 
@@ -509,30 +561,46 @@ enum FloatingPlacement {
 
     /// 详情气泡在画布内（AppKit 左下角坐标系）的局部矩形。
     static func panelFrameInCanvas(panelHeight: Double, panelTopOffset: Double = 0.0, side: DockSide,
-                                   canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight) -> FloatingRect {
-        let clampedH = min(max(panelHeight, 120.0), max(120.0, canvasHeight - panelTopOffset))
-        let x = (side == .right) ? 0.0 : (railWidth + railPanelGap)
-        let y = canvasHeight - panelTopOffset - clampedH
-        return FloatingRect(x: x, y: y, width: panelWidth, height: clampedH)
+                                   canvasWidth: Double = canvasWidth, canvasHeight: Double = canvasHeight,
+                                   scale: Double = defaultRailScale) -> FloatingRect {
+        let s = clampRailScale(scale)
+        let scaledPanelW = panelWidth * s
+        let scaledTopOffset = panelTopOffset * s
+        let scaledPanelH = panelHeight * s
+        let minH = 120.0 * s
+        let clampedH = min(max(scaledPanelH, minH), max(minH, canvasHeight - scaledTopOffset))
+        let x = (side == .right) ? max(0.0, canvasWidth - Self.canvasWidth * s) : ((railWidth + railPanelGap) * s)
+        let y = canvasHeight - scaledTopOffset - clampedH
+        return FloatingRect(x: x, y: y, width: scaledPanelW, height: clampedH)
     }
 
     static func resolveRailOrigin(saved: FloatingPoint?, railSize: FloatingSize, screens: [FloatingRect],
-                                  savedHeight: Double = 0) -> (origin: FloatingPoint, screen: FloatingRect)? {
+                                  savedHeight: Double = 0, savedWidth: Double = 0,
+                                  scale: Double = defaultRailScale) -> (origin: FloatingPoint, screen: FloatingRect)? {
         guard let primary = screens.first else { return nil }
         guard let saved, saved.x.isFinite, saved.y.isFinite else {
-            return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
+            return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height, railWidth: railSize.width), primary)
         }
         // 启动时通常只有离线占位槽。先按保存时的尺寸选屏，再把新高度对齐到原顶边。
         // 贴边窄条与完整侧轨之间按中心展开。旧配置没有高度，仍直接使用原坐标。
+        let s = clampRailScale(scale)
+        let scaledSliverH = sliverHeight * s
         let height = savedHeight.isFinite && savedHeight > 0 ? savedHeight : railSize.height
-        let width = height == sliverHeight ? sliverHitWidth : railWidth
+        let isSavedSliver = abs(height - scaledSliverH) < 0.5 || abs(height - sliverHeight) < 0.5
+        let isTargetSliver = abs(railSize.height - scaledSliverH) < 0.5 || abs(railSize.height - sliverHeight) < 0.5
+        let width: Double
+        if savedWidth.isFinite && savedWidth > 0 {
+            width = savedWidth
+        } else {
+            width = isSavedSliver ? (sliverHitWidth * s) : railSize.width
+        }
         let center = FloatingPoint(x: saved.x + width / 2, y: saved.y + height / 2)
         if let containing = screens.first(where: { $0.contains(center) }) {
-            let anchor = height == sliverHeight || railSize.height == sliverHeight ? 0.5 : 1.0
+            let anchor = (isSavedSliver || isTargetSliver) ? 0.5 : 1.0
             let adjusted = FloatingPoint(x: saved.x, y: saved.y + (height - railSize.height) * anchor)
             return (clampRailOrigin(adjusted, railSize: railSize, visibleFrame: containing), containing)
         }
-        return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height), primary)
+        return (defaultRailOrigin(visibleFrame: primary, railHeight: railSize.height, railWidth: railSize.width), primary)
     }
 }
 

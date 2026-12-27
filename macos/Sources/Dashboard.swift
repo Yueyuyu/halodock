@@ -26,6 +26,7 @@ final class Dashboard: ObservableObject {
     @Published private(set) var floatingLivingMotion: Bool
     @Published private(set) var floatingNetworkMonitor: Bool
     @Published private(set) var floatingAppsPerPage: Int
+    @Published private(set) var floatingRailScale: Double
     @Published private(set) var floatingSurfaceHex: String
     @Published private(set) var openControlCenterOnLaunch: Bool
     @Published private(set) var silentLoginLaunch: Bool
@@ -461,6 +462,8 @@ final class Dashboard: ObservableObject {
         floatingNetworkMonitor = defaults.object(forKey: "floatingNetworkMonitor") as? Bool ?? true
         let savedPerPage = defaults.object(forKey: "floatingAppsPerPage") as? Int ?? FloatingPlacement.defaultAppsPerPage
         floatingAppsPerPage = FloatingPlacement.clampAppsPerPage(savedPerPage)
+        let savedScale = (defaults.object(forKey: "floatingRailScale") as? NSNumber)?.doubleValue ?? FloatingPlacement.defaultRailScale
+        floatingRailScale = FloatingPlacement.clampRailScale(savedScale)
         floatingSurfaceHex = FloatingRGBColor.normalizedHex(defaults.string(forKey: "floatingSurfaceHex"))
         openControlCenterOnLaunch = defaults.object(forKey: "openControlCenterOnLaunch") as? Bool ?? true
         silentLoginLaunch = defaults.object(forKey: "silentLoginLaunch") as? Bool ?? true
@@ -725,6 +728,7 @@ final class Dashboard: ObservableObject {
         let probeKeys = [
             "floatingSurfaceHex",
             "floatingAppsPerPage",
+            "floatingRailScale",
             "floatingRailStyle",
             "floatingDockAutoRetract",
             "pulseAppOrder",
@@ -807,6 +811,7 @@ final class Dashboard: ObservableObject {
             floatingLivingMotion: floatingLivingMotion,
             floatingNetworkMonitor: floatingNetworkMonitor,
             floatingAppsPerPage: floatingAppsPerPage,
+            floatingRailScale: floatingRailScale,
             floatingVisibilityMode: floatingVisibilityMode.rawValue,
             floatingDisplayMode: floatingDisplayMode.rawValue,
             preferredDisplayID: preferredDisplayID,
@@ -840,6 +845,7 @@ final class Dashboard: ObservableObject {
         if floatingLivingMotion != backup.floatingLivingMotion { toggleFloatingLivingMotion() }
         if floatingNetworkMonitor != backup.floatingNetworkMonitor { toggleFloatingNetworkMonitor() }
         setFloatingAppsPerPage(backup.floatingAppsPerPage)
+        setFloatingRailScale(backup.floatingRailScale)
         if let vis = FloatingVisibilityMode(rawValue: backup.floatingVisibilityMode) {
             setFloatingVisibilityMode(vis)
         }
@@ -1012,6 +1018,22 @@ final class Dashboard: ObservableObject {
 
     func adjustFloatingAppsPerPage(by delta: Int) {
         setFloatingAppsPerPage(floatingAppsPerPage + delta)
+    }
+
+    func setFloatingRailScale(_ scale: Double) {
+        let clamped = FloatingPlacement.clampRailScale(scale)
+        guard abs(clamped - floatingRailScale) > 0.001 else { return }
+        floatingRailScale = clamped
+        defaults.set(clamped, forKey: "floatingRailScale")
+        onFloatingSettingsChange?()
+    }
+
+    func adjustFloatingRailScale(by delta: Double) {
+        setFloatingRailScale(floatingRailScale + delta)
+    }
+
+    func resetFloatingRailScale() {
+        setFloatingRailScale(FloatingPlacement.defaultRailScale)
     }
 
     var floatingTheme: FloatingSurfaceTheme {

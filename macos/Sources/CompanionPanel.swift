@@ -206,6 +206,22 @@ private struct CompanionPanelView: View {
                             }
                         }
                     }
+                    Menu("浮窗大小（\(FloatingPlacement.railScalePercent(model.floatingRailScale))%）") {
+                        ForEach([0.75, 0.80, 0.90, 1.00, 1.15, 1.30, 1.50], id: \.self) { preset in
+                            let pct = FloatingPlacement.railScalePercent(preset)
+                            let currentPct = FloatingPlacement.railScalePercent(model.floatingRailScale)
+                            Button {
+                                model.setFloatingRailScale(preset)
+                            } label: {
+                                let label = pct == 100 ? "100%（标准）" : "\(pct)%"
+                                if pct == currentPct {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
                     Button(model.floatingDockAutoRetract ? "关闭贴边自动收回" : "开启贴边自动收回", action: model.toggleFloatingDockAutoRetract)
                     Button(model.floatingNetworkMonitor ? "关闭网络连通性监测" : "开启网络连通性监测", action: model.toggleFloatingNetworkMonitor)
                     if model.floatingRailStyle == .capsule {

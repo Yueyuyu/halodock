@@ -1286,6 +1286,153 @@ enum CoreTests {
             try check(!FileManager.default.fileExists(atPath: walDBURL.path + "-shm"), "read-only open creates zero sidecar -shm files")
         }
         #endif
+
+        // 10. Daily estimated weekly quota recording, backfill, cycle-reset merge & cut/raise shift detection
+        let now = Date(timeIntervalSince1970: 1_798_360_000) // 2026-12-27
+        let dayMinus6 = now.addingTimeInterval(-6 * 86_400)
+        let dayMinus5 = now.addingTimeInterval(-5 * 86_400)
+        let dayMinus1 = now.addingTimeInterval(-1 * 86_400)
+        let cycle1Reset = now.addingTimeInterval(-2 * 86_400)
+        let cycle2Reset = now.addingTimeInterval(5 * 86_400)
+
+        let liveWeeklyAttr = WindowUsageAttribution(
+            id: "codex:codex-primary-10080",
+            appID: .codex,
+            windowLabel: "周限额",
+            shortTag: "周",
+            remaining: 70,
+            remainingPercent: 70.0,
+            resetsAt: cycle2Reset,
+            durationSeconds: 7 * 86_400,
+            modelGroupLabel: nil,
+            totalTokens: 78_000_000,
+            estimatedCostUSD: 156.0,
+            cacheSavingsUSD: 20.0,
+            requestCount: 60,
+            hasLocalTokenData: true
+        )
+        let live5hAttr = WindowUsageAttribution(
+            id: "codex:5h",
+            appID: .codex,
+            windowLabel: "5 小时限额",
+            shortTag: "5h",
+            remaining: 80,
+            remainingPercent: 80.0,
+            resetsAt: now.addingTimeInterval(3600),
+            durationSeconds: 5 * 3_600,
+            modelGroupLabel: nil,
+            totalTokens: 5_000_000,
+            estimatedCostUSD: 10.0,
+            cacheSavingsUSD: 1.0,
+            requestCount: 12,
+            hasLocalTokenData: true
+        )
+        let extractedLive = UsageBillingAggregator.extractLiveDailyWeeklyRecords(
+            attributions: [liveWeeklyAttr, live5hAttr, compWin],
+            detectedPlans: [.codex: "ChatGPT Pro Lite"],
+            now: now
+        )
+        try check(extractedLive.count == 1 && extractedLive[0].seriesKey == "codex::weekly", "only weekly non-companion windows produce daily weekly quota records")
+        try check(abs(extractedLive[0].estimatedFullCostUSD - 520.0) < 0.05 && extractedLive[0].estimatedFullTokens == 260_000_000, "live daily record matches 100% extrapolated weekly quota")
+
+        // Mid-day cycle reset protection: high-confidence pre-reset sample is preserved when new cycle only used 2%
+        let preResetToday = DailyWeeklyQuotaRecord(
+            dateKey: extractedLive[0].dateKey, appID: "codex", seriesKey: "codex::weekly",
+            windowLabel: "周限额", modelGroupLabel: nil,
+            estimatedFullTokens: 400_000_000, estimatedFullCostUSD: 800.0,
+            usedTokens: 280_000_000, usedCostUSD: 560.0, usedPercent: 70.0, remainingPercent: 30.0,
+            requestCount: 150, resetsAtMs: Int64(cycle1Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: "ChatGPT Pro Lite", hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.addingTimeInterval(-3600).timeIntervalSince1970 * 1000.0)
+        )
+        let noisyPostReset = DailyWeeklyQuotaRecord(
+            dateKey: extractedLive[0].dateKey, appID: "codex", seriesKey: "codex::weekly",
+            windowLabel: "周限额", modelGroupLabel: nil,
+            estimatedFullTokens: 150_000_000, estimatedFullCostUSD: 300.0,
+            usedTokens: 3_000_000, usedCostUSD: 6.0, usedPercent: 2.0, remainingPercent: 98.0,
+            requestCount: 4, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: "ChatGPT Pro Lite", hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0)
+        )
+        let mergedNoisy = UsageBillingAggregator.mergeDailyWeeklyRecords(existing: [preResetToday], incoming: [noisyPostReset])
+        try check(mergedNoisy.count == 1 && abs(mergedNoisy[0].estimatedFullCostUSD - 800.0) < 0.01, "mid-day cycle reset keeps pre-reset high-confidence sample until new cycle reaches >= 5%")
+        let mergedConfident = UsageBillingAggregator.mergeDailyWeeklyRecords(existing: [preResetToday], incoming: extractedLive)
+        try check(mergedConfident.count == 1 && abs(mergedConfident[0].estimatedFullCostUSD - 520.0) < 0.05, "new cycle transitions once >= 5% used")
+
+        // Backfill from quota-history + requests + horizon guard
+        let histPts: [QuotaHistoryPoint] = [
+            QuotaHistoryPoint(
+                timestampMs: Int64(dayMinus6.timeIntervalSince1970 * 1000.0),
+                appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度",
+                remaining: 75, remainingPercent: 75.0,
+                resetsAtMs: Int64(cycle1Reset.timeIntervalSince1970 * 1000.0)
+            ),
+            QuotaHistoryPoint(
+                timestampMs: Int64(dayMinus5.timeIntervalSince1970 * 1000.0),
+                appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度",
+                remaining: 50, remainingPercent: 50.0,
+                resetsAtMs: Int64(cycle1Reset.timeIntervalSince1970 * 1000.0)
+            ),
+            // Out-of-horizon history point whose 7-day cycle starts before logHorizonStart -> must be skipped
+            QuotaHistoryPoint(
+                timestampMs: Int64(now.addingTimeInterval(-35 * 86_400).timeIntervalSince1970 * 1000.0),
+                appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度",
+                remaining: 60, remainingPercent: 60.0,
+                resetsAtMs: Int64(now.addingTimeInterval(-33 * 86_400).timeIntervalSince1970 * 1000.0)
+            )
+        ]
+        var backfillReqs: [UsageRequestEvent] = []
+        for i in 0..<12 {
+            // 12 requests before dayMinus6: each costs $16.6667 -> $200 total at 25% used => $800 full weekly
+            backfillReqs.append(UsageRequestEvent(
+                id: "bf-a-\(i)", appID: .codex, timestamp: dayMinus6.addingTimeInterval(-Double(i + 1) * 600),
+                modelName: "gpt-5.4", projectLabel: "p",
+                uncachedInputTokens: 4_000_000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 619_048,
+                reasoningTokens: 0, durationSeconds: nil, tokensPerSecond: nil, status: .success, retries: 0, errorSummary: nil,
+                precomputedCostUSD: 200.0 / 12.0, precomputedCacheSavingsUSD: 0, precomputedMatchKind: .exact
+            ))
+            // 12 more requests before dayMinus5: +$210 -> $410 total at 50% used => $820 full weekly
+            backfillReqs.append(UsageRequestEvent(
+                id: "bf-b-\(i)", appID: .codex, timestamp: dayMinus5.addingTimeInterval(-Double(i + 1) * 600),
+                modelName: "gpt-5.4", projectLabel: "p",
+                uncachedInputTokens: 4_000_000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 650_000,
+                reasoningTokens: 0, durationSeconds: nil, tokensPerSecond: nil, status: .success, retries: 0, errorSummary: nil,
+                precomputedCostUSD: 210.0 / 12.0, precomputedCacheSavingsUSD: 0, precomputedMatchKind: .exact
+            ))
+        }
+        let backfilled = UsageBillingAggregator.backfillDailyWeeklyRecords(
+            quotaHistory: histPts,
+            requests: backfillReqs,
+            rules: ModelPriceRule.defaultRules,
+            detectedPlans: [.codex: "ChatGPT Pro Lite"],
+            existingPersisted: extractedLive,
+            logHorizonStart: now.addingTimeInterval(-38 * 86_400),
+            now: now
+        )
+        try check(backfilled.count == 2, "backfills two in-horizon days and skips out-of-horizon day")
+        try check(abs(backfilled[0].estimatedFullCostUSD - 800.0) < 0.5 && abs(backfilled[1].estimatedFullCostUSD - 820.0) < 0.5, "backfill accurately reconstructs historical daily full weekly estimates")
+
+        // Store persistence + cut detection + low-confidence suppression
+        let dailyStoreURL = tmpDir.appendingPathComponent("daily-weekly-quota.json")
+        let dailyStore = DailyWeeklyQuotaStore(fileURL: dailyStoreURL)
+        _ = dailyStore.upsert(backfilled + extractedLive, now: now)
+        let reloadedDaily = DailyWeeklyQuotaStore(fileURL: dailyStoreURL).loadAll(now: now)
+        try check(reloadedDaily.count == 3, "DailyWeeklyQuotaStore persists and reloads daily records")
+        let seriesCut = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: reloadedDaily, appID: .codex)
+        try check(seriesCut.count == 1 && seriesCut[0].status == .cut, "flags -35.8% drop vs $810 baseline as .cut")
+        try check(seriesCut[0].points.last?.isNewCycle == true && (seriesCut[0].vsPreviousCycleCostPct ?? 0) < -30.0, "marks new weekly cycle boundary and computes vsPreviousCycleCostPct")
+
+        let lowConfDay = DailyWeeklyQuotaRecord(
+            dateKey: UsageBillingAggregator.dayKey(for: dayMinus1), appID: "codex", seriesKey: "codex::weekly",
+            windowLabel: "周限额", modelGroupLabel: nil,
+            estimatedFullTokens: 100_000_000, estimatedFullCostUSD: 200.0,
+            usedTokens: 2_000_000, usedCostUSD: 4.0, usedPercent: 2.0, remainingPercent: 98.0,
+            requestCount: 4, resetsAtMs: Int64(cycle2Reset.timeIntervalSince1970 * 1000.0),
+            planLabel: "ChatGPT Pro Lite", hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(dayMinus1.timeIntervalSince1970 * 1000.0)
+        )
+        let seriesLow = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: backfilled + [lowConfDay], appID: .codex)
+        try check(seriesLow.count == 1 && seriesLow[0].status == .lowConfidence, "suppresses cut alarm when latest day usedPercent < 5%")
     }
 
     static func platformFeaturesTests() throws {
@@ -1365,6 +1512,7 @@ enum CoreTests {
             floatingRailStyle: FloatingRailStyle.capsule.rawValue,
             floatingDockAutoRetract: true,
             floatingAppsPerPage: 6,
+            floatingRailScale: 1.25,
             floatingVisibilityMode: FloatingVisibilityMode.autoHideOnFullscreen.rawValue,
             floatingDisplayMode: FloatingDisplayMode.followMouse.rawValue,
             silentLoginLaunch: true,
@@ -1373,12 +1521,25 @@ enum CoreTests {
         let jsonData = try backup.encodedJSON()
         try check(!HaloConfigBackup.containsForbiddenSecretKeys(in: jsonData), "config export contains zero forbidden secret keys")
         let decoded = try HaloConfigBackup.decode(from: jsonData)
-        try check(decoded.floatingSurfaceHex == "#F8FAFC" && decoded.floatingAppsPerPage == 6 && decoded.focusProfile == "presentationPrivacy" && decoded.floatingRailStyle == "capsule" && decoded.floatingDockAutoRetract == true, "config round-trip preserves fields")
+        try check(decoded.floatingSurfaceHex == "#F8FAFC" && decoded.floatingAppsPerPage == 6 && abs(decoded.floatingRailScale - 1.25) < 0.001 && decoded.focusProfile == "presentationPrivacy" && decoded.floatingRailStyle == "capsule" && decoded.floatingDockAutoRetract == true, "config round-trip preserves fields including rail scale")
         let partialOldJSON = Data("{\"schemaVersion\":1,\"floatingSurfaceHex\":\"#1E3A8A\"}".utf8)
         let resilient = try HaloConfigBackup.decode(from: partialOldJSON)
-        try check(resilient.floatingSurfaceHex == "#1E3A8A" && resilient.floatingRailStyle == "berth" && resilient.floatingDockAutoRetract == false && resilient.silentLoginLaunch == true && resilient.hotKeys.enabled == true, "partial legacy config decodes with safe defaults")
+        try check(resilient.floatingSurfaceHex == "#1E3A8A" && resilient.floatingRailStyle == "berth" && resilient.floatingDockAutoRetract == false && abs(resilient.floatingRailScale - 1.0) < 0.001 && resilient.silentLoginLaunch == true && resilient.hotKeys.enabled == true, "partial legacy config decodes with safe defaults including 1.0 scale")
         let leakyJSON = Data("{\"oauthToken\":\"abc\"}".utf8)
         try check(HaloConfigBackup.containsForbiddenSecretKeys(in: leakyJSON), "secret key guard flags token fields")
+
+        // 6b. Floating rail scale clamping & scaled geometry
+        try check(abs(FloatingPlacement.clampRailScale(0.40) - 0.75) < 0.001, "rail scale clamps to min 75%")
+        try check(abs(FloatingPlacement.clampRailScale(2.40) - 1.50) < 0.001, "rail scale clamps to max 150%")
+        try check(abs(FloatingPlacement.clampRailScale(1.13) - 1.15) < 0.001, "rail scale snaps to 5% step")
+        try check(FloatingPlacement.railScalePercent(1.30) == 130, "railScalePercent formats integer percentage")
+        let scaledRail = FloatingPlacement.scaledRailSize(mode: .compact, attached: true, scale: 1.25)
+        try check(abs(scaledRail.width - FloatingPlacement.railWidth * 1.25) < 0.01, "scaledRailSize scales width proportionally")
+        let scaledW80 = FloatingPlacement.scaledCanvasWidth(scale: 0.80)
+        let scaledH80 = FloatingPlacement.scaledCanvasHeight(logicalHeight: 560.0, scale: 0.80)
+        let rightBubble80 = FloatingPlacement.panelFrameInCanvas(panelHeight: 300.0, panelTopOffset: 0.0, side: .right, canvasWidth: scaledW80, canvasHeight: scaledH80, scale: 0.80)
+        let rightRail80 = FloatingPlacement.railFrameInCanvas(railSize: FloatingPlacement.scaledRailSize(mode: .expanded, attached: true, scale: 0.80), side: .right, canvasWidth: scaledW80, canvasHeight: scaledH80)
+        try check(abs((rightRail80.minX - rightBubble80.maxX) - FloatingPlacement.railPanelGap * 0.80) < 0.01, "scaled right-edge bubble preserves exact scaled gap to rail")
 
         // 7. Native GitHub Releases SemVer & SHA-256 parsing
         try check(HaloUpdateLogic.isNewer("1.4.0", than: "1.3.1"), "1.4.0 > 1.3.1")

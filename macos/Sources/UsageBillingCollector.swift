@@ -712,9 +712,11 @@ final class QuotaHistoryStore {
 
         for (appID, snap) in snapshots where snap.quotaState == .ready && !snap.windows.isEmpty {
             for win in snap.windows {
+                let roundedPct = (win.remainingPercent * 10.0).rounded() / 10.0
                 let lastSame = points.last(where: { $0.appID == appID.rawValue && $0.windowID == win.id })
                 if let lastSame,
                    lastSame.remaining == win.remaining,
+                   abs(lastSame.effectiveRemainingPercent - roundedPct) < 0.05,
                    (nowMs - lastSame.timestampMs) < dedupeWindowMs {
                     continue
                 }
@@ -724,6 +726,7 @@ final class QuotaHistoryStore {
                     windowID: win.id,
                     windowLabel: win.label,
                     remaining: win.remaining,
+                    remainingPercent: roundedPct,
                     resetsAtMs: win.reset.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) }
                 )
                 points.append(pt)
@@ -794,6 +797,91 @@ final class QuotaHistoryStore {
     }
 }
 
+/// 长期持久化每日「预估周额度」记录（保留 365 天，跨 30 天原始日志轮转仍可对比额度是否被调整/削减）。
+final class DailyWeeklyQuotaStore {
+    let fileURL: URL
+    private let maxAgeDays: Int = 365
+    private let maxRecords: Int = 2000
+    private let lock = NSLock()
+    private var records: [DailyWeeklyQuotaRecord] = []
+    private var loaded = false
+
+    init(fileURL: URL = DailyWeeklyQuotaStore.defaultFileURL()) {
+        self.fileURL = fileURL
+    }
+
+    static func defaultFileURL() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("HaloDock/daily-weekly-quota.json", isDirectory: false)
+    }
+
+    func loadAll(now: Date = Date()) -> [DailyWeeklyQuotaRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked(now: now)
+        return records
+    }
+
+    @discardableResult
+    func upsert(_ incoming: [DailyWeeklyQuotaRecord], now: Date = Date()) -> [DailyWeeklyQuotaRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked(now: now)
+        guard !incoming.isEmpty else { return records }
+        var merged = UsageBillingAggregator.mergeDailyWeeklyRecords(existing: records, incoming: incoming)
+        prune(&merged, now: now)
+        if merged != records {
+            records = merged
+            persistLocked()
+        }
+        return records
+    }
+
+    private func ensureLoadedLocked(now: Date) {
+        guard !loaded else { return }
+        loaded = true
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([DailyWeeklyQuotaRecord].self, from: data) else {
+            return
+        }
+        var cleaned = decoded
+        prune(&cleaned, now: now)
+        records = cleaned
+    }
+
+    private func prune(_ list: inout [DailyWeeklyQuotaRecord], now: Date) {
+        let cutoffDate = Calendar.current.date(byAdding: .day, value: -maxAgeDays, to: now) ?? now.addingTimeInterval(-Double(maxAgeDays) * 86_400)
+        let cutoffKey = UsageBillingAggregator.dayKey(for: cutoffDate)
+        list.removeAll { $0.dateKey < cutoffKey }
+        list.sort { lhs, rhs in
+            if lhs.dateKey != rhs.dateKey { return lhs.dateKey < rhs.dateKey }
+            return lhs.seriesKey < rhs.seriesKey
+        }
+        if list.count > maxRecords {
+            list = Array(list.suffix(maxRecords))
+        }
+    }
+
+    private func persistLocked() {
+        do {
+            let dir = fileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(records)
+            let tmp = dir.appendingPathComponent(fileURL.lastPathComponent + ".tmp")
+            try data.write(to: tmp, options: .atomic)
+            _ = try? FileManager.default.replaceItemAt(fileURL, withItemAt: tmp)
+            if !FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.moveItem(at: tmp, to: fileURL)
+            }
+        } catch {
+            // 每日周额度记录属于增强项，写入失败不影响主流程。
+        }
+    }
+}
+
 // MARK: - 增量本地多 AI 遥测扫描协调器（零新增网络请求）
 
 final class UsageBillingCollector: @unchecked Sendable {
@@ -805,6 +893,7 @@ final class UsageBillingCollector: @unchecked Sendable {
     private let home: URL
     private let pricingStore: UsagePricingStore
     private let historyStore: QuotaHistoryStore
+    private let dailyWeeklyStore: DailyWeeklyQuotaStore
     private let queue = DispatchQueue(label: "io.github.yueyuyu.halodock.usage-billing", qos: .utility)
     private let lock = NSLock()
     private var fileCache: [String: FileCacheEntry] = [:]
@@ -819,11 +908,13 @@ final class UsageBillingCollector: @unchecked Sendable {
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         pricingStore: UsagePricingStore = UsagePricingStore(),
         historyStore: QuotaHistoryStore = QuotaHistoryStore(),
+        dailyWeeklyStore: DailyWeeklyQuotaStore = DailyWeeklyQuotaStore(),
         onUpdate: @escaping @Sendable (UsageBillingSnapshot) -> Void
     ) {
         self.home = home
         self.pricingStore = pricingStore
         self.historyStore = historyStore
+        self.dailyWeeklyStore = dailyWeeklyStore
         self.remoteCache = pricingStore.loadRemoteCache()
         self.rules = pricingStore.load()
         self.onUpdate = onUpdate
@@ -1035,7 +1126,8 @@ final class UsageBillingCollector: @unchecked Sendable {
     /// 同步扫描入口（也供单元测试使用，绝不发任何网络请求）。
     func scanAll(quotaSnapshots: [PulseAppID: AppQuotaSnapshot] = [:], rules: [ModelPriceRule]? = nil, now: Date = Date()) -> UsageBillingSnapshot {
         let activeRules = rules ?? currentRules()
-        let cutoff = now.addingTimeInterval(-31 * 86_400)
+        // 向前扫描 38 天，确保近 30 天内任意一日的 7 天周周期回填都拥有完整日志覆盖
+        let cutoff = now.addingTimeInterval(-38 * 86_400)
 
         var allRequests: [UsageRequestEvent] = []
         var allErrors: [UsageErrorEvent] = []
@@ -1065,15 +1157,55 @@ final class UsageBillingCollector: @unchecked Sendable {
         allRequests.sort { $0.timestamp > $1.timestamp }
         allErrors.sort { $0.timestamp > $1.timestamp }
 
-        // 裁剪超长列表保持内存可控（完整保留近 30 天内最新 60,000 条请求 / 600 条错误）
+        // 裁剪超长列表保持内存可控（完整保留近期最新 60,000 条请求 / 600 条错误）
         if allRequests.count > 60_000 { allRequests = Array(allRequests.prefix(60_000)) }
         if allErrors.count > 600 { allErrors = Array(allErrors.prefix(600)) }
 
-        let cacheSnap = currentRemoteCache()
-        return UsageBillingAggregator.precomputeSnapshot(
-            requests: allRequests,
+        // 5. 提取当日实时预估周额度 + 从已有本地历史回填缺失过去日期，并持久化到 365 天记录库
+        let pricedRequests = allRequests.map { $0.withPrecomputedCosts(rules: activeRules) }
+        var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
+        for r in pricedRequests { reqsByApp[r.appID, default: []].append(r) }
+        let tempBase = UsageBillingSnapshot(
+            updatedAt: now,
+            isScanning: false,
+            requests: pricedRequests,
             errors: allErrors,
             quotaHistory: history,
+            detectedPlans: detectedPlans,
+            pricingRules: activeRules,
+            requestsByApp: reqsByApp
+        )
+        let liveSummaries = UsageBillingAggregator.buildAppSummaries(
+            snapshot: tempBase,
+            quotaSnapshots: quotaSnapshots,
+            appOrder: PulseAppID.allCases,
+            timeRange: .sevenDays,
+            now: now
+        )
+        let liveAttributions = liveSummaries.flatMap(\.windowAttributions)
+        let liveDailyRecords = UsageBillingAggregator.extractLiveDailyWeeklyRecords(
+            attributions: liveAttributions,
+            detectedPlans: detectedPlans,
+            now: now
+        )
+        let existingDaily = dailyWeeklyStore.loadAll(now: now)
+        let backfilledDaily = UsageBillingAggregator.backfillDailyWeeklyRecords(
+            quotaHistory: history,
+            requests: pricedRequests,
+            rules: activeRules,
+            detectedPlans: detectedPlans,
+            existingPersisted: UsageBillingAggregator.mergeDailyWeeklyRecords(existing: existingDaily, incoming: liveDailyRecords),
+            logHorizonStart: cutoff,
+            now: now
+        )
+        let persistedDaily = dailyWeeklyStore.upsert(backfilledDaily + liveDailyRecords, now: now)
+
+        let cacheSnap = currentRemoteCache()
+        return UsageBillingAggregator.precomputeSnapshot(
+            requests: pricedRequests,
+            errors: allErrors,
+            quotaHistory: history,
+            dailyWeeklyRecords: persistedDaily,
             detectedPlans: detectedPlans,
             pricingRules: activeRules,
             quotaSnapshots: quotaSnapshots,

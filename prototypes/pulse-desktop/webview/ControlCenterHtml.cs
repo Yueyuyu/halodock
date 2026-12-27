@@ -243,6 +243,9 @@ namespace CodexCompanion.PulseWebPreview {
     priceQuery: '',
     editingPriceId: null,
     showAddPrice: false,
+    weeklyMetric: 'cost',
+    weeklySeriesByApp: {},
+    weeklyExpandedApps: {},
     payload: null
   };
 
@@ -719,6 +722,11 @@ namespace CodexCompanion.PulseWebPreview {
       if (s.quotaTrend && s.quotaTrend.length >= 2) {
         html += '<div class=""card-el"" style=""margin-top:8px""><div style=""display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3)""><span>本地记录的主窗口剩余率变化 (%)</span><span>' + s.quotaTrend.length + ' 个采样点</span></div>' + sparkSvg(s.quotaTrend, 'var(--green)') + '</div>';
       }
+      if (s.weeklyQuotaSeries && s.weeklyQuotaSeries.length) {
+        html += renderWeeklyQuotaHistory(s.id, s.weeklyQuotaSeries);
+      } else if (s.hasLocalEvents && wins.some(function(w){ return !w.isUnthrottledCompanion && Math.abs((w.durationMs || 0) - 7 * 86400000) <= 86400000; })) {
+        html += '<div class=""card-el"" style=""margin-top:8px;font-size:11px;color:var(--ink-3)"">每日预估周额度：本周期消耗满 1% 且 ≥ 3 次请求后将自动按日归档（最长保留 365 天），便于持续观察周额度是否被动态调整或削减。</div>';
+      }
       html += '</div>';
     });
 
@@ -730,6 +738,105 @@ namespace CodexCompanion.PulseWebPreview {
       });
       html += '</div></div>';
     }
+    return html;
+  }
+
+  function fmtSignedPct(v) {
+    if (v == null || isNaN(v)) return '—';
+    var n = Number(v);
+    if (Math.abs(n) < 0.05) return '0.0%';
+    return (n > 0 ? '+' : '') + n.toFixed(1) + '%';
+  }
+  function deltaToneColor(v) {
+    if (v == null || isNaN(v)) return 'var(--ink-3)';
+    if (v <= -15) return 'var(--red)';
+    if (v <= -5) return 'var(--amber)';
+    if (v >= 15) return 'var(--green)';
+    return 'var(--ink-2)';
+  }
+  function renderWeeklyQuotaHistory(appId, seriesList) {
+    var selKey = state.weeklySeriesByApp[appId];
+    var active = seriesList[0];
+    for (var i = 0; i < seriesList.length; i++) {
+      if (seriesList[i].id === selKey) { active = seriesList[i]; break; }
+    }
+    var showTok = state.weeklyMetric === 'tokens';
+    var pts = active.points || [];
+    var recent = pts.slice(Math.max(0, pts.length - 30));
+    var expanded = !!state.weeklyExpandedApps[appId];
+    var rowsRev = pts.slice().reverse();
+    var visibleRows = expanded ? rowsRev : rowsRev.slice(0, 5);
+
+    var statusPill = '';
+    if (active.status === 'cut') statusPill = '<span class=""pill red"">疑似削减 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
+    else if (active.status === 'raised') statusPill = '<span class=""pill green"">疑似上调 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
+    else if (active.status === 'stable') statusPill = '<span class=""pill green"">基本稳定 ' + esc(fmtSignedPct(active.vsBaselineCostPct)) + '</span>';
+    else if (active.status === 'lowConfidence') statusPill = '<span class=""pill amber"">今日低样本 · 暂不判定</span>';
+    else statusPill = '<span class=""pill"">已记录 ' + pts.length + ' 天 · 持续观察</span>';
+
+    var latestStr = showTok ? (active.latestTokens != null ? fmtTok(active.latestTokens) : '—') : (active.latestCostUSD != null ? fmtUsd(active.latestCostUSD) : '—');
+    var baseVal = showTok ? active.baselineTokens : active.baselineCostUSD;
+    var baseStr = baseVal != null ? (showTok ? fmtTok(baseVal) : fmtUsd(baseVal)) : '—';
+    var vsBase = showTok ? active.vsBaselineTokensPct : active.vsBaselineCostPct;
+    var vsPrev = showTok ? active.vsPreviousDayTokensPct : active.vsPreviousDayCostPct;
+    var vsCycle = showTok ? active.vsPreviousCycleTokensPct : active.vsPreviousCycleCostPct;
+
+    var html = '<div class=""card-el"" style=""margin-top:10px;border-color:' + (active.status === 'cut' ? 'var(--red)' : 'var(--border)') + '"">';
+    html += '<div style=""display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"">';
+    html += '<div style=""display:flex;align-items:center;gap:8px;flex-wrap:wrap""><strong style=""font-size:12.5px"">每日预估周额度记录</strong>' + statusPill + '</div>';
+    html += '<div class=""seg""><button class=""seg-btn' + (!showTok ? ' active' : '') + '"" data-wmetric=""cost"">折合满额 ($)</button><button class=""seg-btn' + (showTok ? ' active' : '') + '"" data-wmetric=""tokens"">满额 Token</button></div></div>';
+
+    if (seriesList.length > 1) {
+      html += '<div style=""display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"">';
+      seriesList.forEach(function(item){
+        var act = item.id === active.id;
+        html += '<button class=""filter-btn' + (act ? ' active' : '') + '"" data-wseries-app=""' + esc(appId) + '"" data-wseries-key=""' + esc(item.id) + '"">' + esc(item.title) + '（' + (item.points ? item.points.length : 0) + ' 天）</button>';
+      });
+      html += '</div>';
+    }
+
+    html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"">';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">最新预估</div><div class=""mono"" style=""font-size:13px;font-weight:700"">' + esc(latestStr) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">近期基线（中位数）</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:var(--ink-2)"">' + esc(baseStr) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较基线</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsBase) + '"">' + esc(fmtSignedPct(vsBase)) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较前一日</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsPrev) + '"">' + esc(fmtSignedPct(vsPrev)) + '</div></div>';
+    if (vsCycle != null) {
+      html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较上周期</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + deltaToneColor(vsCycle) + '"">' + esc(fmtSignedPct(vsCycle)) + '</div></div>';
+    }
+    html += '</div>';
+
+    var maxV = Math.max(1, Number(baseVal || 0));
+    recent.forEach(function(pt){ var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0); if (v > maxV) maxV = v; });
+    maxV = maxV * 1.12;
+    html += '<div class=""card"" style=""padding:8px;margin-bottom:8px""><div style=""display:flex;align-items:flex-end;gap:6px;height:86px"">';
+    recent.forEach(function(pt){
+      var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0);
+      var h = Math.max(5, Math.round((v / maxV) * 64));
+      var dB = showTok ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct;
+      var col = pt.isLowConfidence ? 'var(--amber)' : (dB != null && dB <= -15 ? 'var(--red)' : (dB != null && dB >= 15 ? 'var(--green)' : 'var(--blue)'));
+      var tip = pt.dateKey + '：预估满额 ' + fmtUsd(pt.estimatedFullCostUSD) + ' / ' + fmtTok(pt.estimatedFullTokens) + ' tok（已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '%，' + (pt.requestCount || 0) + ' 次请求）';
+      html += '<div title=""' + esc(tip) + '"" style=""flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0"">';
+      html += '<div style=""width:100%;max-width:28px;height:' + h + 'px;border-radius:4px 4px 2px 2px;background:' + col + ';opacity:' + (pt.isLowConfidence ? '0.5' : '0.88') + '""></div>';
+      html += '<span class=""mono"" style=""font-size:9px;color:var(--ink-3)"">' + esc(pt.dateLabel || '') + '</span></div>';
+    });
+    html += '</div></div>';
+
+    html += '<div style=""display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--ink-3);margin-bottom:6px""><span>按日归档明细（共 ' + pts.length + ' 天 · 本地保留 365 天）</span>';
+    if (rowsRev.length > 5) {
+      html += '<button class=""btn sm"" data-wexpand=""' + esc(appId) + '"">' + (expanded ? '收起明细' : '展开全部 ' + rowsRev.length + ' 天') + '</button>';
+    }
+    html += '</div><div style=""display:flex;flex-direction:column;gap:4px"">';
+    visibleRows.forEach(function(pt){
+      var d = showTok ? (pt.deltaVsBaselineTokensPct != null ? pt.deltaVsBaselineTokensPct : pt.deltaVsPreviousTokensPct) : (pt.deltaVsBaselineCostPct != null ? pt.deltaVsBaselineCostPct : pt.deltaVsPreviousCostPct);
+      var badges = '';
+      if (pt.isNewCycle) badges += ' <span class=""pill blue"">新周期</span>';
+      if (pt.isLowConfidence) badges += ' <span class=""pill amber"">低样本</span>';
+      if (pt.hasFallbackPricing) badges += ' <span class=""pill amber"">估算价</span>';
+      if (pt.sampleSource === 'backfill') badges += ' <span class=""pill"">回填</span>';
+      html += '<div class=""row-card"" style=""padding:6px 10px""><div class=""row-left""><span class=""mono"" style=""font-size:11px;color:var(--ink-2)"">' + esc(pt.dateKey) + '</span>' + badges + '</div>';
+      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px""><strong style=""color:var(--ink)"">' + esc(fmtUsd(pt.estimatedFullCostUSD)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(pt.estimatedFullTokens)) + ' tok</span><strong style=""color:' + deltaToneColor(d) + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
+    });
+    html += '</div></div>';
     return html;
   }
 
@@ -1025,6 +1132,14 @@ namespace CodexCompanion.PulseWebPreview {
       html += '</div>' + renderFloatingPreviewStrip(hex) + '</div></div>';
 
       html += '<div class=""card""><div class=""section-head""><h2>' + tr('桌面悬浮轨交互与布局', 'Floating Rail Behavior & Layout') + '</h2></div>';
+      var curScale = Number(pref.scale || 1);
+      var scaleOptions = [1, 1.25, 1.5, 2];
+      html += '<div class=""setting-row""><div><div class=""setting-title"">' + tr('浮窗大小', 'Rail Size') + '</div><div class=""setting-sub"">' + tr('调整桌面悬浮轨与展开气泡缩放比例', 'Adjust floating rail & bubble display scale') + '</div></div><div class=""seg"">';
+      scaleOptions.forEach(function(sc){
+        var activeSc = Math.abs(curScale - sc) < 0.01;
+        html += '<button class=""seg-btn' + (activeSc ? ' active' : '') + '"" data-set-scale=""' + sc + '"">' + Math.round(sc * 100) + '%</button>';
+      });
+      html += '</div></div>';
       html += '<div class=""setting-row""><div><div class=""setting-title"">显示桌面悬浮轨浮窗</div><div class=""setting-sub"">关闭后仅保留系统托盘图标与本控制中心</div></div><button class=""btn sm"" data-pref=""toggle-floating-visible"" data-val=""' + (!(pref.floatingVisible !== false)) + '"">' + (pref.floatingVisible !== false ? '已开启' : '已隐藏') + '</button></div>';
       html += '<div class=""setting-row""><div><div class=""setting-title"">浮窗始终置顶</div><div class=""setting-sub"">保持悬浮轨显示在其他常规窗口上方</div></div><button class=""btn sm"" data-pref=""always-on-top"" data-val=""' + (!pref.alwaysOnTop) + '"">' + (pref.alwaysOnTop ? '已开启' : '已关闭') + '</button></div>';
       html += '<div class=""setting-row""><div><div class=""setting-title"">贴边自动吸附</div><div class=""setting-sub"">拖动浮窗到屏幕边缘松手时自动贴边收起</div></div><button class=""btn sm"" data-pref=""auto-dock"" data-val=""' + (!pref.autoDock) + '"">' + (pref.autoDock ? '已开启' : '已关闭') + '</button></div>';
@@ -1193,6 +1308,15 @@ namespace CodexCompanion.PulseWebPreview {
     document.querySelectorAll('[data-esev]').forEach(function(b){
       b.onclick = function(){ state.errSeverity = b.getAttribute('data-esev'); render(); };
     });
+    document.querySelectorAll('[data-wmetric]').forEach(function(b){
+      b.onclick = function(){ state.weeklyMetric = b.getAttribute('data-wmetric'); render(); };
+    });
+    document.querySelectorAll('[data-wseries-app]').forEach(function(b){
+      b.onclick = function(){ state.weeklySeriesByApp[b.getAttribute('data-wseries-app')] = b.getAttribute('data-wseries-key'); render(); };
+    });
+    document.querySelectorAll('[data-wexpand]').forEach(function(b){
+      b.onclick = function(){ var id = b.getAttribute('data-wexpand'); state.weeklyExpandedApps[id] = !state.weeklyExpandedApps[id]; render(); };
+    });
 
     var syncPricingBtn = document.getElementById('syncPricingBtn');
     if (syncPricingBtn) syncPricingBtn.onclick = function(){ post({ type:'sync-pricing-catalog' }); };
@@ -1292,6 +1416,9 @@ namespace CodexCompanion.PulseWebPreview {
     });
     document.querySelectorAll('[data-surface-hex]').forEach(function(b){
       b.onclick = function(){ post({ type:'set-surface-hex', value:b.getAttribute('data-surface-hex') }); };
+    });
+    document.querySelectorAll('[data-set-scale]').forEach(function(b){
+      b.onclick = function(){ post({ type:'set-scale', value:Number(b.getAttribute('data-set-scale')) }); };
     });
     var colorInp = document.getElementById('customSurfaceColor');
     if (colorInp) colorInp.onchange = function(){ post({ type:'set-surface-hex', value:colorInp.value }); };

@@ -449,6 +449,37 @@ struct UsageBillingSectionView: View {
                 .padding(10)
                 .background(palette.cardElevatedBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
+
+            if !summary.weeklyQuotaSeries.isEmpty {
+                if model.focusProfile.hidesBillingAmounts {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.inkMuted)
+                        Text("演示隐私已隐藏每日预估周额度金额与对比明细")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(palette.cardElevatedBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    weeklyQuotaHistoryCard(summary)
+                }
+            } else if summary.hasLocalEvents && current.contains(where: { !$0.isUnthrottledCompanion && UsageBillingAggregator.isWeeklyWindow(durationSeconds: $0.durationSeconds) }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.accentBlue)
+                    Text("每日预估周额度：本周期消耗满 1% 且 ≥ 3 次请求后将自动按日归档（最长保留 365 天），便于持续观察周额度是否被动态调整或削减。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                }
+                .padding(10)
+                .background(palette.cardElevatedBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
         }
         .padding(16)
         .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -477,6 +508,405 @@ struct UsageBillingSectionView: View {
         if lower == "gemini" || lower == "gemini models" { return "Gemini 模型" }
         if lower.contains("claude") && lower.contains("gpt") { return "Claude 和 GPT 模型" }
         return raw
+    }
+
+    // MARK: - 每日预估周额度历史与削减/调整观察
+
+    private func weeklyQuotaHistoryCard(_ summary: AppUsageSummary) -> some View {
+        let seriesList = summary.weeklyQuotaSeries
+        let selectedKey = ui.usageSelectedWeeklySeries[summary.id]
+        let activeSeries = seriesList.first(where: { $0.id == selectedKey }) ?? seriesList[0]
+        let showTokens = (ui.usageWeeklyQuotaMetric == "tokens")
+        let isExpanded = ui.usageExpandedWeeklyHistoryApps.contains(summary.id)
+        let recentPoints = Array(activeSeries.points.suffix(30))
+        let rowsNewestFirst = Array(activeSeries.points.reversed())
+        let visibleRows = isExpanded ? rowsNewestFirst : Array(rowsNewestFirst.prefix(5))
+
+        let latestText: String = {
+            if showTokens {
+                return activeSeries.latestTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
+            }
+            return activeSeries.latestCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
+        }()
+        let baselineText: String = {
+            if showTokens {
+                return activeSeries.baselineTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
+            }
+            return activeSeries.baselineCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
+        }()
+        let vsBasePct = showTokens ? activeSeries.vsBaselineTokensPct : activeSeries.vsBaselineCostPct
+        let vsPrevDayPct = showTokens ? activeSeries.vsPreviousDayTokensPct : activeSeries.vsPreviousDayCostPct
+        let vsPrevCyclePct = showTokens ? activeSeries.vsPreviousCycleTokensPct : activeSeries.vsPreviousCycleCostPct
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.accentBlue)
+                Text("每日预估周额度记录")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                weeklyQuotaStatusPill(activeSeries)
+                Spacer(minLength: 6)
+                HStack(spacing: 2) {
+                    weeklyMetricTabButton(title: "折合满额 ($)", metric: "cost")
+                    weeklyMetricTabButton(title: "满额 Token", metric: "tokens")
+                }
+                .padding(2)
+                .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
+            if seriesList.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(seriesList) { item in
+                        let selected = item.id == activeSeries.id
+                        Button {
+                            ui.usageSelectedWeeklySeries[summary.id] = item.id
+                        } label: {
+                            Text(verbatim: "\(item.title)（\(item.points.count) 天）")
+                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(selected ? palette.cardBg : palette.subtleFill, in: Capsule())
+                                .overlay(Capsule().stroke(selected ? palette.green.opacity(0.6) : palette.border, lineWidth: 1))
+                                .foregroundStyle(selected ? palette.inkPrimary : palette.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+            }
+
+            HStack(spacing: 10) {
+                weeklyCompactMetric(
+                    title: "最新预估（\(activeSeries.points.last?.record.dateLabel ?? "—")）",
+                    value: latestText,
+                    valueColor: palette.inkPrimary
+                )
+                weeklyCompactMetric(
+                    title: "近期基线（中位数）",
+                    value: baselineText,
+                    valueColor: palette.inkSecondary
+                )
+                weeklyCompactMetric(
+                    title: "较基线",
+                    value: formatSignedPercent(vsBasePct),
+                    valueColor: deltaColor(vsBasePct)
+                )
+                weeklyCompactMetric(
+                    title: "较前一日",
+                    value: formatSignedPercent(vsPrevDayPct),
+                    valueColor: deltaColor(vsPrevDayPct)
+                )
+                if let vsCycle = vsPrevCyclePct {
+                    weeklyCompactMetric(
+                        title: "较上周期",
+                        value: formatSignedPercent(vsCycle),
+                        valueColor: deltaColor(vsCycle)
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+
+            weeklyQuotaBarChart(
+                points: recentPoints,
+                baselineValue: showTokens ? activeSeries.baselineTokens.map(Double.init) : activeSeries.baselineCostUSD,
+                showTokens: showTokens
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("按日归档明细（共 \(activeSeries.points.count) 天 · 本地保留 365 天）")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    if rowsNewestFirst.count > 5 {
+                        Button(isExpanded ? "收起明细" : "展开全部 \(rowsNewestFirst.count) 天") {
+                            if isExpanded {
+                                ui.usageExpandedWeeklyHistoryApps.remove(summary.id)
+                            } else {
+                                ui.usageExpandedWeeklyHistoryApps.insert(summary.id)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.green)
+                    }
+                }
+
+                ForEach(visibleRows) { pt in
+                    weeklyQuotaHistoryRow(pt, showTokens: showTokens)
+                }
+            }
+        }
+        .padding(12)
+        .background(palette.cardElevatedBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(activeSeries.status == .cut ? palette.red.opacity(0.45) : palette.border, lineWidth: 1)
+        )
+    }
+
+    private func weeklyMetricTabButton(title: String, metric: String) -> some View {
+        let active = ui.usageWeeklyQuotaMetric == metric
+        return Button {
+            ui.usageWeeklyQuotaMetric = metric
+        } label: {
+            Text(verbatim: title)
+                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(active ? palette.cardBg : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(active ? palette.inkPrimary : palette.inkSecondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func weeklyQuotaStatusPill(_ series: WeeklyQuotaSeriesSummary) -> some View {
+        let deltaStr = formatSignedPercent(series.vsBaselineCostPct)
+        switch series.status {
+        case .cut:
+            return StatusPill(text: "疑似削减 \(deltaStr)", color: palette.red)
+        case .raised:
+            return StatusPill(text: "疑似上调 \(deltaStr)", color: palette.green)
+        case .stable:
+            return StatusPill(text: "基本稳定 \(deltaStr)", color: palette.green)
+        case .lowConfidence:
+            let pct = series.points.last?.record.usedPercent ?? 0
+            return StatusPill(text: String(format: "今日低样本（已用 %.1f%%）", pct), color: palette.amber)
+        case .collecting:
+            return StatusPill(text: "已记录 \(series.points.count) 天 · 持续观察", color: palette.inkMuted)
+        }
+    }
+
+    private func weeklyCompactMetric(title: String, value: String, valueColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title)
+                .font(.system(size: 10))
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+            Text(verbatim: value)
+                .font(.system(size: 12.5, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(palette.border, lineWidth: 1))
+    }
+
+    private func weeklyQuotaBarChart(
+        points: [DailyWeeklyQuotaPointSummary],
+        baselineValue: Double?,
+        showTokens: Bool
+    ) -> some View {
+        let values = points.map { showTokens ? Double($0.record.estimatedFullTokens) : $0.record.estimatedFullCostUSD }
+        let maxVal = max(1.0, max(values.max() ?? 1.0, baselineValue ?? 0.0) * 1.15)
+        let chartBarMaxHeight: CGFloat = 76.0
+        let hasCycleMarker = points.contains(where: \.isNewCycle)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if baselineValue != nil || hasCycleMarker {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    if let base = baselineValue, base > 0 {
+                        HStack(spacing: 4) {
+                            Path { p in
+                                p.move(to: CGPoint(x: 0, y: 1))
+                                p.addLine(to: CGPoint(x: 14, y: 1))
+                            }
+                            .stroke(palette.inkMuted.opacity(0.65), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2]))
+                            .frame(width: 14, height: 2)
+                            Text(verbatim: "基线 \(showTokens ? UsageBillingAggregator.formatTokenCount(Int(base.rounded())) : UsageBillingAggregator.formatUSD(base))")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    if hasCycleMarker {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(palette.cyan)
+                                .frame(width: 5, height: 5)
+                            Text("新周期")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                }
+            }
+
+            ZStack(alignment: .bottomLeading) {
+                if let base = baselineValue, base > 0 {
+                    let baseH = CGFloat(min(1.0, max(0.05, base / maxVal))) * chartBarMaxHeight
+                    GeometryReader { geo in
+                        Path { p in
+                            let y = max(4, geo.size.height - 15 - baseH)
+                            p.move(to: CGPoint(x: 0, y: y))
+                            p.addLine(to: CGPoint(x: geo.size.width, y: y))
+                        }
+                        .stroke(palette.inkMuted.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(points) { pt in
+                        let rawVal = showTokens ? Double(pt.record.estimatedFullTokens) : pt.record.estimatedFullCostUSD
+                        let ratio = max(0.06, min(1.0, rawVal / maxVal))
+                        let deltaBase = showTokens ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct
+                        let barColor: Color = {
+                            if pt.record.isLowConfidence { return palette.amber.opacity(0.48) }
+                            if let d = deltaBase, d <= -15.0 { return palette.red.opacity(0.88) }
+                            if let d = deltaBase, d >= 15.0 { return palette.green.opacity(0.88) }
+                            return palette.accentBlue.opacity(0.84)
+                        }()
+                        let shortVal = showTokens
+                            ? UsageBillingAggregator.formatTokenCount(pt.record.estimatedFullTokens)
+                            : UsageBillingAggregator.formatUSD(pt.record.estimatedFullCostUSD)
+                        let tip = weeklyPointTooltip(pt)
+
+                        VStack(spacing: 3) {
+                            if pt.isNewCycle {
+                                Circle()
+                                    .fill(palette.cyan)
+                                    .frame(width: 5, height: 5)
+                            }
+                            if points.count <= 10 {
+                                Text(verbatim: shortVal)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(barColor)
+                                .frame(maxWidth: 30, minHeight: 5, maxHeight: CGFloat(ratio) * chartBarMaxHeight)
+                                .frame(height: max(5, CGFloat(ratio) * chartBarMaxHeight))
+                                .help(tip)
+                            Text(verbatim: pt.record.dateLabel)
+                                .font(.system(size: 9))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: chartBarMaxHeight + 32, alignment: .bottom)
+            }
+            .frame(height: chartBarMaxHeight + 32)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(palette.border, lineWidth: 1))
+    }
+
+    private func weeklyQuotaHistoryRow(_ pt: DailyWeeklyQuotaPointSummary, showTokens: Bool) -> some View {
+        let rec = pt.record
+        let delta = showTokens
+            ? (pt.deltaVsBaselineTokensPct ?? pt.deltaVsPreviousTokensPct)
+            : (pt.deltaVsBaselineCostPct ?? pt.deltaVsPreviousCostPct)
+        return HStack(spacing: 8) {
+            Text(verbatim: rec.dateKey)
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 78, alignment: .leading)
+
+            HStack(spacing: 4) {
+                if pt.isNewCycle {
+                    StatusPill(text: "新周期", color: palette.cyan)
+                }
+                if rec.isLowConfidence {
+                    StatusPill(text: "低样本", color: palette.amber)
+                }
+                if rec.hasFallbackPricing {
+                    StatusPill(text: "估算价", color: palette.amber)
+                }
+                if rec.sampleSource == "backfill" {
+                    StatusPill(text: "回填", color: palette.inkMuted)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Text(verbatim: UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD))
+                .font(.system(size: 11.5, weight: showTokens ? .medium : .bold))
+                .monospacedDigit()
+                .foregroundStyle(showTokens ? palette.inkSecondary : palette.inkPrimary)
+
+            Text(verbatim: UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens) + " tok")
+                .font(.system(size: 11, weight: showTokens ? .bold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(showTokens ? palette.inkPrimary : palette.inkMuted)
+                .frame(minWidth: 68, alignment: .trailing)
+
+            Text(verbatim: formatSignedPercent(delta))
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(deltaColor(delta))
+                .frame(width: 52, alignment: .trailing)
+
+            Text(verbatim: String(format: "已用 %.1f%% · %d次", rec.usedPercent, rec.requestCount))
+                .font(.system(size: 10))
+                .monospacedDigit()
+                .foregroundStyle(palette.inkMuted)
+                .frame(minWidth: 96, alignment: .trailing)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .help(weeklyPointTooltip(pt))
+    }
+
+    private func weeklyPointTooltip(_ pt: DailyWeeklyQuotaPointSummary) -> String {
+        let rec = pt.record
+        var parts: [String] = [
+            "\(rec.dateKey) · \(rec.windowLabel)",
+            "预估满周额度：\(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens)) Token",
+            String(format: "当日观测：本周期已用 %.1f%%（%@ / %@，%d 次请求）", rec.usedPercent, UsageBillingAggregator.formatTokenCount(rec.usedTokens), UsageBillingAggregator.formatUSD(rec.usedCostUSD), rec.requestCount)
+        ]
+        if let dBase = pt.deltaVsBaselineCostPct {
+            parts.append("较基线变化：\(formatSignedPercent(dBase))")
+        }
+        if let dPrev = pt.deltaVsPreviousCostPct {
+            parts.append("较前一日变化：\(formatSignedPercent(dPrev))")
+        }
+        if let plan = rec.planLabel {
+            parts.append("套餐：\(plan)")
+        }
+        if pt.isNewCycle {
+            parts.append("标记：新周周期首日记录")
+        }
+        if rec.isLowConfidence {
+            parts.append("提示：样本偏小（已用 < 5% 或请求 < 10 次），误差可能偏大")
+        }
+        if rec.sampleSource == "backfill" {
+            parts.append("来源：由已有本地额度历史与日志自动回填")
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    private func formatSignedPercent(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        if abs(value) < 0.05 { return "0.0%" }
+        return String(format: "%+.1f%%", value)
+    }
+
+    private func deltaColor(_ value: Double?) -> Color {
+        guard let value else { return palette.inkMuted }
+        if value <= -15.0 { return palette.red }
+        if value <= -5.0 { return palette.amber }
+        if value >= 15.0 { return palette.green }
+        return palette.inkSecondary
     }
 
     private func fallbackPricingPill(for win: WindowUsageAttribution) -> some View {

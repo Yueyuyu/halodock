@@ -1004,9 +1004,103 @@ struct QuotaHistoryPoint: Codable, Equatable {
     let windowID: String
     let windowLabel: String
     let remaining: Int
+    let remainingPercent: Double?
     let resetsAtMs: Int64?
 
+    init(
+        timestampMs: Int64,
+        appID: String,
+        windowID: String,
+        windowLabel: String,
+        remaining: Int,
+        remainingPercent: Double? = nil,
+        resetsAtMs: Int64?
+    ) {
+        self.timestampMs = timestampMs
+        self.appID = appID
+        self.windowID = windowID
+        self.windowLabel = windowLabel
+        self.remaining = remaining
+        self.remainingPercent = remainingPercent
+        self.resetsAtMs = resetsAtMs
+    }
+
+    var effectiveRemainingPercent: Double {
+        min(max(remainingPercent ?? Double(remaining), 0.0), 100.0)
+    }
+
     var timestamp: Date { Date(timeIntervalSince1970: Double(timestampMs) / 1000.0) }
+}
+
+/// 每日记录的「100% 满周期预估周额度」快照，用于长期追踪官方周额度是否被动态调整或削减。
+struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
+    let dateKey: String             // yyyy-MM-dd (本地自然日)
+    let appID: String               // PulseAppID.rawValue
+    let seriesKey: String           // 规范化周额度序列键，如 codex::weekly / antigravity::gemini
+    let windowLabel: String         // 展示标签，如 周限额 / Gemini 模型 · 周限额
+    let modelGroupLabel: String?
+    let estimatedFullTokens: Int
+    let estimatedFullCostUSD: Double
+    let usedTokens: Int
+    let usedCostUSD: Double
+    let usedPercent: Double         // 当日观测时本周期已用百分比 (0...100)
+    let remainingPercent: Double    // 当日观测时本周期剩余百分比 (0...100)
+    let requestCount: Int
+    let resetsAtMs: Int64?          // 所属周周期的重置时间，用于区分周期内波动与跨周期调整
+    let planLabel: String?
+    let hasFallbackPricing: Bool
+    let sampleSource: String        // "live" | "backfill"
+    let recordedAtMs: Int64
+
+    var id: String { "\(dateKey)::\(seriesKey)" }
+
+    /// 消耗不足 5% 或请求次数不足 10 次时，整数百分比舍入误差较大，标记为低样本避免误报削减。
+    var isLowConfidence: Bool {
+        usedPercent < 5.0 || requestCount < 10
+    }
+
+    var dateLabel: String {
+        guard dateKey.count == 10 else { return dateKey }
+        return String(dateKey.dropFirst(5)).replacingOccurrences(of: "-", with: "/")
+    }
+}
+
+enum WeeklyQuotaShiftStatus: String, Equatable, Sendable {
+    case collecting     // 记录天数不足 2 天
+    case lowConfidence  // 最新一日已用比例 < 5% 或请求偏少，暂不判定削减/上调
+    case cut            // 相对基线显著下降（<= -15%）
+    case raised         // 相对基线显著上调（>= +15%）
+    case stable         // 相对基线波动在 ±15% 内
+}
+
+struct DailyWeeklyQuotaPointSummary: Identifiable, Equatable, Sendable {
+    let record: DailyWeeklyQuotaRecord
+    let deltaVsPreviousCostPct: Double?
+    let deltaVsBaselineCostPct: Double?
+    let deltaVsPreviousTokensPct: Double?
+    let deltaVsBaselineTokensPct: Double?
+    let isNewCycle: Bool
+
+    var id: String { record.id }
+}
+
+struct WeeklyQuotaSeriesSummary: Identifiable, Equatable, Sendable {
+    let id: String                  // seriesKey
+    let appID: PulseAppID
+    let title: String               // 如「周限额」「Gemini 模型」「Claude / GPT 模型」
+    let modelGroupLabel: String?
+    let points: [DailyWeeklyQuotaPointSummary] // 按日期升序（旧 -> 新）
+    let baselineCostUSD: Double?
+    let baselineTokens: Int?
+    let latestCostUSD: Double?
+    let latestTokens: Int?
+    let vsPreviousDayCostPct: Double?
+    let vsBaselineCostPct: Double?
+    let vsPreviousCycleCostPct: Double?
+    let vsPreviousDayTokensPct: Double?
+    let vsBaselineTokensPct: Double?
+    let vsPreviousCycleTokensPct: Double?
+    let status: WeeklyQuotaShiftStatus
 }
 
 /// 单个额度窗口（例如 5 小时限额 / 周限额 / Gemini 模型周限额）内的 Token 与折合美元归因及 100% 满额反推。
@@ -1242,6 +1336,45 @@ struct AppUsageSummary: Identifiable, Equatable {
     let averageSpeedTps: Double?
     let windowAttributions: [WindowUsageAttribution]
     let quotaTrend: [Double]
+    let weeklyQuotaSeries: [WeeklyQuotaSeriesSummary]
+
+    init(
+        id: PulseAppID,
+        capability: UsageDataCapability,
+        planLabel: String?,
+        hasLocalEvents: Bool,
+        requestCount: Int,
+        errorCount: Int,
+        uncachedInputTokens: Int,
+        cachedInputTokens: Int,
+        cacheWriteTokens: Int,
+        outputTokens: Int,
+        reasoningTokens: Int,
+        estimatedCostUSD: Double,
+        cacheSavingsUSD: Double,
+        averageSpeedTps: Double?,
+        windowAttributions: [WindowUsageAttribution],
+        quotaTrend: [Double],
+        weeklyQuotaSeries: [WeeklyQuotaSeriesSummary] = []
+    ) {
+        self.id = id
+        self.capability = capability
+        self.planLabel = planLabel
+        self.hasLocalEvents = hasLocalEvents
+        self.requestCount = requestCount
+        self.errorCount = errorCount
+        self.uncachedInputTokens = uncachedInputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.outputTokens = outputTokens
+        self.reasoningTokens = reasoningTokens
+        self.estimatedCostUSD = estimatedCostUSD
+        self.cacheSavingsUSD = cacheSavingsUSD
+        self.averageSpeedTps = averageSpeedTps
+        self.windowAttributions = windowAttributions
+        self.quotaTrend = quotaTrend
+        self.weeklyQuotaSeries = weeklyQuotaSeries
+    }
 
     var totalTokens: Int {
         uncachedInputTokens + cachedInputTokens + cacheWriteTokens + outputTokens
@@ -1260,6 +1393,7 @@ struct UsageBillingSnapshot: Equatable {
     let requests: [UsageRequestEvent]
     let errors: [UsageErrorEvent]
     let quotaHistory: [QuotaHistoryPoint]
+    let dailyWeeklyRecords: [DailyWeeklyQuotaRecord]
     let detectedPlans: [PulseAppID: String]
     let pricingRules: [ModelPriceRule]
     let uncataloguedModels: [UncataloguedModelInfo]
@@ -1278,6 +1412,7 @@ struct UsageBillingSnapshot: Equatable {
         requests: [UsageRequestEvent],
         errors: [UsageErrorEvent],
         quotaHistory: [QuotaHistoryPoint],
+        dailyWeeklyRecords: [DailyWeeklyQuotaRecord] = [],
         detectedPlans: [PulseAppID: String],
         pricingRules: [ModelPriceRule],
         uncataloguedModels: [UncataloguedModelInfo] = [],
@@ -1295,6 +1430,7 @@ struct UsageBillingSnapshot: Equatable {
         self.requests = requests
         self.errors = errors
         self.quotaHistory = quotaHistory
+        self.dailyWeeklyRecords = dailyWeeklyRecords
         self.detectedPlans = detectedPlans
         self.pricingRules = pricingRules
         self.uncataloguedModels = uncataloguedModels
@@ -1455,6 +1591,7 @@ enum UsageBillingAggregator {
         requests rawRequests: [UsageRequestEvent],
         errors: [UsageErrorEvent],
         quotaHistory: [QuotaHistoryPoint],
+        dailyWeeklyRecords: [DailyWeeklyQuotaRecord] = [],
         detectedPlans: [PulseAppID: String],
         pricingRules: [ModelPriceRule],
         quotaSnapshots: [PulseAppID: AppQuotaSnapshot],
@@ -1478,6 +1615,7 @@ enum UsageBillingAggregator {
             requests: pricedRequests,
             errors: errors,
             quotaHistory: quotaHistory,
+            dailyWeeklyRecords: dailyWeeklyRecords,
             detectedPlans: detectedPlans,
             pricingRules: pricingRules,
             uncataloguedModels: uncatalogued,
@@ -1535,6 +1673,7 @@ enum UsageBillingAggregator {
             requests: pricedRequests,
             errors: errors,
             quotaHistory: quotaHistory,
+            dailyWeeklyRecords: dailyWeeklyRecords,
             detectedPlans: detectedPlans,
             pricingRules: pricingRules,
             uncataloguedModels: uncatalogued,
@@ -1547,6 +1686,379 @@ enum UsageBillingAggregator {
             requestsByApp: reqsByApp,
             errorsByApp: errsByApp
         )
+    }
+
+    static func isWeeklyWindow(durationSeconds: TimeInterval) -> Bool {
+        abs(durationSeconds - 7 * 86_400) <= 86_400
+    }
+
+    static func weeklySeriesKeyAndTitle(appID: PulseAppID, modelGroupLabel: String?) -> (key: String, title: String) {
+        if let raw = modelGroupLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let lower = raw.lowercased()
+            if lower.contains("gemini") && !lower.contains("claude") && !lower.contains("gpt") {
+                return ("\(appID.rawValue)::gemini", "Gemini 模型")
+            }
+            if lower.contains("claude") || lower.contains("gpt") {
+                return ("\(appID.rawValue)::claude-gpt", "Claude / GPT 模型")
+            }
+            let slug = lower
+                .replacingOccurrences(of: " ", with: "-")
+                .replacingOccurrences(of: "/", with: "-")
+            return ("\(appID.rawValue)::\(slug)", raw)
+        }
+        return ("\(appID.rawValue)::weekly", "周限额")
+    }
+
+    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        let y = comps.year ?? 1970
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    /// 从当前实时窗口归因提取当日「预估周额度」记录（与额度卡 1:1 对齐）。
+    static func extractLiveDailyWeeklyRecords(
+        attributions: [WindowUsageAttribution],
+        detectedPlans: [PulseAppID: String],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [DailyWeeklyQuotaRecord] {
+        let today = dayKey(for: now, calendar: calendar)
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+        var out: [DailyWeeklyQuotaRecord] = []
+        for win in attributions {
+            guard !win.isUnthrottledCompanion,
+                  isWeeklyWindow(durationSeconds: win.durationSeconds),
+                  let fullTok = win.estimatedFullTokens, fullTok > 0,
+                  let fullUsd = win.estimatedFullCostUSD, fullUsd > 0 else { continue }
+            let series = weeklySeriesKeyAndTitle(appID: win.appID, modelGroupLabel: win.modelGroupLabel)
+            let label = win.modelGroupLabel != nil ? "\(series.title) · 周限额" : "周限额"
+            out.append(DailyWeeklyQuotaRecord(
+                dateKey: today,
+                appID: win.appID.rawValue,
+                seriesKey: series.key,
+                windowLabel: label,
+                modelGroupLabel: win.modelGroupLabel,
+                estimatedFullTokens: fullTok,
+                estimatedFullCostUSD: (fullUsd * 10000.0).rounded() / 10000.0,
+                usedTokens: win.totalTokens,
+                usedCostUSD: (win.estimatedCostUSD * 10000.0).rounded() / 10000.0,
+                usedPercent: ((win.usedFraction * 100.0) * 10.0).rounded() / 10.0,
+                remainingPercent: (win.remainingPercent * 10.0).rounded() / 10.0,
+                requestCount: win.requestCount,
+                resetsAtMs: win.resetsAt.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) },
+                planLabel: detectedPlans[win.appID],
+                hasFallbackPricing: win.hasFallbackPricing,
+                sampleSource: "live",
+                recordedAtMs: nowMs
+            ))
+        }
+        return out
+    }
+
+    /// 合并每日预估周额度记录：
+    /// 1. 同日同序列中 live 优先于 backfill；
+    /// 2. 同一周周期内以最新观测为准（可实时捕获盘中削减或定价校准）；
+    /// 3. 若同日发生周周期重置，在新周期达到 >= 5% 已用前保留重置前的高置信度样本，避免重置首条 1% 噪声覆盖当日数据。
+    static func mergeDailyWeeklyRecords(
+        existing: [DailyWeeklyQuotaRecord],
+        incoming: [DailyWeeklyQuotaRecord]
+    ) -> [DailyWeeklyQuotaRecord] {
+        var map: [String: DailyWeeklyQuotaRecord] = [:]
+        for r in existing { map[r.id] = r }
+
+        for cand in incoming {
+            guard let cur = map[cand.id] else {
+                map[cand.id] = cand
+                continue
+            }
+            if cur.sampleSource != "live" && cand.sampleSource == "live" {
+                map[cand.id] = cand
+                continue
+            }
+            if cur.sampleSource == "live" && cand.sampleSource != "live" {
+                continue
+            }
+            if cur.sampleSource == "backfill" && cand.sampleSource == "backfill" {
+                // 回填记录允许被最新价目重算覆盖
+                map[cand.id] = cand
+                continue
+            }
+            // 两条均为 live
+            let sameCycle: Bool = {
+                guard let a = cur.resetsAtMs, let b = cand.resetsAtMs else { return true }
+                return abs(a - b) <= 3_600_000
+            }()
+            if sameCycle {
+                if cand.recordedAtMs >= cur.recordedAtMs {
+                    map[cand.id] = cand
+                }
+            } else if let a = cur.resetsAtMs, let b = cand.resetsAtMs, b > a {
+                // 新周期：新周期已用 >= 5% 或旧样本本身不足 5% 时切到新周期
+                if cand.usedPercent >= 5.0 || cur.usedPercent < 5.0 {
+                    map[cand.id] = cand
+                }
+            } else if cand.recordedAtMs >= cur.recordedAtMs {
+                map[cand.id] = cand
+            }
+        }
+
+        return map.values.sorted { lhs, rhs in
+            if lhs.dateKey != rhs.dateKey { return lhs.dateKey < rhs.dateKey }
+            return lhs.seriesKey < rhs.seriesKey
+        }
+    }
+
+    /// 结合已有 `quota-history.jsonl` 与本地请求日志，为缺失历史日自动回填每日预估周额度（仅回填完整 7 天周期位于日志扫描范围内的日期）。
+    static func backfillDailyWeeklyRecords(
+        quotaHistory: [QuotaHistoryPoint],
+        requests: [UsageRequestEvent],
+        rules: [ModelPriceRule],
+        detectedPlans: [PulseAppID: String],
+        existingPersisted: [DailyWeeklyQuotaRecord],
+        logHorizonStart: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [DailyWeeklyQuotaRecord] {
+        guard !quotaHistory.isEmpty, !requests.isEmpty else { return [] }
+        let liveIDs = Set(existingPersisted.filter { $0.sampleSource == "live" }.map(\.id))
+
+        var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
+        for r in requests { reqsByApp[r.appID, default: []].append(r) }
+
+        struct GroupBucketKey: Hashable {
+            let dateKey: String
+            let appID: PulseAppID
+            let seriesKey: String
+        }
+        struct WeeklyHistoryCandidate {
+            let point: QuotaHistoryPoint
+            let groupLabel: String?
+            let seriesTitle: String
+        }
+
+        var grouped: [GroupBucketKey: [WeeklyHistoryCandidate]] = [:]
+        for pt in quotaHistory {
+            guard let appID = PulseAppID(rawValue: pt.appID),
+                  let appReqs = reqsByApp[appID], !appReqs.isEmpty else { continue }
+            let dur = inferWindowDurationSeconds(label: pt.windowLabel, shortTag: pt.windowID)
+            guard isWeeklyWindow(durationSeconds: dur) else { continue }
+            guard let resetsMs = pt.resetsAtMs, resetsMs > pt.timestampMs else { continue }
+            let remPct = pt.effectiveRemainingPercent
+            let usedPct = max(0.0, min(100.0, 100.0 - remPct))
+            guard usedPct >= 1.0 else { continue }
+
+            let group: String? = appID == .antigravity ? inferAntigravityGroup(from: pt.windowLabel) : nil
+            let series = weeklySeriesKeyAndTitle(appID: appID, modelGroupLabel: group)
+            let dKey = dayKey(for: pt.timestamp, calendar: calendar)
+            let recordID = "\(dKey)::\(series.key)"
+            if liveIDs.contains(recordID) { continue }
+
+            let key = GroupBucketKey(dateKey: dKey, appID: appID, seriesKey: series.key)
+            grouped[key, default: []].append(WeeklyHistoryCandidate(
+                point: pt,
+                groupLabel: group,
+                seriesTitle: series.title
+            ))
+        }
+
+        var backfilled: [DailyWeeklyQuotaRecord] = []
+        for (key, items) in grouped {
+            let sorted = items.sorted { $0.point.timestampMs < $1.point.timestampMs }
+            // 按周期（resetsAt 四舍五入到小时）归组，优先取当日最晚周期中已达 >=5% 消耗的最新点，否则取当日最高置信周期的最新点
+            var cycleOrder: [Int64] = []
+            var byCycle: [Int64: [WeeklyHistoryCandidate]] = [:]
+            for item in sorted {
+                let bucket = (item.point.resetsAtMs ?? 0) / 3_600_000
+                if byCycle[bucket] == nil { cycleOrder.append(bucket) }
+                byCycle[bucket, default: []].append(item)
+            }
+            var chosen: WeeklyHistoryCandidate?
+            for bucket in cycleOrder.reversed() {
+                if let lastInCycle = byCycle[bucket]?.last {
+                    let u = 100.0 - lastInCycle.point.effectiveRemainingPercent
+                    if u >= 5.0 {
+                        chosen = lastInCycle
+                        break
+                    }
+                }
+            }
+            if chosen == nil {
+                chosen = sorted.last
+            }
+            guard let picked = chosen, let resetsMs = picked.point.resetsAtMs else { continue }
+
+            let ptDate = picked.point.timestamp
+            let resetsDate = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0)
+            let windowStart = resetsDate.addingTimeInterval(-7 * 86_400)
+            // 仅当完整周周期起点落在日志扫描视野内时才回填，杜绝因早期日志被截断而误判削减
+            guard windowStart >= logHorizonStart else { continue }
+
+            let remPct = picked.point.effectiveRemainingPercent
+            let usedFrac = max(0.0, min(1.0, (100.0 - remPct) / 100.0))
+            guard usedFrac >= 0.01 else { continue }
+
+            var wTokens = 0
+            var wCost = 0.0
+            var wCount = 0
+            var hasFallback = false
+            for r in (reqsByApp[key.appID] ?? []) where r.timestamp >= windowStart && r.timestamp <= ptDate.addingTimeInterval(60) {
+                guard matchesModelGroup(modelName: r.modelName, groupLabel: picked.groupLabel) else { continue }
+                wTokens += r.totalTokens
+                wCost += r.estimatedCostUSD(rules: rules)
+                wCount += 1
+                if !hasFallback, !ModelPricingEngine.isGenericPlaceholderModel(r.modelName),
+                   r.resolvedMatchKind(rules: rules).isFallback {
+                    hasFallback = true
+                }
+            }
+            guard wCount >= 3, wTokens > 0, wCost > 0 else { continue }
+            let fullTok = Double(wTokens) / usedFrac
+            let fullUsd = wCost / usedFrac
+            guard fullTok.isFinite, fullTok > 0, fullTok < Double(Int.max / 2), fullUsd.isFinite, fullUsd > 0 else { continue }
+
+            let label = picked.groupLabel != nil ? "\(picked.seriesTitle) · 周限额" : "周限额"
+            backfilled.append(DailyWeeklyQuotaRecord(
+                dateKey: key.dateKey,
+                appID: key.appID.rawValue,
+                seriesKey: key.seriesKey,
+                windowLabel: label,
+                modelGroupLabel: picked.groupLabel,
+                estimatedFullTokens: Int(fullTok.rounded()),
+                estimatedFullCostUSD: (fullUsd * 10000.0).rounded() / 10000.0,
+                usedTokens: wTokens,
+                usedCostUSD: (wCost * 10000.0).rounded() / 10000.0,
+                usedPercent: ((usedFrac * 100.0) * 10.0).rounded() / 10.0,
+                remainingPercent: (remPct * 10.0).rounded() / 10.0,
+                requestCount: wCount,
+                resetsAtMs: resetsMs,
+                planLabel: detectedPlans[key.appID],
+                hasFallbackPricing: hasFallback,
+                sampleSource: "backfill",
+                recordedAtMs: picked.point.timestampMs
+            ))
+        }
+
+        return backfilled.sorted { lhs, rhs in
+            if lhs.dateKey != rhs.dateKey { return lhs.dateKey < rhs.dateKey }
+            return lhs.seriesKey < rhs.seriesKey
+        }
+    }
+
+    private static func medianDouble(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count % 2 == 1 {
+            return sorted[mid]
+        }
+        return (sorted[mid - 1] + sorted[mid]) / 2.0
+    }
+
+    private static func percentChange(current: Double, reference: Double?) -> Double? {
+        guard let reference, reference > 0.0001 else { return nil }
+        let pct = ((current - reference) / reference) * 100.0
+        guard pct.isFinite else { return nil }
+        return (pct * 10.0).rounded() / 10.0
+    }
+
+    static func buildWeeklyQuotaSeriesSummaries(
+        records: [DailyWeeklyQuotaRecord],
+        appID: PulseAppID
+    ) -> [WeeklyQuotaSeriesSummary] {
+        let appRecords = records.filter { $0.appID == appID.rawValue }
+        guard !appRecords.isEmpty else { return [] }
+
+        var bySeries: [String: [DailyWeeklyQuotaRecord]] = [:]
+        for r in appRecords {
+            bySeries[r.seriesKey, default: []].append(r)
+        }
+
+        return bySeries.keys.sorted().compactMap { key -> WeeklyQuotaSeriesSummary? in
+            let sorted = (bySeries[key] ?? []).sorted { $0.dateKey < $1.dateKey }
+            guard let latest = sorted.last else { return nil }
+
+            let prior = Array(sorted.dropLast())
+            let reliablePrior = prior.filter { !$0.isLowConfidence }
+            let baselinePool = Array((reliablePrior.isEmpty ? prior : reliablePrior).suffix(14))
+            let baselineCost = medianDouble(baselinePool.map(\.estimatedFullCostUSD))
+            let baselineTokensDouble = medianDouble(baselinePool.map { Double($0.estimatedFullTokens) })
+            let baselineTokens = baselineTokensDouble.map { Int($0.rounded()) }
+
+            // 寻找上一个不同周周期中的最高置信度样本，便于区分「跨周期削减」与「周期内波动」
+            let prevCycleRecord: DailyWeeklyQuotaRecord? = {
+                guard let latestReset = latest.resetsAtMs else { return nil }
+                let earlierCycleRecords = prior.filter { rec in
+                    guard let rReset = rec.resetsAtMs else { return false }
+                    return abs(latestReset - rReset) > 24 * 3_600 * 1000
+                }
+                guard let prevReset = earlierCycleRecords.last?.resetsAtMs else { return nil }
+                let samePrevCycle = earlierCycleRecords.filter { rec in
+                    guard let rReset = rec.resetsAtMs else { return false }
+                    return abs(rReset - prevReset) <= 24 * 3_600 * 1000
+                }
+                return samePrevCycle.max { a, b in
+                    if abs(a.usedPercent - b.usedPercent) > 0.5 { return a.usedPercent < b.usedPercent }
+                    return a.recordedAtMs < b.recordedAtMs
+                }
+            }()
+
+            var points: [DailyWeeklyQuotaPointSummary] = []
+            for idx in sorted.indices {
+                let rec = sorted[idx]
+                let prev = idx > 0 ? sorted[idx - 1] : nil
+                let isNewCycle: Bool = {
+                    guard let prev, let a = prev.resetsAtMs, let b = rec.resetsAtMs else { return false }
+                    return abs(b - a) > 24 * 3_600 * 1000
+                }()
+                points.append(DailyWeeklyQuotaPointSummary(
+                    record: rec,
+                    deltaVsPreviousCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: prev?.estimatedFullCostUSD),
+                    deltaVsBaselineCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: baselineCost),
+                    deltaVsPreviousTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: prev.map { Double($0.estimatedFullTokens) }),
+                    deltaVsBaselineTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: baselineTokensDouble),
+                    isNewCycle: isNewCycle
+                ))
+            }
+
+            let vsPrevDayCost = points.last?.deltaVsPreviousCostPct
+            let vsBaseCost = percentChange(current: latest.estimatedFullCostUSD, reference: baselineCost)
+            let vsPrevCycleCost = percentChange(current: latest.estimatedFullCostUSD, reference: prevCycleRecord?.estimatedFullCostUSD)
+            let vsPrevDayTok = points.last?.deltaVsPreviousTokensPct
+            let vsBaseTok = percentChange(current: Double(latest.estimatedFullTokens), reference: baselineTokensDouble)
+            let vsPrevCycleTok = percentChange(current: Double(latest.estimatedFullTokens), reference: prevCycleRecord.map { Double($0.estimatedFullTokens) })
+
+            let status: WeeklyQuotaShiftStatus = {
+                if sorted.count < 2 { return .collecting }
+                if latest.isLowConfidence { return .lowConfidence }
+                if let delta = vsBaseCost {
+                    if delta <= -15.0 { return .cut }
+                    if delta >= 15.0 { return .raised }
+                }
+                return .stable
+            }()
+
+            let title = weeklySeriesKeyAndTitle(appID: appID, modelGroupLabel: latest.modelGroupLabel).title
+            return WeeklyQuotaSeriesSummary(
+                id: key,
+                appID: appID,
+                title: title,
+                modelGroupLabel: latest.modelGroupLabel,
+                points: points,
+                baselineCostUSD: baselineCost,
+                baselineTokens: baselineTokens,
+                latestCostUSD: latest.estimatedFullCostUSD,
+                latestTokens: latest.estimatedFullTokens,
+                vsPreviousDayCostPct: vsPrevDayCost,
+                vsBaselineCostPct: vsBaseCost,
+                vsPreviousCycleCostPct: vsPrevCycleCost,
+                vsPreviousDayTokensPct: vsPrevDayTok,
+                vsBaselineTokensPct: vsBaseTok,
+                vsPreviousCycleTokensPct: vsPrevCycleTok,
+                status: status
+            )
+        }
     }
 
     static func inferWindowDurationSeconds(label: String, shortTag: String) -> TimeInterval {
@@ -1767,6 +2279,10 @@ enum UsageBillingAggregator {
                 .filter { primaryWindowID == nil || $0.windowID == primaryWindowID }
                 .suffix(24)
                 .map { Double($0.remaining) }
+            let weeklySeries = buildWeeklyQuotaSeriesSummaries(
+                records: snapshot.dailyWeeklyRecords,
+                appID: appID
+            )
 
             return AppUsageSummary(
                 id: appID,
@@ -1784,7 +2300,8 @@ enum UsageBillingAggregator {
                 cacheSavingsUSD: totalSavings,
                 averageSpeedTps: avgTps,
                 windowAttributions: attributions,
-                quotaTrend: trend
+                quotaTrend: trend,
+                weeklyQuotaSeries: weeklySeries
             )
         }
     }

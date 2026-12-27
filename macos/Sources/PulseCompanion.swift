@@ -253,6 +253,17 @@ enum OfflineBundleSmoke {
             print("FAIL blank light floating dock"); return false
         }
         model.resetFloatingSurfaceColor()
+        for scale in [0.80, 1.30] {
+            model.setFloatingRailScale(scale)
+            let expW = Int(FloatingPlacement.scaledCanvasWidth(scale: scale))
+            let expH = Int(FloatingPlacement.scaledCanvasHeight(logicalHeight: FloatingPlacement.canvasHeight, scale: scale))
+            guard let scaledExpanded = FloatingWindowController.offscreenBitmap(model, mode: .expanded, attached: true),
+                  hasInk(scaledExpanded, minWidth: expW, minHeight: expH) else {
+                print("FAIL blank scaled floating dock scale=\(scale)")
+                return false
+            }
+        }
+        model.resetFloatingRailScale()
         let qaDir = ProcessInfo.processInfo.environment["HALODOCK_DUMP_QA_DIR"]
         for theme in ControlCenterTheme.allCases {
             for section in ControlCenterSection.allCases {
