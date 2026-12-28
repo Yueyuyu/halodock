@@ -66,18 +66,59 @@ state.payload.usage = {
     }]
   }, {
     id: 'antigravity', capability: 'fullLocalAndQuota', capabilityBadge: '额度 + 本地日志',
-    hasLocalEvents: true, windowAttributions: [], quotaTrend: [],
+    hasLocalEvents: true,
+    windowAttributions: [{
+      id: 'antigravity:gemini-5h', windowLabel: '5 小时限额', shortTag: '5h', modelGroupLabel: 'Gemini 模型',
+      remaining: 50, remainingPercent: 50.0, usedPercent: 50.0,
+      resetsAtMs: Date.now() + 7200000, durationMs: 5 * 3600000,
+      totalTokens: 320000000, estimatedCostUSD: 140.0,
+      estimatedFullTokens: 640000000, estimatedFullCostUSD: 280.0,
+      estimatedRemainingTokens: 320000000, estimatedRemainingCostUSD: 140.0,
+      activeModelName: 'Gemini Carbon', activeModelKey: 'gemini-carbon',
+      activeModelFullTokens: 250000000, activeModelFullCostUSD: 180.0,
+      activeModelRemainingTokens: 125000000, activeModelRemainingCostUSD: 90.0,
+      hasMultiModelCalibration: true,
+      modelCapacities: [
+        { modelKey: 'gemini-carbon', modelName: 'Gemini Carbon', estimatedFullCostUSD: 180.0, estimatedFullTokens: 250000000, observedQuotaBurn: 1.2, isCalibrated: true },
+        { modelKey: 'gemini-neon', modelName: 'Gemini Neon', estimatedFullCostUSD: 620.0, estimatedFullTokens: 1700000000, observedQuotaBurn: 0.3, isCalibrated: true }
+      ],
+      requestCount: 150, hasLocalTokenData: true, isUnthrottledCompanion: false, fallbackModels: []
+    }],
+    quotaTrend: [],
     weeklyQuotaSeries: [{
-      id: 'antigravity::gemini', appId: 'antigravity', title: 'Gemini 模型', status: 'modelMixShift',
+      id: 'antigravity::gemini', appId: 'antigravity', title: 'Gemini 模型', status: 'stable',
+      baselineCostUSD: 750.0, baselineTokens: 1300000000,
+      latestCostUSD: 742.5, latestTokens: 1287000000,
+      vsPreviousDayCostPct: 3.1, vsBaselineCostPct: -1.0, vsPreviousCycleCostPct: -1.0,
+      vsPreviousDayTokensPct: 2.8, vsBaselineTokensPct: -1.0, vsPreviousCycleTokensPct: -1.0,
+      baselineDominantModel: 'Gemini Carbon', baselineDominantModelKey: 'gemini-carbon',
+      latestDominantModel: 'Gemini Carbon', latestDominantModelKey: 'gemini-carbon', latestDominantModelShare: 0.78,
+      baselineMatchedSameModel: true, isMultiModelPool: true, distinctModelCount: 2,
+      defaultReferenceModelKey: 'gemini-carbon', defaultReferenceModelName: 'Gemini Carbon',
+      modelCapacities: [
+        { modelKey: 'gemini-carbon', modelName: 'Gemini Carbon', estimatedFullCostUSD: 745.0, estimatedFullTokens: 1290000000, observedQuotaBurn: 1.1, isCalibrated: true },
+        { modelKey: 'gemini-neon', modelName: 'Gemini Neon', estimatedFullCostUSD: 2320.0, estimatedFullTokens: 6850000000, observedQuotaBurn: 0.25, isCalibrated: true }
+      ],
+      baselineModelCapacities: [
+        { modelKey: 'gemini-carbon', modelName: 'Gemini Carbon', estimatedFullCostUSD: 750.0, estimatedFullTokens: 1300000000, observedQuotaBurn: 0.9, isCalibrated: true },
+        { modelKey: 'gemini-neon', modelName: 'Gemini Neon', estimatedFullCostUSD: 2300.0, estimatedFullTokens: 6800000000, observedQuotaBurn: 0.2, isCalibrated: true }
+      ],
+      points: [
+        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 5560000000, estimatedFullCostUSD: 1941.5, usedPercent: 13.0, requestCount: 2800, isLowConfidence: false, isNewCycle: true, dominantModel: 'Gemini Neon', dominantModelKey: 'gemini-neon', dominantModelShare: 0.91, modelSlices: [{ modelKey: 'gemini-neon', modelName: 'Gemini Neon', share: 0.91 }, { modelKey: 'gemini-carbon', modelName: 'Gemini Carbon', share: 0.09 }], costEfficiencyRatio: 0.96, tokenEfficiencyRatio: 0.96, isModelMixMismatch: false, sampleSource: 'live', deltaVsPreviousCostPct: -4.0, deltaVsBaselineCostPct: -4.0 },
+        { dateKey: '2026-12-28', dateLabel: '12/28', estimatedFullTokens: 3180000000, estimatedFullCostUSD: 1303.1, usedPercent: 32.5, requestCount: 4100, isLowConfidence: false, isNewCycle: false, dominantModel: 'Gemini Neon', dominantModelKey: 'gemini-neon', dominantModelShare: 0.63, marginalModelName: 'Gemini Carbon', marginalModelKey: 'gemini-carbon', marginalModelShare: 0.78, modelSlices: [{ modelKey: 'gemini-neon', modelName: 'Gemini Neon', share: 0.63 }, { modelKey: 'gemini-carbon', modelName: 'Gemini Carbon', share: 0.37 }], costEfficiencyRatio: 0.99, tokenEfficiencyRatio: 0.99, isModelMixMismatch: false, sampleSource: 'live', deltaVsPreviousCostPct: 3.1, deltaVsBaselineCostPct: -1.0 }
+      ]
+    }, {
+      id: 'antigravity::claude-gpt', appId: 'antigravity', title: 'Claude / GPT 模型', status: 'modelMixShift',
       baselineCostUSD: 860.0, baselineTokens: 1500000000,
       latestCostUSD: 1860.0, latestTokens: 5100000000,
-      vsPreviousDayCostPct: 30.1, vsBaselineCostPct: 116.3, vsPreviousCycleCostPct: 157.0,
-      baselineDominantModel: 'Gemini Carbon', baselineDominantModelKey: 'gemini-carbon',
-      latestDominantModel: 'Gemini Neon', latestDominantModelKey: 'gemini-neon', latestDominantModelShare: 0.89,
-      baselineMatchedSameModel: false,
+      vsPreviousDayCostPct: null, vsBaselineCostPct: null, vsPreviousCycleCostPct: null,
+      vsPreviousDayTokensPct: null, vsBaselineTokensPct: null, vsPreviousCycleTokensPct: null,
+      baselineDominantModel: 'Claude Opus 5.5', baselineDominantModelKey: 'claude-opus-5-5',
+      latestDominantModel: 'Claude Sonnet 4.6', latestDominantModelKey: 'claude-sonnet-4-6', latestDominantModelShare: 0.89,
+      baselineMatchedSameModel: false, isMultiModelPool: false, distinctModelCount: 2,
       points: [
-        { dateKey: '2026-12-24', dateLabel: '12/24', estimatedFullTokens: 1500000000, estimatedFullCostUSD: 860.0, usedPercent: 45.0, requestCount: 200, isLowConfidence: false, isNewCycle: false, dominantModel: 'Gemini Carbon', dominantModelShare: 0.73, isModelMixMismatch: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
-        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 5100000000, estimatedFullCostUSD: 1860.0, usedPercent: 10.5, requestCount: 1500, isLowConfidence: false, isNewCycle: true, dominantModel: 'Gemini Neon', dominantModelShare: 0.89, isModelMixMismatch: true, sampleSource: 'live', deltaVsPreviousCostPct: 116.3, deltaVsBaselineCostPct: 116.3 }
+        { dateKey: '2026-12-24', dateLabel: '12/24', estimatedFullTokens: 1500000000, estimatedFullCostUSD: 860.0, usedPercent: 45.0, requestCount: 200, isLowConfidence: false, isNewCycle: false, dominantModel: 'Claude Opus 5.5', dominantModelShare: 0.95, isModelMixMismatch: false, sampleSource: 'backfill', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: 0.0 },
+        { dateKey: '2026-12-27', dateLabel: '12/27', estimatedFullTokens: 5100000000, estimatedFullCostUSD: 1860.0, usedPercent: 10.5, requestCount: 1500, isLowConfidence: false, isNewCycle: true, dominantModel: 'Claude Sonnet 4.6', dominantModelShare: 0.89, isModelMixMismatch: true, sampleSource: 'live', deltaVsPreviousCostPct: null, deltaVsBaselineCostPct: null }
       ]
     }]
   }],
@@ -108,9 +149,21 @@ assert.match(quotaHtml, /含估算单价/);
 assert.match(quotaHtml, /ChatGPT Pro Lite/);
 assert.match(quotaHtml, /每日预估周额度记录/);
 assert.match(quotaHtml, /疑似削减 -31\.1%/);
-assert.match(quotaHtml, /模型切换 · 改用 Neon/);
-assert.match(quotaHtml, /Neon 89%/);
-assert.match(quotaHtml, /新周期/);
+assert.match(quotaHtml, /基本稳定 -1\.0%/);
+assert.match(quotaHtml, /单模型满周参考/);
+assert.match(quotaHtml, /Neon 63% · Carbon 37%/);
+assert.match(quotaHtml, /当日 Carbon/);
+assert.match(quotaHtml, /Carbon 满额/);
+assert.match(quotaHtml, /按 Carbon 约剩 \$90\.00/);
+assert.match(quotaHtml, /单模型满额参考：Carbon \$180\.00 · Neon \$620\.00/);
+state.weeklyRefModelBySeries['antigravity::gemini'] = 'gemini-neon';
+const neonRulerHtml = renderUsage();
+assert.match(neonRulerHtml, /最新等效（Neon）/);
+assert.match(neonRulerHtml, /\$2277/);
+state.weeklySeriesByApp['antigravity'] = 'antigravity::claude-gpt';
+const shiftHtml = renderUsage();
+assert.match(shiftHtml, /模型切换 · 改用 Sonnet 4\.6/);
+assert.match(shiftHtml, /新周期/);
 state.prefTab = 'appearance';
 state.payload.preferences.scale = 1.25;
 const prefHtml = renderPreferences();

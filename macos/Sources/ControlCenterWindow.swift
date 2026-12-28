@@ -408,6 +408,7 @@ final class ControlCenterUIState: ObservableObject {
     @Published var usageNewOutputText: String = "10.0"
     @Published var usageWeeklyQuotaMetric: String = "cost" // "cost" | "tokens"
     @Published var usageSelectedWeeklySeries: [PulseAppID: String] = [:]
+    @Published var usageSelectedReferenceModels: [String: String] = [:]
     @Published var usageExpandedWeeklyHistoryApps: Set<PulseAppID> = []
 
     init(section: ControlCenterSection = .overview) {

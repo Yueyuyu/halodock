@@ -1546,6 +1546,127 @@ enum CoreTests {
         )
         let seriesUnverified = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(records: backfilled + [unverifiedDay], appID: .codex)
         try check(seriesUnverified.count == 1 && seriesUnverified[0].status == .unverifiedPricing, "fallback pricing suppresses false cut alarm as .unverifiedPricing")
+
+        // Multi-model shared pool capacity solver (Plan A):
+        // True capacities: Carbon = $750 (1.3B tok), Neon = $2300 (6.8B tok).
+        // Day 1 (cycle 1): 40% used on pure Carbon ($300) -> raw full $750
+        // Day 2 (cycle 2): 13% used ($229 Neon + $23.4 Carbon = $252.4, Neon 90.7%) -> raw full $1941.5
+        // Day 3 (cycle 2): user switches to Carbon -> 32.5% used ($266 Neon + $157.5 Carbon = $423.5, Neon still 62.8% >= 55%!) -> raw full drops -32.9% to $1303.1
+        let c1Rst = Int64(cycle1Reset.timeIntervalSince1970 * 1000.0)
+        let c2Rst = Int64(cycle2Reset.timeIntervalSince1970 * 1000.0)
+        let pureCarbonRec = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-24", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 1_300_000_000, estimatedFullCostUSD: 750.0,
+            usedTokens: 520_000_000, usedCostUSD: 300.0, usedPercent: 40.0, remainingPercent: 60.0,
+            requestCount: 600, resetsAtMs: c1Rst, planLabel: nil, hasFallbackPricing: false, sampleSource: "backfill",
+            recordedAtMs: Int64(dayMinus5.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 1.0,
+            modelSlices: [
+                QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 520_000_000, usedCostUSD: 300.0, requestCount: 600, share: 1.0)
+            ]
+        )
+        let mostlyNeonRec = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-27", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 5_560_000_000, estimatedFullCostUSD: 1941.5,
+            usedTokens: 722_800_000, usedCostUSD: 252.4, usedPercent: 13.0, remainingPercent: 87.0,
+            requestCount: 2800, resetsAtMs: c2Rst, planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(dayMinus1.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.91,
+            modelSlices: [
+                QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 677_000_000, usedCostUSD: 229.0, requestCount: 2600, share: 0.9073),
+                QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 45_800_000, usedCostUSD: 23.4, requestCount: 200, share: 0.0927)
+            ]
+        )
+        let mixedSwitchBackRec = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-28", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 3_180_000_000, estimatedFullCostUSD: 1303.1,
+            usedTokens: 1_033_500_000, usedCostUSD: 423.5, usedPercent: 32.5, remainingPercent: 67.5,
+            requestCount: 4100, resetsAtMs: c2Rst, planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.63,
+            modelSlices: [
+                QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 786_000_000, usedCostUSD: 266.0, requestCount: 3000, share: 0.6281),
+                QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 247_500_000, usedCostUSD: 157.5, requestCount: 1100, share: 0.3719)
+            ]
+        )
+        let multiStable = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(
+            records: [pureCarbonRec, mostlyNeonRec, mixedSwitchBackRec],
+            appID: .antigravity
+        )
+        try check(multiStable.count == 1 && multiStable[0].status == .stable, "switching from Neon back to Carbon (63% Neon / 37% Carbon) solves per-model weights and reports .stable instead of false -33% cut")
+        try check(abs(multiStable[0].vsBaselineCostPct ?? 99.0) < 6.0, "normalized vsBaselineCostPct stays within ±6% despite -32.9% raw mixed USD drop")
+        try check(multiStable[0].points.last?.marginalModelKey == "gemini-carbon", "detects Gemini Carbon as latest intra-cycle marginal active model")
+        try check(multiStable[0].calibratedModels.count == 2, "calibrates independent 100% capacities for both Carbon and Neon")
+        let carbonRuler = multiStable[0].resolvedView(selectedReferenceModelKey: "gemini-carbon")
+        let neonRuler = multiStable[0].resolvedView(selectedReferenceModelKey: "gemini-neon")
+        try check((carbonRuler.latestCostUSD ?? 0) > 680 && (carbonRuler.latestCostUSD ?? 0) < 820, "Carbon ruler normalizes mixed day to ~$750 Carbon scale")
+        try check((neonRuler.latestCostUSD ?? 0) > 2050 && (neonRuler.latestCostUSD ?? 0) < 2550, "Neon ruler normalizes mixed day to ~$2300 Neon scale")
+
+        // True quota cut during a multi-model mix must STILL be caught as .cut
+        let c3Rst = c2Rst + 7 * 86_400 * 1000
+        let trueMixedCutRec = DailyWeeklyQuotaRecord(
+            dateKey: "2027-01-03", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 1_100_000_000, estimatedFullCostUSD: 662.5,
+            usedTokens: 440_000_000, usedCostUSD: 265.0, usedPercent: 40.0, remainingPercent: 60.0,
+            requestCount: 1500, resetsAtMs: c3Rst, planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.addingTimeInterval(6 * 86_400).timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 0.57,
+            modelSlices: [
+                // Expected burn = 150 / 750 (20%) + 115 / 2300 (5%) = 25%, but actual usedPercent = 40% => -37.5% cut!
+                QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 260_000_000, usedCostUSD: 150.0, requestCount: 800, share: 0.566),
+                QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 180_000_000, usedCostUSD: 115.0, requestCount: 700, share: 0.434)
+            ]
+        )
+        let multiTrueCut = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(
+            records: [pureCarbonRec, mostlyNeonRec, mixedSwitchBackRec, trueMixedCutRec],
+            appID: .antigravity
+        )
+        try check(multiTrueCut.count == 1 && multiTrueCut[0].status == .cut && (multiTrueCut[0].vsBaselineCostPct ?? 0) <= -30.0, "detects genuine -37.5% pool cut even on a 57%/43% multi-model mixed day")
+
+        // Brand-new install with no prior Carbon baseline switching intra-cycle to uncalibrated Argon -> suppresses false cut as .modelMixShift
+        let uncalSwitchRec = DailyWeeklyQuotaRecord(
+            dateKey: "2026-12-28", appID: "antigravity", seriesKey: "antigravity::gemini",
+            windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 3_000_000_000, estimatedFullCostUSD: 1250.0,
+            usedTokens: 900_000_000, usedCostUSD: 375.0, usedPercent: 30.0, remainingPercent: 70.0,
+            requestCount: 3500, resetsAtMs: c2Rst, planLabel: nil, hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.61,
+            modelSlices: [
+                QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 677_000_000, usedCostUSD: 229.0, requestCount: 2600, share: 0.6107),
+                QuotaModelUsageSlice(modelKey: "gemini-argon", modelName: "Gemini Argon", usedTokens: 223_000_000, usedCostUSD: 146.0, requestCount: 900, share: 0.3893)
+            ]
+        )
+        let uncalSwitchSummary = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(
+            records: [mostlyNeonRec, uncalSwitchRec],
+            appID: .antigravity
+        )
+        try check(uncalSwitchSummary.count == 1 && uncalSwitchSummary[0].status == .modelMixShift, "intra-cycle switch to uncalibrated model (39% Argon) suppresses false cut alarm as .modelMixShift")
+
+        // WindowUsageAttribution active-model projection for shared 5h / weekly windows across apps (Codex / Antigravity / Claude)
+        let shared5hAttr = WindowUsageAttribution(
+            id: "codex:5h", appID: .codex, windowLabel: "5 小时限额", shortTag: "5h",
+            remaining: 50, remainingPercent: 50.0, resetsAt: now.addingTimeInterval(2 * 3600), durationSeconds: 5 * 3600,
+            modelGroupLabel: nil, totalTokens: 120_000_000, estimatedCostUSD: 170.0, cacheSavingsUSD: 0, requestCount: 90,
+            hasLocalTokenData: true,
+            dominantModel: "GPT-5.4", dominantModelKey: "gpt-5.4", dominantModelShare: 0.65,
+            modelSlices: [
+                // Expected burn = 110 / 440 (25%) + 60 / 240 (25%) = 50% == actual 50% used!
+                QuotaModelUsageSlice(modelKey: "gpt-5.4", modelName: "GPT-5.4", usedTokens: 90_000_000, usedCostUSD: 110.0, requestCount: 60, share: 0.647),
+                QuotaModelUsageSlice(modelKey: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", usedTokens: 30_000_000, usedCostUSD: 60.0, requestCount: 30, share: 0.353)
+            ],
+            modelCapacities: [
+                ModelQuotaCapacityEstimate(modelKey: "gpt-5.4", modelName: "GPT-5.4", estimatedFullCostUSD: 440.0, estimatedFullTokens: 360_000_000, observedQuotaBurn: 0.50, isCalibrated: true),
+                ModelQuotaCapacityEstimate(modelKey: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", estimatedFullCostUSD: 240.0, estimatedFullTokens: 120_000_000, observedQuotaBurn: 0.40, isCalibrated: true)
+            ],
+            activeModelName: "GPT-6.3 Astra", activeModelKey: "gpt-6.3-astra"
+        )
+        try check(shared5hAttr.hasMultiModelCalibration, "shared 5h window activates multi-model active projection")
+        try check(abs((shared5hAttr.activeModelFullCostUSD ?? 0) - 240.0) < 1.0 && abs((shared5hAttr.activeModelRemainingCostUSD ?? 0) - 120.0) < 1.0, "active model remaining capacity accurately reflects 50% of Astra ($120) instead of inflated mixed average ($170)")
     }
 
     static func platformFeaturesTests() throws {

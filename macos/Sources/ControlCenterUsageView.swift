@@ -518,25 +518,43 @@ struct UsageBillingSectionView: View {
         let activeSeries = seriesList.first(where: { $0.id == selectedKey }) ?? seriesList[0]
         let showTokens = (ui.usageWeeklyQuotaMetric == "tokens")
         let isExpanded = ui.usageExpandedWeeklyHistoryApps.contains(summary.id)
+        let selectedRefModelKey = ui.usageSelectedReferenceModels[activeSeries.id]
+        let resolved = activeSeries.resolvedView(selectedReferenceModelKey: selectedRefModelKey)
         let recentPoints = Array(activeSeries.points.suffix(30))
         let rowsNewestFirst = Array(activeSeries.points.reversed())
         let visibleRows = isExpanded ? rowsNewestFirst : Array(rowsNewestFirst.prefix(5))
 
         let latestText: String = {
             if showTokens {
-                return activeSeries.latestTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
+                return resolved.latestTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
             }
-            return activeSeries.latestCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
+            return resolved.latestCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
         }()
         let baselineText: String = {
             if showTokens {
-                return activeSeries.baselineTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
+                return resolved.baselineTokens.map { UsageBillingAggregator.formatTokenCount($0) } ?? "—"
             }
-            return activeSeries.baselineCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
+            return resolved.baselineCostUSD.map { UsageBillingAggregator.formatUSD($0) } ?? "—"
         }()
         let vsBasePct = showTokens ? activeSeries.vsBaselineTokensPct : activeSeries.vsBaselineCostPct
         let vsPrevDayPct = showTokens ? activeSeries.vsPreviousDayTokensPct : activeSeries.vsPreviousDayCostPct
         let vsPrevCyclePct = showTokens ? activeSeries.vsPreviousCycleTokensPct : activeSeries.vsPreviousCycleCostPct
+        let dateLabelStr = activeSeries.points.last?.record.dateLabel ?? "—"
+        let latestMetricTitle: String = {
+            if resolved.isMultiModelNormalized, let refName = resolved.referenceModelName {
+                return "最新等效（\(dateLabelStr) · \(shortDominantModelTag(refName))）"
+            }
+            return "最新预估（\(dateLabelStr)）"
+        }()
+        let baselineMetricTitle: String = {
+            if resolved.isMultiModelNormalized, let refName = resolved.referenceModelName {
+                return "同模型基线（\(shortDominantModelTag(refName))）"
+            }
+            if activeSeries.baselineMatchedSameModel, let bName = activeSeries.baselineDominantModel {
+                return "同模型基线（\(shortDominantModelTag(bName))）"
+            }
+            return "近期基线（中位数）"
+        }()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -578,17 +596,19 @@ struct UsageBillingSectionView: View {
                 }
             }
 
+            if activeSeries.isMultiModelPool {
+                weeklyModelCapacityRulerBar(series: activeSeries, resolved: resolved, showTokens: showTokens)
+            }
+
             let suppressDeltaColor = activeSeries.status == .modelMixShift || activeSeries.status == .lowConfidence || activeSeries.status == .unverifiedPricing
             HStack(spacing: 10) {
                 weeklyCompactMetric(
-                    title: "最新预估（\(activeSeries.points.last?.record.dateLabel ?? "—")）",
+                    title: latestMetricTitle,
                     value: latestText,
                     valueColor: palette.inkPrimary
                 )
                 weeklyCompactMetric(
-                    title: activeSeries.baselineMatchedSameModel && activeSeries.baselineDominantModel != nil
-                        ? "同模型基线（\(shortDominantModelTag(activeSeries.baselineDominantModel!))）"
-                        : "近期基线（中位数）",
+                    title: baselineMetricTitle,
                     value: baselineText,
                     valueColor: palette.inkSecondary
                 )
@@ -612,7 +632,7 @@ struct UsageBillingSectionView: View {
                 Spacer(minLength: 0)
             }
 
-            if let note = weeklyQuotaContextNote(activeSeries) {
+            if let note = weeklyQuotaContextNote(activeSeries, resolved: resolved) {
                 HStack(spacing: 6) {
                     Image(systemName: activeSeries.status == .modelMixShift || activeSeries.status == .unverifiedPricing ? "info.circle.fill" : "sparkles")
                         .font(.system(size: 10.5))
@@ -630,8 +650,9 @@ struct UsageBillingSectionView: View {
 
             weeklyQuotaBarChart(
                 series: activeSeries,
+                resolved: resolved,
                 points: recentPoints,
-                baselineValue: showTokens ? activeSeries.baselineTokens.map(Double.init) : activeSeries.baselineCostUSD,
+                baselineValue: showTokens ? resolved.baselineTokens.map(Double.init) : resolved.baselineCostUSD,
                 showTokens: showTokens
             )
 
@@ -656,7 +677,7 @@ struct UsageBillingSectionView: View {
                 }
 
                 ForEach(visibleRows) { pt in
-                    weeklyQuotaHistoryRow(pt, showTokens: showTokens)
+                    weeklyQuotaHistoryRow(pt, resolved: resolved, showTokens: showTokens)
                 }
             }
         }
@@ -666,6 +687,62 @@ struct UsageBillingSectionView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(activeSeries.status == .cut ? palette.red.opacity(0.45) : palette.border, lineWidth: 1)
         )
+    }
+
+    private func weeklyModelCapacityRulerBar(
+        series: WeeklyQuotaSeriesSummary,
+        resolved: ResolvedWeeklySeriesView,
+        showTokens: Bool
+    ) -> some View {
+        let calModels = series.calibratedModels
+        let uncalModels = series.modelCapacities.filter { !$0.isCalibrated && $0.observedQuotaBurn >= 0.01 }
+        return HStack(spacing: 6) {
+            Text("单模型满周参考")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(palette.inkMuted)
+                .fixedSize(horizontal: true, vertical: false)
+
+            ForEach(calModels) { cap in
+                let isSelected = resolved.referenceModelKey?.lowercased() == cap.modelKey.lowercased()
+                let valStr = showTokens
+                    ? (UsageBillingAggregator.formatTokenCount(cap.estimatedFullTokens) + " tok")
+                    : UsageBillingAggregator.formatUSD(cap.estimatedFullCostUSD)
+                Button {
+                    ui.usageSelectedReferenceModels[series.id] = cap.modelKey
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(isSelected ? palette.green : palette.inkMuted.opacity(0.45))
+                            .frame(width: 5, height: 5)
+                        Text(verbatim: "\(shortDominantModelTag(cap.modelName)) ≈ \(valStr)")
+                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(isSelected ? palette.cardBg : palette.subtleFill, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(isSelected ? palette.green.opacity(0.65) : palette.border, lineWidth: 1)
+                    )
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                }
+                .buttonStyle(.plain)
+                .help("若满周 100% 全用 \(cap.modelName)，预计可用约 \(UsageBillingAggregator.formatUSD(cap.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(cap.estimatedFullTokens)) Token（点击切换图表折算标尺）")
+            }
+
+            ForEach(uncalModels.prefix(2)) { cap in
+                Text(verbatim: "\(shortDominantModelTag(cap.modelName)) 积累中")
+                    .font(.system(size: 10))
+                    .foregroundStyle(palette.inkMuted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(palette.subtleFill, in: Capsule())
+                    .help("\(cap.modelName) 当前累计消耗样本尚不足 5% 周额度，满 5% 后自动给出独立满周容量")
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private func weeklyMetricTabButton(title: String, metric: String) -> some View {
@@ -687,11 +764,15 @@ struct UsageBillingSectionView: View {
 
     private func shortDominantModelTag(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.lowercased().hasPrefix("gemini 4 ") {
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("gemini 4 ") {
             return String(trimmed.dropFirst("Gemini 4 ".count))
         }
-        if trimmed.lowercased().hasPrefix("gemini ") {
+        if lower.hasPrefix("gemini ") {
             return String(trimmed.dropFirst("Gemini ".count))
+        }
+        if lower.hasPrefix("claude ") {
+            return String(trimmed.dropFirst("Claude ".count))
         }
         return trimmed
     }
@@ -723,13 +804,12 @@ struct UsageBillingSectionView: View {
         }
     }
 
-    private func weeklyQuotaContextNote(_ series: WeeklyQuotaSeriesSummary) -> String? {
+    private func weeklyQuotaContextNote(_ series: WeeklyQuotaSeriesSummary, resolved: ResolvedWeeklySeriesView) -> String? {
         switch series.status {
         case .modelMixShift:
             let latestName = series.latestDominantModel ?? "当前模型"
             let shareStr = series.latestDominantModelShare.map { String(format: "（%.0f%%）", $0 * 100.0) } ?? ""
-            let baseName = series.baselineDominantModel ?? "历史模型"
-            return "当前主用 \(latestName)\(shareStr)，近期高样本基线主用 \(baseName)；共用池不同模型的扣额权重不同，待同模型累计满 10% 样本后再判定增减。"
+            return "当前切换至 \(latestName)\(shareStr)，该模型尚在积累独立扣额基线；共用池不同模型扣额权重不同，待该模型累计消耗满 5% 周额度并达高样本阈值后再判定增减。"
         case .unverifiedPricing:
             return "本周期包含尚未收录精确单价的模型，暂不判定额度削减或上调，可前往「模型单价」同步或校对。"
         case .lowConfidence:
@@ -741,9 +821,8 @@ struct UsageBillingSectionView: View {
             }
             return "前期记录均未满 10% 高样本阈值，暂不判定削减或上调。"
         case .cut, .raised, .stable:
-            let distinctModels = Set(series.points.compactMap { $0.record.dominantModelKey })
-            if series.baselineMatchedSameModel, distinctModels.count > 1, let m = series.baselineDominantModel {
-                return "近期基线已自动对齐同主用模型（\(m)）的高样本日，避免切换模型干扰判定。"
+            if resolved.isMultiModelNormalized, let refName = resolved.referenceModelName {
+                return "已按各模型实测扣额权重解算独立满额，并统一折算为 \(refName) 等效标尺（点击上方模型胶囊可切换标尺），消除混用与切换模型造成的假性波动。"
             }
             return nil
         case .collecting:
@@ -771,20 +850,26 @@ struct UsageBillingSectionView: View {
 
     private func weeklyQuotaBarChart(
         series: WeeklyQuotaSeriesSummary,
+        resolved: ResolvedWeeklySeriesView,
         points: [DailyWeeklyQuotaPointSummary],
         baselineValue: Double?,
         showTokens: Bool
     ) -> some View {
-        let values = points.map { showTokens ? Double($0.record.estimatedFullTokens) : $0.record.estimatedFullCostUSD }
+        let values = points.map { pt -> Double in
+            if showTokens {
+                return Double(resolved.pointTokensByID[pt.id] ?? pt.record.estimatedFullTokens)
+            }
+            return resolved.pointCostByID[pt.id] ?? pt.record.estimatedFullCostUSD
+        }
         let maxVal = max(1.0, max(values.max() ?? 1.0, baselineValue ?? 0.0) * 1.15)
         let chartBarMaxHeight: CGFloat = 76.0
         let hasCycleMarker = points.contains(where: \.isNewCycle)
         let baselineLabelPrefix: String = {
-            if let baseM = series.baselineDominantModel {
-                let distinctModels = Set(points.compactMap { $0.record.dominantModelKey })
-                if distinctModels.count > 1 {
-                    return "\(shortDominantModelTag(baseM)) 基线"
-                }
+            if resolved.isMultiModelNormalized, let refName = resolved.referenceModelName {
+                return "\(shortDominantModelTag(refName)) 等效基线"
+            }
+            if let baseM = series.baselineDominantModel, series.distinctModelCount > 1 {
+                return "\(shortDominantModelTag(baseM)) 基线"
             }
             return "基线"
         }()
@@ -836,7 +921,9 @@ struct UsageBillingSectionView: View {
 
                 HStack(alignment: .bottom, spacing: 6) {
                     ForEach(points) { pt in
-                        let rawVal = showTokens ? Double(pt.record.estimatedFullTokens) : pt.record.estimatedFullCostUSD
+                        let dispTok = resolved.pointTokensByID[pt.id] ?? pt.record.estimatedFullTokens
+                        let dispCost = resolved.pointCostByID[pt.id] ?? pt.record.estimatedFullCostUSD
+                        let rawVal = showTokens ? Double(dispTok) : dispCost
                         let ratio = max(0.06, min(1.0, rawVal / maxVal))
                         let deltaBase = showTokens ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct
                         let barColor: Color = {
@@ -849,9 +936,9 @@ struct UsageBillingSectionView: View {
                             return palette.accentBlue.opacity(0.84)
                         }()
                         let shortVal = showTokens
-                            ? UsageBillingAggregator.formatTokenCount(pt.record.estimatedFullTokens)
-                            : UsageBillingAggregator.formatUSD(pt.record.estimatedFullCostUSD)
-                        let tip = weeklyPointTooltip(pt)
+                            ? UsageBillingAggregator.formatTokenCount(dispTok)
+                            : UsageBillingAggregator.formatUSD(dispCost)
+                        let tip = weeklyPointTooltip(pt, resolved: resolved)
 
                         VStack(spacing: 3) {
                             if pt.isNewCycle {
@@ -891,11 +978,42 @@ struct UsageBillingSectionView: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(palette.border, lineWidth: 1))
     }
 
-    private func weeklyQuotaHistoryRow(_ pt: DailyWeeklyQuotaPointSummary, showTokens: Bool) -> some View {
+    private func formatModelMixLabel(for rec: DailyWeeklyQuotaRecord) -> String? {
+        let topSlices = rec.effectiveModelSlices.filter { $0.share >= 0.08 }.prefix(2)
+        if topSlices.count >= 2 {
+            return topSlices.map { s in
+                String(format: "%@ %.0f%%", shortDominantModelTag(s.modelName), s.share * 100.0)
+            }.joined(separator: " · ")
+        }
+        if let first = topSlices.first {
+            return String(format: "%@ %.0f%%", shortDominantModelTag(first.modelName), first.share * 100.0)
+        }
+        if let dom = rec.dominantModel, !dom.isEmpty {
+            let shareSuffix = rec.dominantModelShare.map { String(format: " %.0f%%", $0 * 100.0) } ?? ""
+            return "\(shortDominantModelTag(dom))\(shareSuffix)"
+        }
+        return nil
+    }
+
+    private func weeklyQuotaHistoryRow(
+        _ pt: DailyWeeklyQuotaPointSummary,
+        resolved: ResolvedWeeklySeriesView,
+        showTokens: Bool
+    ) -> some View {
         let rec = pt.record
+        let dispCost = resolved.pointCostByID[pt.id] ?? rec.estimatedFullCostUSD
+        let dispTok = resolved.pointTokensByID[pt.id] ?? rec.estimatedFullTokens
         let delta = showTokens
             ? (pt.deltaVsBaselineTokensPct ?? pt.deltaVsPreviousTokensPct)
             : (pt.deltaVsBaselineCostPct ?? pt.deltaVsPreviousCostPct)
+        let showRawMixHint = resolved.isMultiModelNormalized
+            && rec.estimatedFullCostUSD > 0
+            && abs(dispCost - rec.estimatedFullCostUSD) / rec.estimatedFullCostUSD >= 0.08
+        let marginalShifted: Bool = {
+            guard let mKey = pt.marginalModelKey, let dKey = rec.dominantModelKey else { return false }
+            return mKey.lowercased() != dKey.lowercased() && (pt.marginalModelShare ?? 0) >= 0.55
+        }()
+
         return HStack(spacing: 8) {
             Text(verbatim: rec.dateKey)
                 .font(.system(size: 11, weight: .medium))
@@ -904,9 +1022,11 @@ struct UsageBillingSectionView: View {
                 .frame(width: 78, alignment: .leading)
 
             HStack(spacing: 4) {
-                if let dom = rec.dominantModel, !dom.isEmpty {
-                    let shareSuffix = rec.dominantModelShare.map { String(format: " %.0f%%", $0 * 100.0) } ?? ""
-                    StatusPill(text: "\(shortDominantModelTag(dom))\(shareSuffix)", color: pt.isModelMixMismatch ? palette.accentBlue : palette.inkMuted)
+                if let mixLabel = formatModelMixLabel(for: rec) {
+                    StatusPill(text: mixLabel, color: pt.isModelMixMismatch ? palette.accentBlue : palette.inkMuted)
+                }
+                if marginalShifted, let mName = pt.marginalModelName {
+                    StatusPill(text: "当日 \(shortDominantModelTag(mName))", color: palette.accentBlue)
                 }
                 if pt.isNewCycle {
                     StatusPill(text: "新周期", color: palette.cyan)
@@ -924,12 +1044,20 @@ struct UsageBillingSectionView: View {
 
             Spacer(minLength: 4)
 
-            Text(verbatim: UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD))
+            if showRawMixHint {
+                Text(verbatim: "实推 \(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD))")
+                    .font(.system(size: 9.5))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+
+            Text(verbatim: UsageBillingAggregator.formatUSD(dispCost))
                 .font(.system(size: 11.5, weight: showTokens ? .medium : .bold))
                 .monospacedDigit()
                 .foregroundStyle(showTokens ? palette.inkSecondary : palette.inkPrimary)
 
-            Text(verbatim: UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens) + " tok")
+            Text(verbatim: UsageBillingAggregator.formatTokenCount(dispTok) + " tok")
                 .font(.system(size: 11, weight: showTokens ? .bold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(showTokens ? palette.inkPrimary : palette.inkMuted)
@@ -950,25 +1078,37 @@ struct UsageBillingSectionView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .help(weeklyPointTooltip(pt))
+        .help(weeklyPointTooltip(pt, resolved: resolved))
     }
 
-    private func weeklyPointTooltip(_ pt: DailyWeeklyQuotaPointSummary) -> String {
+    private func weeklyPointTooltip(_ pt: DailyWeeklyQuotaPointSummary, resolved: ResolvedWeeklySeriesView) -> String {
         let rec = pt.record
-        var parts: [String] = [
-            "\(rec.dateKey) · \(rec.windowLabel)",
-            "预估满周额度：\(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens)) Token",
-            String(format: "当日观测：本周期已用 %.1f%%（%@ / %@，%d 次请求）", rec.usedPercent, UsageBillingAggregator.formatTokenCount(rec.usedTokens), UsageBillingAggregator.formatUSD(rec.usedCostUSD), rec.requestCount)
-        ]
+        let dispCost = resolved.pointCostByID[pt.id] ?? rec.estimatedFullCostUSD
+        let dispTok = resolved.pointTokensByID[pt.id] ?? rec.estimatedFullTokens
+        var parts: [String] = ["\(rec.dateKey) · \(rec.windowLabel)"]
+        if resolved.isMultiModelNormalized, let refName = resolved.referenceModelName {
+            parts.append("按 \(refName) 等效折算满周：\(UsageBillingAggregator.formatUSD(dispCost)) / \(UsageBillingAggregator.formatTokenCount(dispTok)) Token")
+            parts.append("本周期混合线性外推：\(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens)) Token")
+        } else {
+            parts.append("预估满周额度：\(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(rec.estimatedFullTokens)) Token")
+        }
+        parts.append(String(format: "当日观测：本周期已用 %.1f%%（%@ / %@，%d 次请求）", rec.usedPercent, UsageBillingAggregator.formatTokenCount(rec.usedTokens), UsageBillingAggregator.formatUSD(rec.usedCostUSD), rec.requestCount))
+        if !rec.effectiveModelSlices.isEmpty {
+            let breakdown = rec.effectiveModelSlices.prefix(4).map { s in
+                String(format: "%@ %.0f%%（%@）", s.modelName, s.share * 100.0, UsageBillingAggregator.formatUSD(s.usedCostUSD))
+            }.joined(separator: "、")
+            parts.append("本周期累计模型构成：\(breakdown)")
+        }
+        if let mName = pt.marginalModelName, let mKey = pt.marginalModelKey,
+           mKey.lowercased() != (rec.dominantModelKey ?? "").lowercased(),
+           let mShare = pt.marginalModelShare {
+            parts.append(String(format: "当日新增消耗主模型：%@（占当日新增 %.0f%%）", mName, mShare * 100.0))
+        }
         if let dBase = pt.deltaVsBaselineCostPct {
-            parts.append("较基线变化：\(formatSignedPercent(dBase))")
+            parts.append("较基线等效变化：\(formatSignedPercent(dBase))")
         }
         if let dPrev = pt.deltaVsPreviousCostPct {
-            parts.append("较前一日变化：\(formatSignedPercent(dPrev))")
-        }
-        if let dom = rec.dominantModel, !dom.isEmpty {
-            let shareStr = rec.dominantModelShare.map { String(format: "（占本周期费用 %.0f%%）", $0 * 100.0) } ?? ""
-            parts.append("主用模型：\(dom)\(shareStr)")
+            parts.append("较前一日等效变化：\(formatSignedPercent(dPrev))")
         }
         if let err = rec.roundingUncertaintyPct {
             parts.append(String(format: "取整误差带：整数百分比在 %.1f%% 已用处约有 ±%.1f%% 舍入波动", rec.usedPercent, err))
@@ -980,7 +1120,7 @@ struct UsageBillingSectionView: View {
             parts.append("标记：新周周期首日记录")
         }
         if pt.isModelMixMismatch {
-            parts.append("提示：该日主用模型与基线主用模型不同，共用池不同模型扣额权重存在差异")
+            parts.append("提示：包含尚未建立独立扣额基线的新模型，暂不参与跨模型增减判定")
         }
         if rec.isLowConfidence {
             parts.append("提示：样本偏小（已用 < 10% 或请求 < 10 次），误差可能偏大")
@@ -1029,17 +1169,36 @@ struct UsageBillingSectionView: View {
         let ratio = min(max(win.remainingPercent / 100.0, 0), 1)
         let isFullUnticking = !win.isUnthrottledCompanion && win.remainingPercent >= 99.95 && win.resetsAt == nil
         let usedPctText = String(format: "%.1f%%", win.usedFraction * 100.0)
+        let useActiveModelProjection = win.hasMultiModelCalibration
+        let displayFullTok = useActiveModelProjection ? (win.activeModelFullTokens ?? win.estimatedFullTokens) : win.estimatedFullTokens
+        let displayFullUsd = useActiveModelProjection ? (win.activeModelFullCostUSD ?? win.estimatedFullCostUSD) : win.estimatedFullCostUSD
+        let displayRemTok = useActiveModelProjection ? (win.activeModelRemainingTokens ?? win.estimatedRemainingTokens) : win.estimatedRemainingTokens
+        let displayRemUsd = useActiveModelProjection ? (win.activeModelRemainingCostUSD ?? win.estimatedRemainingCostUSD) : win.estimatedRemainingCostUSD
+        let activeTag = win.activeModelName.map { shortDominantModelTag($0) }
+        let fullBadgeLabel = (useActiveModelProjection && activeTag != nil) ? "\(activeTag!) 满额" : "预估满额"
+
         let estimateTooltip: String = {
             if model.focusProfile.hidesBillingAmounts { return "演示隐私已隐藏用量与金额" }
-            if let fullTok = win.estimatedFullTokens, let fullUsd = win.estimatedFullCostUSD {
-                var tip = "按本周期已用 \(usedPctText)（\(UsageBillingAggregator.formatTokenCount(win.totalTokens)) / \(UsageBillingAggregator.formatUSD(win.estimatedCostUSD))）反推 100% 满额：约 \(UsageBillingAggregator.formatTokenCount(fullTok)) Token / \(UsageBillingAggregator.formatUSD(fullUsd))"
-                if let remUsd = win.estimatedRemainingCostUSD, let remTok = win.estimatedRemainingTokens {
-                    tip += "；按当前剩余约 \(UsageBillingAggregator.formatTokenCount(remTok)) / \(UsageBillingAggregator.formatUSD(remUsd))"
+            if let fullTok = displayFullTok, let fullUsd = displayFullUsd {
+                var tip: String
+                if useActiveModelProjection, let act = win.activeModelName {
+                    tip = "本窗口存在多模型共用扣额，按当前活跃模型 \(act) 独立扣额权重折算 100% 满额：约 \(UsageBillingAggregator.formatTokenCount(fullTok)) Token / \(UsageBillingAggregator.formatUSD(fullUsd))"
+                    if let remUsd = displayRemUsd, let remTok = displayRemTok {
+                        tip += "；若继续使用 \(act)，当前剩余 \(String(format: "%.1f%%", win.remainingPercent)) 预计可用约 \(UsageBillingAggregator.formatTokenCount(remTok)) / \(UsageBillingAggregator.formatUSD(remUsd))"
+                    }
+                    if let rawFullUsd = win.estimatedFullCostUSD, let rawFullTok = win.estimatedFullTokens {
+                        tip += "（本周期已用 \(usedPctText) 的混合均摊外推为 \(UsageBillingAggregator.formatTokenCount(rawFullTok)) / \(UsageBillingAggregator.formatUSD(rawFullUsd))）"
+                    }
+                } else {
+                    tip = "按本周期已用 \(usedPctText)（\(UsageBillingAggregator.formatTokenCount(win.totalTokens)) / \(UsageBillingAggregator.formatUSD(win.estimatedCostUSD))）反推 100% 满额：约 \(UsageBillingAggregator.formatTokenCount(fullTok)) Token / \(UsageBillingAggregator.formatUSD(fullUsd))"
+                    if let remUsd = displayRemUsd, let remTok = displayRemTok {
+                        tip += "；按当前剩余约 \(UsageBillingAggregator.formatTokenCount(remTok)) / \(UsageBillingAggregator.formatUSD(remUsd))"
+                    }
                 }
                 if win.hasFallbackPricing {
                     tip += "。注意：\(win.fallbackModels.joined(separator: "、")) 尚未收录精确单价，当前按同档位/兜底规则估算，可点「含估算单价」前往同步公开价目。"
                 } else {
-                    tip += "（仅按本机日志反推；若同期有网页端/生图等共享额度消耗，满额估值会略偏低）。"
+                    tip += "。"
                 }
                 return tip
             }
@@ -1076,7 +1235,7 @@ struct UsageBillingSectionView: View {
             }
             .frame(height: 6)
 
-            // 主行：与 Powertools 一致，显示「按本周期消耗反推的 100% 满额预估」与重置时间
+            // 主行：显示按当前活跃模型校准的 100% 满额预估（单模型窗口保持原预估满额）与重置时间
             HStack(spacing: 8) {
                 if win.isUnthrottledCompanion {
                     Text("无 5h 满额上限")
@@ -1087,16 +1246,16 @@ struct UsageBillingSectionView: View {
                         Text("-   -")
                             .font(.system(size: 11))
                             .foregroundStyle(palette.inkMuted)
-                    } else if let fullTok = win.estimatedFullTokens, let fullUsd = win.estimatedFullCostUSD {
+                    } else if let fullTok = displayFullTok, let fullUsd = displayFullUsd {
                         HStack(spacing: 8) {
-                            Text("预估满额")
+                            Text(verbatim: fullBadgeLabel)
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(palette.inkMuted)
+                                .foregroundStyle(useActiveModelProjection ? palette.accentBlue : palette.inkMuted)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
-                                .background(palette.subtleFill, in: Capsule())
+                                .background(useActiveModelProjection ? palette.accentBlue.opacity(0.12) : palette.subtleFill, in: Capsule())
                             Label(model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(fullTok)), systemImage: "cube")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
@@ -1149,12 +1308,13 @@ struct UsageBillingSectionView: View {
                 }
             }
 
-            // 辅行：透明列出本周期实际已用（与约剩折合），避免满额预估与实耗混淆
+            // 辅行：透明列出本周期实际已用（与按当前活跃模型校准后的约剩可用）
             if !model.focusProfile.hidesBillingAmounts && win.hasLocalTokenData && !isFullUnticking {
                 HStack(spacing: 6) {
                     let prefix = win.isUnthrottledCompanion ? "近 5h 已用" : "本周期已用"
                     if win.totalTokens > 0 {
-                        let remSuffix = win.estimatedRemainingCostUSD.map { " · 约剩 \(model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD($0)))" } ?? ""
+                        let remPrefix = (useActiveModelProjection && activeTag != nil) ? "按 \(activeTag!) 约剩" : "约剩"
+                        let remSuffix = displayRemUsd.map { " · \(remPrefix) \(model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD($0)))" } ?? ""
                         let usedTok = model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(win.totalTokens))
                         let usedUsd = model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(win.estimatedCostUSD))
                         Text(verbatim: "\(prefix) \(usedTok) · \(usedUsd)\(remSuffix)")
@@ -1174,6 +1334,18 @@ struct UsageBillingSectionView: View {
                             .monospacedDigit()
                             .foregroundStyle(palette.inkMuted)
                     }
+                }
+
+                let calCaps = win.calibratedModelCapacities
+                if calCaps.count >= 2 && !win.isUnthrottledCompanion {
+                    let refItems = calCaps.prefix(3).map { cap in
+                        "\(shortDominantModelTag(cap.modelName)) \(UsageBillingAggregator.formatUSD(cap.estimatedFullCostUSD))"
+                    }.joined(separator: " · ")
+                    Text(verbatim: "单模型满额参考：\(refItems)")
+                        .font(.system(size: 9.8))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
                 }
             }
         }

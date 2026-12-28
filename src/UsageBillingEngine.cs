@@ -135,6 +135,26 @@ namespace CodexQuotaOverlay
         }
     }
 
+    internal sealed class UsageQuotaModelSlice
+    {
+        public string modelKey;
+        public string modelName;
+        public long usedTokens;
+        public double usedCostUSD;
+        public int requestCount;
+        public double share;
+    }
+
+    internal sealed class UsageModelQuotaCapacityEstimate
+    {
+        public string modelKey;
+        public string modelName;
+        public double estimatedFullCostUSD;
+        public long estimatedFullTokens;
+        public double observedQuotaBurn;
+        public bool isCalibrated;
+    }
+
     internal sealed class UsageDailyWeeklyQuotaRecord
     {
         public string dateKey;
@@ -157,6 +177,41 @@ namespace CodexQuotaOverlay
         public string dominantModel;
         public string dominantModelKey;
         public double? dominantModelShare;
+        public UsageQuotaModelSlice[] modelSlices;
+
+        internal List<UsageQuotaModelSlice> EffectiveModelSlices()
+        {
+            if (modelSlices != null && modelSlices.Length > 0)
+            {
+                List<UsageQuotaModelSlice> res = new List<UsageQuotaModelSlice>(modelSlices.Length);
+                for (int i = 0; i < modelSlices.Length; i++)
+                {
+                    if (modelSlices[i] != null && !string.IsNullOrEmpty(modelSlices[i].modelKey))
+                    {
+                        res.Add(modelSlices[i]);
+                    }
+                }
+                if (res.Count > 0) return res;
+            }
+            List<UsageQuotaModelSlice> fallback = new List<UsageQuotaModelSlice>();
+            if (!string.IsNullOrEmpty(dominantModelKey) && usedCostUSD > 0)
+            {
+                double sh = Math.Max(0.0, Math.Min(1.0, dominantModelShare.HasValue ? dominantModelShare.Value : 1.0));
+                if (sh > 0)
+                {
+                    fallback.Add(new UsageQuotaModelSlice
+                    {
+                        modelKey = dominantModelKey,
+                        modelName = string.IsNullOrEmpty(dominantModel) ? dominantModelKey : dominantModel,
+                        usedTokens = (long)Math.Round(usedTokens * sh),
+                        usedCostUSD = Math.Round(usedCostUSD * sh, 4),
+                        requestCount = Math.Max(1, (int)Math.Round(requestCount * sh)),
+                        share = sh
+                    });
+                }
+            }
+            return fallback;
+        }
 
         internal string RecordId { get { return (dateKey ?? "") + "::" + (seriesKey ?? ""); } }
         internal bool IsLowConfidence { get { return usedPercent < 10.0 || requestCount < 10; } }
@@ -1735,7 +1790,7 @@ namespace CodexQuotaOverlay
                         double wCost = 0;
                         int wCount = 0;
                         HashSet<string> wFallbacks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        Dictionary<string, ModelCostAcc> costByModelKey = new Dictionary<string, ModelCostAcc>(StringComparer.OrdinalIgnoreCase);
+                        List<UsageRequestRecord> matchedWinReqs = new List<UsageRequestRecord>();
                         if (hasLocal && !isFullUnticking)
                         {
                             for (int k = 0; k < appReqs.Count; k++)
@@ -1747,36 +1802,72 @@ namespace CodexQuotaOverlay
                                 wTokens += r.TotalTokens;
                                 wCost += reqCost;
                                 wCount++;
-                                if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName))
+                                matchedWinReqs.Add(r);
+                                if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
                                 {
-                                    string famKey = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
-                                    if (!string.IsNullOrEmpty(famKey))
-                                    {
-                                        ModelCostAcc acc;
-                                        if (!costByModelKey.TryGetValue(famKey, out acc))
-                                        {
-                                            acc = new ModelCostAcc { Raw = r.ModelName };
-                                            costByModelKey[famKey] = acc;
-                                        }
-                                        acc.Cost += reqCost;
-                                    }
-                                    if (UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
-                                    {
-                                        wFallbacks.Add(r.ModelName);
-                                    }
+                                    wFallbacks.Add(r.ModelName);
                                 }
                             }
                         }
-                        string domName, domKey;
-                        double? domShare;
-                        ResolveDominantModel(costByModelKey, wCost, activeRules, out domName, out domKey, out domShare);
+                        WindowModelBreakdown winModels = AnalyzeWindowModels(matchedWinReqs, activeRules);
+                        bool isWeeklyWin = IsWeeklyDurationMs(durMs);
+                        long? appEarliestMs = null;
+                        long tmpEarliest;
+                        if (earliestAppLogByApp.TryGetValue(appId, out tmpEarliest)) appEarliestMs = tmpEarliest;
+
+                        List<PoolObservationSlice> poolSlices = ExtractHistoryMacroSlices(appId, history, appReqs, appEarliestMs, durMs, group, null, activeRules);
+                        if (isWeeklyWin)
+                        {
+                            string sKeyForWin, sTitleForWin;
+                            ResolveWeeklySeriesKeyAndTitle(appId, group, out sKeyForWin, out sTitleForWin);
+                            List<UsageDailyWeeklyQuotaRecord> existingSeries = existingDaily.Where(delegate(UsageDailyWeeklyQuotaRecord x)
+                            {
+                                return x != null && string.Equals(x.appID, appId, StringComparison.OrdinalIgnoreCase) && string.Equals(x.seriesKey, sKeyForWin, StringComparison.Ordinal);
+                            }).ToList();
+                            List<PoolObservationSlice> dailySlices = ExtractDailyRecordCycleSlices(existingSeries);
+                            poolSlices = CombineWeeklyObservationSlices(dailySlices, poolSlices);
+                        }
                         string friendlyTitle = FriendlyWindowTitle(win.Label, durMs, group);
                         double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
                         double remFrac = Math.Max(0.0, Math.Min(1.0, remPct / 100.0));
+                        if (poolSlices.Count == 0 && !isFullUnticking && wFallbacks.Count == 0 && usedFrac >= 0.03 && winModels.Slices.Length > 0 && appEarliestMs.HasValue)
+                        {
+                            long covTolMs = isWeeklyWin ? (6L * 3600L * 1000L) : (1800L * 1000L);
+                            if (winStartMs >= appEarliestMs.Value - covTolMs)
+                            {
+                                PoolObservationSlice curSlice = new PoolObservationSlice
+                                {
+                                    CycleBucket = 0L,
+                                    DeltaUsedFraction = usedFrac,
+                                    ModelCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+                                    ModelTokens = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase),
+                                    ModelNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                                    UnattributedCostUSD = 0.0
+                                };
+                                for (int sIdx = 0; sIdx < winModels.Slices.Length; sIdx++)
+                                {
+                                    UsageQuotaModelSlice sl = winModels.Slices[sIdx];
+                                    curSlice.ModelCosts[sl.modelKey] = sl.usedCostUSD;
+                                    curSlice.ModelTokens[sl.modelKey] = sl.usedTokens;
+                                    curSlice.ModelNames[sl.modelKey] = sl.modelName;
+                                }
+                                poolSlices.Add(curSlice);
+                            }
+                        }
+                        List<UsageModelQuotaCapacityEstimate> winCapacities = SolvePoolModelCapacities(poolSlices, isWeeklyWin ? 0.05 : 0.08);
+
                         object estFullTokens = null;
                         object estFullCost = null;
                         object estRemTokens = null;
                         object estRemCost = null;
+                        object actFullTokens = null;
+                        object actFullCost = null;
+                        object actRemTokens = null;
+                        object actRemCost = null;
+                        bool hasMultiModelCalibration = false;
+                        string effActiveKey = !string.IsNullOrEmpty(winModels.ActiveKey) ? winModels.ActiveKey : winModels.DominantKey;
+                        string effActiveName = !string.IsNullOrEmpty(winModels.ActiveName) ? winModels.ActiveName : winModels.DominantName;
+
                         if (hasLocal && !isFullUnticking && usedFrac >= 0.01 && wCount >= 3 && wTokens > 0)
                         {
                             double fullTok = (double)wTokens / usedFrac;
@@ -1792,6 +1883,54 @@ namespace CodexQuotaOverlay
                                 {
                                     estFullCost = Math.Round(fullUsd, 4);
                                     estRemCost = Math.Round(fullUsd * remFrac, 4);
+                                }
+                            }
+
+                            if (!string.IsNullOrEmpty(effActiveKey) && winCapacities.Count > 0)
+                            {
+                                UsageModelQuotaCapacityEstimate activeCap = null;
+                                int calCount = 0;
+                                Dictionary<string, UsageModelQuotaCapacityEstimate> capMap = new Dictionary<string, UsageModelQuotaCapacityEstimate>(StringComparer.OrdinalIgnoreCase);
+                                for (int cIdx = 0; cIdx < winCapacities.Count; cIdx++)
+                                {
+                                    UsageModelQuotaCapacityEstimate cp = winCapacities[cIdx];
+                                    capMap[cp.modelKey] = cp;
+                                    if (cp.isCalibrated) calCount++;
+                                    if (cp.isCalibrated && string.Equals(cp.modelKey, effActiveKey, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        activeCap = cp;
+                                    }
+                                }
+                                if (activeCap != null && activeCap.estimatedFullCostUSD > 0 && activeCap.estimatedFullTokens > 0)
+                                {
+                                    double expUsedCost = 0.0;
+                                    double expUsedTok = 0.0;
+                                    double coveredCost = 0.0;
+                                    double totalSliceCost = 0.0;
+                                    for (int sIdx = 0; sIdx < winModels.Slices.Length; sIdx++)
+                                    {
+                                        UsageQuotaModelSlice sl = winModels.Slices[sIdx];
+                                        totalSliceCost += sl.usedCostUSD;
+                                        UsageModelQuotaCapacityEstimate cEst;
+                                        if (capMap.TryGetValue(sl.modelKey, out cEst) && cEst.estimatedFullCostUSD > 0 && cEst.estimatedFullTokens > 0)
+                                        {
+                                            expUsedCost += sl.usedCostUSD / cEst.estimatedFullCostUSD;
+                                            expUsedTok += (double)sl.usedTokens / (double)cEst.estimatedFullTokens;
+                                            if (cEst.isCalibrated) coveredCost += sl.usedCostUSD;
+                                        }
+                                    }
+                                    double cov = totalSliceCost > 0 ? (coveredCost / totalSliceCost) : 0.0;
+                                    double etaCost = (cov >= 0.80 && expUsedCost > 0.001) ? Math.Min(2.5, Math.Max(0.25, expUsedCost / usedFrac)) : 1.0;
+                                    double etaTok = (cov >= 0.80 && expUsedTok > 0.001) ? Math.Min(2.5, Math.Max(0.25, expUsedTok / usedFrac)) : etaCost;
+                                    double adjFullCost = activeCap.estimatedFullCostUSD * etaCost;
+                                    double adjFullTok = (double)activeCap.estimatedFullTokens * etaTok;
+                                    actFullCost = Math.Round(adjFullCost, 4);
+                                    actFullTokens = (long)Math.Round(adjFullTok);
+                                    actRemCost = Math.Round(adjFullCost * remFrac, 4);
+                                    actRemTokens = (long)Math.Round(adjFullTok * remFrac);
+                                    hasMultiModelCalibration = (calCount >= 2) ||
+                                        (winModels.Slices.Length >= 2 && (winModels.DominantShare ?? 1.0) < 0.90) ||
+                                        (!string.IsNullOrEmpty(winModels.DominantKey) && !string.Equals(effActiveKey, winModels.DominantKey, StringComparison.OrdinalIgnoreCase));
                                 }
                             }
                         }
@@ -1815,9 +1954,18 @@ namespace CodexQuotaOverlay
                         row["hasLocalTokenData"] = hasLocal;
                         row["isUnthrottledCompanion"] = false;
                         row["fallbackModels"] = wFallbacks.OrderBy(delegate(string x) { return x; }, StringComparer.OrdinalIgnoreCase).ToArray();
-                        row["dominantModel"] = domName;
-                        row["dominantModelKey"] = domKey;
-                        row["dominantModelShare"] = domShare;
+                        row["dominantModel"] = winModels.DominantName;
+                        row["dominantModelKey"] = winModels.DominantKey;
+                        row["dominantModelShare"] = winModels.DominantShare;
+                        row["modelSlices"] = winModels.Slices;
+                        row["modelCapacities"] = winCapacities.ToArray();
+                        row["activeModelName"] = effActiveName;
+                        row["activeModelKey"] = effActiveKey;
+                        row["activeModelFullTokens"] = actFullTokens;
+                        row["activeModelFullCostUSD"] = actFullCost;
+                        row["activeModelRemainingTokens"] = actRemTokens;
+                        row["activeModelRemainingCostUSD"] = actRemCost;
+                        row["hasMultiModelCalibration"] = hasMultiModelCalibration;
                         winAttrs.Add(row);
                     }
                     // 同模型组内周限额在左、5 小时限额在右
@@ -1928,7 +2076,8 @@ namespace CodexQuotaOverlay
                         dominantModelKey = wa.ContainsKey("dominantModelKey") ? (wa["dominantModelKey"] as string) : null,
                         dominantModelShare = wa.ContainsKey("dominantModelShare") && wa["dominantModelShare"] != null
                             ? (double?)Convert.ToDouble(wa["dominantModelShare"], CultureInfo.InvariantCulture)
-                            : null
+                            : null,
+                        modelSlices = wa.ContainsKey("modelSlices") ? (wa["modelSlices"] as UsageQuotaModelSlice[]) : null
                     });
                 }
 
@@ -1946,17 +2095,23 @@ namespace CodexQuotaOverlay
             }
 
             long logHorizonStartMs = nowMs - 38L * 86400L * 1000L;
-            List<UsageDailyWeeklyQuotaRecord> preMerged = MergeDailyWeeklyRecords(existingDaily, liveDailyRecords);
+            List<UsageDailyWeeklyQuotaRecord> enrichedLives = EnrichLiveRecordsMissingSlices(existingDaily, reqs, earliestAppLogByApp, history, activeRules);
+            List<UsageDailyWeeklyQuotaRecord> combinedLiveIncoming = MergeDailyWeeklyRecords(enrichedLives, liveDailyRecords);
+            List<UsageDailyWeeklyQuotaRecord> preMerged = MergeDailyWeeklyRecords(existingDaily, combinedLiveIncoming);
             List<UsageDailyWeeklyQuotaRecord> backfilledDaily = BackfillDailyWeeklyRecords(history, reqs, activeRules, plans, preMerged, logHorizonStartMs);
             List<UsageDailyWeeklyQuotaRecord> persistedDaily;
             lock (syncLock)
             {
-                persistedDaily = ReconcileDailyWeeklyLocked(liveDailyRecords, backfilledDaily, history, earliestAppLogByApp, now);
+                persistedDaily = ReconcileDailyWeeklyLocked(combinedLiveIncoming, backfilledDaily, history, earliestAppLogByApp, now);
             }
             for (int i = 0; i < appSummaries.Count; i++)
             {
                 string aid = appSummaries[i]["id"] as string;
-                appSummaries[i]["weeklyQuotaSeries"] = BuildWeeklyQuotaSeriesDtos(persistedDaily, aid);
+                List<UsageRequestRecord> aidReqs = reqs.Where(delegate(UsageRequestRecord r) { return string.Equals(r.AppId, aid, StringComparison.OrdinalIgnoreCase); }).ToList();
+                long? aidEarliest = null;
+                long tmpE;
+                if (earliestAppLogByApp.TryGetValue(aid, out tmpE)) aidEarliest = tmpE;
+                appSummaries[i]["weeklyQuotaSeries"] = BuildWeeklyQuotaSeriesDtos(persistedDaily, aid, history, aidReqs, aidEarliest, activeRules);
             }
 
             // 汇总本机日志中尚未收录精确单价的模型
@@ -2856,38 +3011,680 @@ namespace CodexQuotaOverlay
             }
         }
 
-        private sealed class ModelCostAcc
+        private sealed class WindowModelBreakdown
         {
-            public double Cost;
-            public string Raw;
+            public UsageQuotaModelSlice[] Slices = new UsageQuotaModelSlice[0];
+            public string DominantName;
+            public string DominantKey;
+            public double? DominantShare;
+            public string ActiveName;
+            public string ActiveKey;
         }
 
-        private static void ResolveDominantModel(
-            Dictionary<string, ModelCostAcc> costByKey,
-            double totalCost,
-            IList<UsagePriceRule> rules,
-            out string dominantName,
-            out string dominantKey,
-            out double? dominantShare)
+        private sealed class ModelSliceAcc
         {
-            dominantName = null;
-            dominantKey = null;
-            dominantShare = null;
-            if (totalCost <= 0 || costByKey == null || costByKey.Count == 0) return;
-            string bestKey = null;
-            ModelCostAcc bestAcc = null;
-            foreach (KeyValuePair<string, ModelCostAcc> kv in costByKey)
+            public long Tokens;
+            public double Cost;
+            public int Count;
+            public string RawName;
+        }
+
+        private static WindowModelBreakdown AnalyzeWindowModels(IList<UsageRequestRecord> requests, IList<UsagePriceRule> rules)
+        {
+            WindowModelBreakdown res = new WindowModelBreakdown();
+            if (requests == null || requests.Count == 0) return res;
+
+            Dictionary<string, ModelSliceAcc> byKey = new Dictionary<string, ModelSliceAcc>(StringComparer.OrdinalIgnoreCase);
+            long latestTs = long.MinValue;
+            for (int i = 0; i < requests.Count; i++)
             {
-                if (bestAcc == null || kv.Value.Cost > bestAcc.Cost)
+                UsageRequestRecord r = requests[i];
+                if (r == null || UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName)) continue;
+                string fk = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
+                if (string.IsNullOrEmpty(fk)) continue;
+                double c = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, rules, r.ServiceTier);
+                ModelSliceAcc acc;
+                if (!byKey.TryGetValue(fk, out acc))
                 {
-                    bestKey = kv.Key;
-                    bestAcc = kv.Value;
+                    acc = new ModelSliceAcc { RawName = r.ModelName };
+                    byKey[fk] = acc;
+                }
+                acc.Tokens += r.TotalTokens;
+                acc.Cost += c;
+                acc.Count++;
+                if (r.TimestampMs > latestTs) latestTs = r.TimestampMs;
+            }
+
+            double totalKnownCost = 0.0;
+            foreach (KeyValuePair<string, ModelSliceAcc> kv in byKey) totalKnownCost += kv.Value.Cost;
+            if (totalKnownCost <= 0 || byKey.Count == 0) return res;
+
+            List<UsageQuotaModelSlice> list = new List<UsageQuotaModelSlice>(byKey.Count);
+            foreach (KeyValuePair<string, ModelSliceAcc> kv in byKey)
+            {
+                double sh = Math.Max(0.0, Math.Min(1.0, Math.Round(kv.Value.Cost / totalKnownCost, 4)));
+                list.Add(new UsageQuotaModelSlice
+                {
+                    modelKey = kv.Key.ToLowerInvariant(),
+                    modelName = UsagePricingCatalog.FriendlyModelDisplayName(kv.Key, rules, kv.Value.RawName),
+                    usedTokens = kv.Value.Tokens,
+                    usedCostUSD = Math.Round(kv.Value.Cost, 4),
+                    requestCount = kv.Value.Count,
+                    share = sh
+                });
+            }
+            list.Sort(delegate(UsageQuotaModelSlice a, UsageQuotaModelSlice b)
+            {
+                if (Math.Abs(a.usedCostUSD - b.usedCostUSD) > 1e-6) return b.usedCostUSD.CompareTo(a.usedCostUSD);
+                if (a.usedTokens != b.usedTokens) return b.usedTokens.CompareTo(a.usedTokens);
+                return string.Compare(a.modelKey, b.modelKey, StringComparison.Ordinal);
+            });
+
+            res.Slices = list.ToArray();
+            res.DominantKey = list[0].modelKey;
+            res.DominantName = list[0].modelName;
+            res.DominantShare = Math.Max(0.0, Math.Min(1.0, Math.Round(list[0].share, 2)));
+            res.ActiveKey = res.DominantKey;
+            res.ActiveName = res.DominantName;
+
+            if (latestTs > long.MinValue)
+            {
+                long recentCutoff = latestTs - 15L * 60L * 1000L;
+                Dictionary<string, ModelSliceAcc> recentByKey = new Dictionary<string, ModelSliceAcc>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < requests.Count; i++)
+                {
+                    UsageRequestRecord r = requests[i];
+                    if (r == null || r.TimestampMs < recentCutoff || UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName)) continue;
+                    string fk = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
+                    if (string.IsNullOrEmpty(fk)) continue;
+                    double c = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, rules, r.ServiceTier);
+                    ModelSliceAcc acc;
+                    if (!recentByKey.TryGetValue(fk, out acc))
+                    {
+                        acc = new ModelSliceAcc { RawName = r.ModelName };
+                        recentByKey[fk] = acc;
+                    }
+                    acc.Cost += c;
+                }
+                string bestRecentKey = null;
+                ModelSliceAcc bestRecentAcc = null;
+                foreach (KeyValuePair<string, ModelSliceAcc> kv in recentByKey)
+                {
+                    if (bestRecentAcc == null || kv.Value.Cost > bestRecentAcc.Cost)
+                    {
+                        bestRecentKey = kv.Key;
+                        bestRecentAcc = kv.Value;
+                    }
+                }
+                if (bestRecentAcc != null && bestRecentAcc.Cost > 0)
+                {
+                    res.ActiveKey = bestRecentKey.ToLowerInvariant();
+                    res.ActiveName = UsagePricingCatalog.FriendlyModelDisplayName(bestRecentKey, rules, bestRecentAcc.RawName);
                 }
             }
-            if (bestAcc == null || bestAcc.Cost <= 0) return;
-            dominantKey = bestKey;
-            dominantName = UsagePricingCatalog.FriendlyModelDisplayName(bestKey, rules, bestAcc.Raw);
-            dominantShare = Math.Max(0.0, Math.Min(1.0, Math.Round(bestAcc.Cost / totalCost, 2)));
+            return res;
+        }
+
+        internal sealed class PoolObservationSlice
+        {
+            public long CycleBucket;
+            public double DeltaUsedFraction;
+            public Dictionary<string, double> ModelCosts;
+            public Dictionary<string, long> ModelTokens;
+            public Dictionary<string, string> ModelNames;
+            public double UnattributedCostUSD;
+        }
+
+        private const string UnattributedModelBucketKey = "__unattributed__";
+
+        internal static List<UsageModelQuotaCapacityEstimate> SolvePoolModelCapacities(List<PoolObservationSlice> rawSlices, double minCalibratedBurn)
+        {
+            List<UsageModelQuotaCapacityEstimate> empty = new List<UsageModelQuotaCapacityEstimate>();
+            if (rawSlices == null || rawSlices.Count == 0) return empty;
+
+            List<PoolObservationSlice> slices = new List<PoolObservationSlice>();
+            for (int i = 0; i < rawSlices.Count; i++)
+            {
+                PoolObservationSlice s = rawSlices[i];
+                if (s == null || double.IsNaN(s.DeltaUsedFraction) || double.IsInfinity(s.DeltaUsedFraction) || s.DeltaUsedFraction < 0.02) continue;
+                double sumC = Math.Max(0.0, s.UnattributedCostUSD);
+                if (s.ModelCosts != null)
+                {
+                    foreach (KeyValuePair<string, double> kv in s.ModelCosts) sumC += Math.Max(0.0, kv.Value);
+                }
+                if (sumC > 0.0001 && !double.IsNaN(sumC) && !double.IsInfinity(sumC)) slices.Add(s);
+            }
+            if (slices.Count == 0) return empty;
+
+            HashSet<string> realSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> nameByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            bool hasUnattr = false;
+            double totalU = 0.0;
+            double totalC = 0.0;
+
+            for (int i = 0; i < slices.Count; i++)
+            {
+                PoolObservationSlice s = slices[i];
+                totalU += s.DeltaUsedFraction;
+                if (s.ModelCosts != null)
+                {
+                    foreach (KeyValuePair<string, double> kv in s.ModelCosts)
+                    {
+                        if (kv.Value > 0 && !string.IsNullOrEmpty(kv.Key) && !string.Equals(kv.Key, UnattributedModelBucketKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string lk = kv.Key.ToLowerInvariant();
+                            realSet.Add(lk);
+                            totalC += kv.Value;
+                            if (!nameByKey.ContainsKey(lk) && s.ModelNames != null)
+                            {
+                                string nm;
+                                if (s.ModelNames.TryGetValue(kv.Key, out nm) && !string.IsNullOrEmpty(nm)) nameByKey[lk] = nm;
+                            }
+                        }
+                    }
+                }
+                if (s.UnattributedCostUSD > 0.0001)
+                {
+                    hasUnattr = true;
+                    totalC += s.UnattributedCostUSD;
+                }
+            }
+
+            List<string> realModels = realSet.ToList();
+            realModels.Sort(StringComparer.Ordinal);
+            if (realModels.Count == 0 || totalU <= 0.0001 || totalC <= 0.0001) return empty;
+
+            List<string> allCols = new List<string>(realModels);
+            if (hasUnattr) allCols.Add(UnattributedModelBucketKey);
+
+            double w0 = totalU / totalC;
+            Dictionary<string, double> theta = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < allCols.Count; i++) theta[allCols[i]] = 1.0;
+            double priorMu = 0.015 * 0.015;
+            double huberDelta = 0.045;
+
+            for (int irls = 0; irls < 8; irls++)
+            {
+                double[] weights = new double[slices.Count];
+                for (int i = 0; i < slices.Count; i++)
+                {
+                    double pred = 0.0;
+                    for (int c = 0; c < allCols.Count; c++)
+                    {
+                        pred += theta[allCols[c]] * w0 * GetSliceColumnCost(slices[i], allCols[c]);
+                    }
+                    double err = Math.Abs(pred - slices[i].DeltaUsedFraction);
+                    weights[i] = err <= huberDelta ? 1.0 : (huberDelta / Math.Max(err, 1e-6));
+                }
+                for (int iter = 0; iter < 36; iter++)
+                {
+                    for (int c = 0; c < allCols.Count; c++)
+                    {
+                        string col = allCols[c];
+                        double num = 2.0 * priorMu * 1.0;
+                        double den = 2.0 * priorMu;
+                        for (int i = 0; i < slices.Count; i++)
+                        {
+                            double x = w0 * GetSliceColumnCost(slices[i], col);
+                            if (x <= 0) continue;
+                            double otherSum = 0.0;
+                            for (int o = 0; o < allCols.Count; o++)
+                            {
+                                if (o == c) continue;
+                                otherSum += theta[allCols[o]] * w0 * GetSliceColumnCost(slices[i], allCols[o]);
+                            }
+                            double rem = slices[i].DeltaUsedFraction - otherSum;
+                            double wk = weights[i];
+                            num += 2.0 * wk * x * rem;
+                            den += 2.0 * wk * x * x;
+                        }
+                        double updated = den > 0 ? (num / den) : 1.0;
+                        theta[col] = Math.Min(10.0, Math.Max(0.10, updated));
+                    }
+                }
+            }
+
+            List<UsageModelQuotaCapacityEstimate> estimates = new List<UsageModelQuotaCapacityEstimate>();
+            for (int mIdx = 0; mIdx < realModels.Count; mIdx++)
+            {
+                string m = realModels[mIdx];
+                double burnPerUsd = theta[m] * w0;
+                if (burnPerUsd <= 0 || double.IsNaN(burnPerUsd) || double.IsInfinity(burnPerUsd)) continue;
+                double fullUsd = 1.0 / burnPerUsd;
+
+                double sumMCost = 0.0;
+                long sumMTok = 0L;
+                double maxShare = 0.0;
+                double minShare = 1.0;
+                for (int i = 0; i < slices.Count; i++)
+                {
+                    PoolObservationSlice s = slices[i];
+                    double sTot = Math.Max(0.0, s.UnattributedCostUSD);
+                    if (s.ModelCosts != null)
+                    {
+                        foreach (KeyValuePair<string, double> kv in s.ModelCosts) sTot += Math.Max(0.0, kv.Value);
+                    }
+                    double cm = GetSliceColumnCost(s, m);
+                    sumMCost += cm;
+                    if (s.ModelTokens != null)
+                    {
+                        long tm;
+                        if (s.ModelTokens.TryGetValue(m, out tm) && tm > 0) sumMTok += tm;
+                    }
+                    if (sTot > 0)
+                    {
+                        double sh = cm / sTot;
+                        if (sh > maxShare) maxShare = sh;
+                        if (sh < minShare) minShare = sh;
+                    }
+                }
+                double tokPerUsd = sumMCost > 0 ? ((double)sumMTok / sumMCost) : 0.0;
+                double fullTokD = fullUsd * tokPerUsd;
+                long fullTok = (!double.IsNaN(fullTokD) && !double.IsInfinity(fullTokD) && fullTokD > 0) ? (long)Math.Round(fullTokD) : 0L;
+                double obsBurn = sumMCost / fullUsd;
+                bool isIdentifiable = (allCols.Count == 1 && maxShare >= 0.85) ||
+                    (maxShare >= 0.65) ||
+                    ((maxShare - minShare) >= 0.20 && maxShare >= 0.25);
+                bool calibrated = (obsBurn >= minCalibratedBurn) && isIdentifiable && fullTok > 0;
+                string dispName;
+                if (!nameByKey.TryGetValue(m, out dispName) || string.IsNullOrEmpty(dispName)) dispName = m;
+
+                estimates.Add(new UsageModelQuotaCapacityEstimate
+                {
+                    modelKey = m,
+                    modelName = dispName,
+                    estimatedFullCostUSD = Math.Round(fullUsd, 4),
+                    estimatedFullTokens = fullTok,
+                    observedQuotaBurn = Math.Round(obsBurn, 3),
+                    isCalibrated = calibrated
+                });
+            }
+
+            estimates.Sort(delegate(UsageModelQuotaCapacityEstimate a, UsageModelQuotaCapacityEstimate b)
+            {
+                if (a.isCalibrated != b.isCalibrated) return a.isCalibrated ? -1 : 1;
+                if (Math.Abs(a.observedQuotaBurn - b.observedQuotaBurn) > 1e-4) return b.observedQuotaBurn.CompareTo(a.observedQuotaBurn);
+                return string.Compare(a.modelKey, b.modelKey, StringComparison.Ordinal);
+            });
+            return estimates;
+        }
+
+        private static double GetSliceColumnCost(PoolObservationSlice s, string col)
+        {
+            if (string.Equals(col, UnattributedModelBucketKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return Math.Max(0.0, s.UnattributedCostUSD);
+            }
+            if (s.ModelCosts == null) return 0.0;
+            double v;
+            return (s.ModelCosts.TryGetValue(col, out v) && v > 0) ? v : 0.0;
+        }
+
+        private static List<PoolObservationSlice> ExtractHistoryMacroSlices(
+            string appId,
+            List<UsageQuotaHistoryPoint> history,
+            List<UsageRequestRecord> requests,
+            long? earliestAppLogMs,
+            long targetDurationMs,
+            string modelGroupLabel,
+            string beforeDateKey,
+            IList<UsagePriceRule> rules)
+        {
+            List<PoolObservationSlice> outList = new List<PoolObservationSlice>();
+            if (history == null || history.Count == 0 || requests == null || requests.Count == 0) return outList;
+
+            bool isWeekly = IsWeeklyDurationMs(targetDurationMs);
+            double minDeltaU = isWeekly ? 0.04 : 0.06;
+            long minSpanMs = isWeekly ? (45L * 60L * 1000L) : (10L * 60L * 1000L);
+            long covTolMs = isWeekly ? (6L * 3600L * 1000L) : (1800L * 1000L);
+
+            List<UsageQuotaHistoryPoint> pts = new List<UsageQuotaHistoryPoint>();
+            for (int i = 0; i < history.Count; i++)
+            {
+                UsageQuotaHistoryPoint pt = history[i];
+                if (pt == null || !string.Equals(pt.appID, appId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrEmpty(beforeDateKey) && string.Compare(FormatLocalDayKeyFromMs(pt.timestampMs), beforeDateKey, StringComparison.Ordinal) >= 0) continue;
+                long dur = InferWindowDurationMs(pt.windowLabel, pt.windowID);
+                if (isWeekly)
+                {
+                    if (!IsWeeklyDurationMs(dur)) continue;
+                }
+                else
+                {
+                    if (Math.Abs(dur - targetDurationMs) > Math.Max(1800000L, (long)(targetDurationMs * 0.25))) continue;
+                }
+                if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), modelGroupLabel, StringComparison.Ordinal)) continue;
+                }
+                pts.Add(pt);
+            }
+            if (pts.Count == 0) return outList;
+            pts.Sort(delegate(UsageQuotaHistoryPoint a, UsageQuotaHistoryPoint b) { return a.timestampMs.CompareTo(b.timestampMs); });
+
+            List<UsageRequestRecord> sortedReqs = new List<UsageRequestRecord>(requests);
+            sortedReqs.Sort(delegate(UsageRequestRecord a, UsageRequestRecord b) { return a.TimestampMs.CompareTo(b.TimestampMs); });
+
+            long? anchorMs = null;
+            double anchorUsed = 0.0;
+            long? anchorResetMs = null;
+            bool anchoredAtZero = false;
+
+            for (int i = 0; i < pts.Count; i++)
+            {
+                UsageQuotaHistoryPoint pt = pts[i];
+                long ptMs = pt.timestampMs;
+                double u = Math.Max(0.0, Math.Min(1.0, (100.0 - pt.EffectiveRemainingPercent) / 100.0));
+                long? rst = pt.resetsAtMs;
+
+                bool sameCycle = false;
+                if (anchorMs.HasValue && ptMs >= anchorMs.Value)
+                {
+                    if (anchorResetMs.HasValue && rst.HasValue)
+                    {
+                        sameCycle = Math.Abs(rst.Value - anchorResetMs.Value) <= 3600000L && u >= anchorUsed - 0.015;
+                    }
+                    else
+                    {
+                        sameCycle = (ptMs - anchorMs.Value <= targetDurationMs) && u >= anchorUsed - 0.015;
+                    }
+                }
+
+                if (!sameCycle)
+                {
+                    if (rst.HasValue)
+                    {
+                        long winStart = rst.Value - targetDurationMs;
+                        if (earliestAppLogMs.HasValue && winStart >= earliestAppLogMs.Value - covTolMs)
+                        {
+                            anchorMs = winStart;
+                            anchorUsed = 0.0;
+                            anchorResetMs = rst;
+                            anchoredAtZero = true;
+                        }
+                        else
+                        {
+                            anchorMs = ptMs;
+                            anchorUsed = u;
+                            anchorResetMs = rst;
+                            anchoredAtZero = false;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        anchorMs = ptMs;
+                        anchorUsed = u;
+                        anchorResetMs = null;
+                        anchoredAtZero = false;
+                        continue;
+                    }
+                }
+
+                if (!anchorMs.HasValue) continue;
+                double du = u - anchorUsed;
+                if (du < minDeltaU || (ptMs - anchorMs.Value) < minSpanMs) continue;
+
+                long upperMs = ptMs + 15000L;
+                Dictionary<string, double> mCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, long> mToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> mNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                int reqCnt = 0;
+                bool sawFallback = false;
+                double sliceSumCost = 0.0;
+
+                for (int rIdx = 0; rIdx < sortedReqs.Count; rIdx++)
+                {
+                    UsageRequestRecord r = sortedReqs[rIdx];
+                    if (r.TimestampMs > upperMs) break;
+                    bool afterStart = anchoredAtZero ? (r.TimestampMs >= anchorMs.Value) : (r.TimestampMs > anchorMs.Value);
+                    if (!afterStart) continue;
+                    if (!MatchesModelGroup(r.ModelName, modelGroupLabel)) continue;
+                    if (UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName)) continue;
+                    string fk = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
+                    if (string.IsNullOrEmpty(fk)) continue;
+                    fk = fk.ToLowerInvariant();
+                    if (UsagePricingCatalog.Resolve(r.ModelName, rules).IsFallback) sawFallback = true;
+                    double c = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, rules, r.ServiceTier);
+                    double prevC;
+                    mCosts[fk] = (mCosts.TryGetValue(fk, out prevC) ? prevC : 0.0) + c;
+                    long prevT;
+                    mToks[fk] = (mToks.TryGetValue(fk, out prevT) ? prevT : 0L) + r.TotalTokens;
+                    if (!mNames.ContainsKey(fk)) mNames[fk] = UsagePricingCatalog.FriendlyModelDisplayName(fk, rules, r.ModelName);
+                    sliceSumCost += c;
+                    reqCnt++;
+                }
+
+                if (!sawFallback && reqCnt >= 3 && sliceSumCost > 0.0001)
+                {
+                    long bucket = (rst.HasValue ? rst.Value : ptMs) / (isWeekly ? (24L * 3600000L) : 3600000L);
+                    outList.Add(new PoolObservationSlice
+                    {
+                        CycleBucket = bucket,
+                        DeltaUsedFraction = du,
+                        ModelCosts = mCosts,
+                        ModelTokens = mToks,
+                        ModelNames = mNames,
+                        UnattributedCostUSD = 0.0
+                    });
+                    anchorMs = ptMs;
+                    anchorUsed = u;
+                    anchoredAtZero = false;
+                }
+            }
+            return outList;
+        }
+
+        private static List<PoolObservationSlice> ExtractDailyRecordCycleSlices(List<UsageDailyWeeklyQuotaRecord> records)
+        {
+            List<PoolObservationSlice> outList = new List<PoolObservationSlice>();
+            if (records == null || records.Count == 0) return outList;
+            List<UsageDailyWeeklyQuotaRecord> sorted = new List<UsageDailyWeeklyQuotaRecord>(records);
+            sorted.Sort(delegate(UsageDailyWeeklyQuotaRecord a, UsageDailyWeeklyQuotaRecord b) { return string.Compare(a.dateKey, b.dateKey, StringComparison.Ordinal); });
+
+            long? curBucket = null;
+            long? prevResetMs = null;
+            double prevUsed = 0.0;
+            Dictionary<string, double> prevCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, long> prevToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            double prevUnattr = 0.0;
+            long synthIdx = 1L;
+
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                UsageDailyWeeklyQuotaRecord rec = sorted[i];
+                if (rec == null) continue;
+                bool sameCycle = false;
+                if (curBucket.HasValue)
+                {
+                    if (prevResetMs.HasValue && rec.resetsAtMs.HasValue)
+                    {
+                        sameCycle = Math.Abs(rec.resetsAtMs.Value - prevResetMs.Value) <= 24L * 3600L * 1000L;
+                    }
+                    else
+                    {
+                        sameCycle = (rec.usedPercent / 100.0) >= (prevUsed - 0.01);
+                    }
+                }
+                if (!sameCycle)
+                {
+                    synthIdx++;
+                    curBucket = rec.resetsAtMs.HasValue ? (rec.resetsAtMs.Value / (24L * 3600000L)) : (-synthIdx);
+                    prevResetMs = rec.resetsAtMs;
+                    prevUsed = 0.0;
+                    prevCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    prevToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                    prevUnattr = 0.0;
+                }
+                if (rec.hasFallbackPricing) continue;
+                double u = Math.Max(0.0, Math.Min(1.0, rec.usedPercent / 100.0));
+                double du = u - prevUsed;
+                if (du < 0.025) continue;
+
+                List<UsageQuotaModelSlice> eff = rec.EffectiveModelSlices();
+                Dictionary<string, double> curCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, long> curToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                double sumKnown = 0.0;
+                for (int sIdx = 0; sIdx < eff.Count; sIdx++)
+                {
+                    UsageQuotaModelSlice sl = eff[sIdx];
+                    string lk = sl.modelKey.ToLowerInvariant();
+                    double pc;
+                    curCosts[lk] = (curCosts.TryGetValue(lk, out pc) ? pc : 0.0) + sl.usedCostUSD;
+                    long pt;
+                    curToks[lk] = (curToks.TryGetValue(lk, out pt) ? pt : 0L) + sl.usedTokens;
+                    names[lk] = sl.modelName;
+                    sumKnown += sl.usedCostUSD;
+                }
+                double curUnattr = Math.Max(0.0, rec.usedCostUSD - sumKnown);
+
+                Dictionary<string, double> dc = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, long> dt = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> allKeys = new HashSet<string>(curCosts.Keys, StringComparer.OrdinalIgnoreCase);
+                foreach (string pk in prevCosts.Keys) allKeys.Add(pk);
+                double dcSum = 0.0;
+                foreach (string k in allKeys)
+                {
+                    double cNow, cPrev;
+                    double diffC = Math.Max(0.0, (curCosts.TryGetValue(k, out cNow) ? cNow : 0.0) - (prevCosts.TryGetValue(k, out cPrev) ? cPrev : 0.0));
+                    long tNow, tPrev;
+                    long diffT = Math.Max(0L, (curToks.TryGetValue(k, out tNow) ? tNow : 0L) - (prevToks.TryGetValue(k, out tPrev) ? tPrev : 0L));
+                    if (diffC > 0)
+                    {
+                        dc[k] = diffC;
+                        dt[k] = diffT;
+                        dcSum += diffC;
+                    }
+                }
+                double dUnattr = Math.Max(0.0, curUnattr - prevUnattr);
+                if (dcSum + dUnattr > 0.0001)
+                {
+                    outList.Add(new PoolObservationSlice
+                    {
+                        CycleBucket = curBucket.HasValue ? curBucket.Value : 0L,
+                        DeltaUsedFraction = du,
+                        ModelCosts = dc,
+                        ModelTokens = dt,
+                        ModelNames = names,
+                        UnattributedCostUSD = dUnattr
+                    });
+                    prevUsed = u;
+                    prevCosts = curCosts;
+                    prevToks = curToks;
+                    prevUnattr = curUnattr;
+                    if (rec.resetsAtMs.HasValue) prevResetMs = rec.resetsAtMs;
+                }
+            }
+            return outList;
+        }
+
+        private static List<PoolObservationSlice> CombineWeeklyObservationSlices(List<PoolObservationSlice> dailySlices, List<PoolObservationSlice> historySlices)
+        {
+            if (historySlices == null || historySlices.Count == 0) return dailySlices ?? new List<PoolObservationSlice>();
+            if (dailySlices == null || dailySlices.Count == 0) return historySlices;
+
+            Dictionary<long, List<PoolObservationSlice>> dByB = new Dictionary<long, List<PoolObservationSlice>>();
+            for (int i = 0; i < dailySlices.Count; i++)
+            {
+                List<PoolObservationSlice> l;
+                if (!dByB.TryGetValue(dailySlices[i].CycleBucket, out l)) { l = new List<PoolObservationSlice>(); dByB[dailySlices[i].CycleBucket] = l; }
+                l.Add(dailySlices[i]);
+            }
+            Dictionary<long, List<PoolObservationSlice>> hByB = new Dictionary<long, List<PoolObservationSlice>>();
+            for (int i = 0; i < historySlices.Count; i++)
+            {
+                List<PoolObservationSlice> l;
+                if (!hByB.TryGetValue(historySlices[i].CycleBucket, out l)) { l = new List<PoolObservationSlice>(); hByB[historySlices[i].CycleBucket] = l; }
+                l.Add(historySlices[i]);
+            }
+
+            HashSet<long> buckets = new HashSet<long>(dByB.Keys);
+            foreach (long hb in hByB.Keys) buckets.Add(hb);
+            List<long> sortedB = buckets.ToList();
+            sortedB.Sort();
+
+            List<PoolObservationSlice> merged = new List<PoolObservationSlice>();
+            for (int i = 0; i < sortedB.Count; i++)
+            {
+                long b = sortedB[i];
+                List<PoolObservationSlice> dL, hL;
+                bool hasD = dByB.TryGetValue(b, out dL) && dL.Count > 0;
+                bool hasH = hByB.TryGetValue(b, out hL) && hL.Count > 0;
+                if (!hasD && hasH) merged.AddRange(hL);
+                else if (hasD && !hasH) merged.AddRange(dL);
+                else if (hasD && hasH)
+                {
+                    double dU = 0.0, hU = 0.0;
+                    for (int j = 0; j < dL.Count; j++) dU += dL[j].DeltaUsedFraction;
+                    for (int j = 0; j < hL.Count; j++) hU += hL[j].DeltaUsedFraction;
+                    if (hL.Count > dL.Count && hU >= dU * 0.85) merged.AddRange(hL);
+                    else merged.AddRange(dL);
+                }
+            }
+            return merged;
+        }
+
+        private static List<UsageDailyWeeklyQuotaRecord> EnrichLiveRecordsMissingSlices(
+            List<UsageDailyWeeklyQuotaRecord> existing,
+            List<UsageRequestRecord> allReqs,
+            Dictionary<string, long> earliestByApp,
+            List<UsageQuotaHistoryPoint> history,
+            IList<UsagePriceRule> rules)
+        {
+            List<UsageDailyWeeklyQuotaRecord> enriched = new List<UsageDailyWeeklyQuotaRecord>();
+            if (existing == null || existing.Count == 0 || allReqs == null || allReqs.Count == 0) return enriched;
+
+            for (int i = 0; i < existing.Count; i++)
+            {
+                UsageDailyWeeklyQuotaRecord rec = existing[i];
+                if (rec == null || !string.Equals(rec.sampleSource, "live", StringComparison.Ordinal)) continue;
+                if (rec.modelSlices != null && rec.modelSlices.Length > 0) continue;
+                if (!rec.resetsAtMs.HasValue || string.IsNullOrEmpty(rec.appID)) continue;
+                long earliestMs;
+                if (earliestByApp == null || !earliestByApp.TryGetValue(rec.appID, out earliestMs)) continue;
+                long winStartMs = rec.resetsAtMs.Value - 7L * 86400L * 1000L;
+                if (!HasCycleLogCoverage(winStartMs, earliestMs, history, rec.appID, rec.modelGroupLabel)) continue;
+
+                long recEndMs = rec.recordedAtMs + 60000L;
+                List<UsageRequestRecord> matched = new List<UsageRequestRecord>();
+                for (int k = 0; k < allReqs.Count; k++)
+                {
+                    UsageRequestRecord r = allReqs[k];
+                    if (!string.Equals(r.AppId, rec.appID, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (r.TimestampMs < winStartMs || r.TimestampMs > recEndMs) continue;
+                    if (!MatchesModelGroup(r.ModelName, rec.modelGroupLabel)) continue;
+                    matched.Add(r);
+                }
+                WindowModelBreakdown bd = AnalyzeWindowModels(matched, rules);
+                if (bd.Slices.Length == 0) continue;
+
+                enriched.Add(new UsageDailyWeeklyQuotaRecord
+                {
+                    dateKey = rec.dateKey,
+                    appID = rec.appID,
+                    seriesKey = rec.seriesKey,
+                    windowLabel = rec.windowLabel,
+                    modelGroupLabel = rec.modelGroupLabel,
+                    estimatedFullTokens = rec.estimatedFullTokens,
+                    estimatedFullCostUSD = rec.estimatedFullCostUSD,
+                    usedTokens = rec.usedTokens,
+                    usedCostUSD = rec.usedCostUSD,
+                    usedPercent = rec.usedPercent,
+                    remainingPercent = rec.remainingPercent,
+                    requestCount = rec.requestCount,
+                    resetsAtMs = rec.resetsAtMs,
+                    planLabel = rec.planLabel,
+                    hasFallbackPricing = rec.hasFallbackPricing,
+                    sampleSource = rec.sampleSource,
+                    recordedAtMs = rec.recordedAtMs,
+                    dominantModel = string.IsNullOrEmpty(rec.dominantModel) ? bd.DominantName : rec.dominantModel,
+                    dominantModelKey = string.IsNullOrEmpty(rec.dominantModelKey) ? bd.DominantKey : rec.dominantModelKey,
+                    dominantModelShare = rec.dominantModelShare.HasValue ? rec.dominantModelShare : bd.DominantShare,
+                    modelSlices = bd.Slices
+                });
+            }
+            return enriched;
         }
 
         private static bool HasCycleLogCoverage(
@@ -3066,6 +3863,8 @@ namespace CodexQuotaOverlay
             {
                 UsageDailyWeeklyQuotaRecord x = a[i];
                 UsageDailyWeeklyQuotaRecord y = b[i];
+                int xSlices = x.modelSlices != null ? x.modelSlices.Length : 0;
+                int ySlices = y.modelSlices != null ? y.modelSlices.Length : 0;
                 if (x.RecordId != y.RecordId ||
                     x.estimatedFullTokens != y.estimatedFullTokens ||
                     Math.Abs(x.estimatedFullCostUSD - y.estimatedFullCostUSD) > 1e-4 ||
@@ -3074,6 +3873,7 @@ namespace CodexQuotaOverlay
                     x.resetsAtMs != y.resetsAtMs ||
                     x.hasFallbackPricing != y.hasFallbackPricing ||
                     x.sampleSource != y.sampleSource ||
+                    xSlices != ySlices ||
                     !string.Equals(x.dominantModelKey, y.dominantModelKey, StringComparison.Ordinal) ||
                     Math.Abs((x.dominantModelShare ?? 0.0) - (y.dominantModelShare ?? 0.0)) > 0.01)
                 {
@@ -3116,11 +3916,17 @@ namespace CodexQuotaOverlay
                     }
                     if (curLive && !candLive)
                     {
-                        if (string.IsNullOrEmpty(cur.dominantModelKey) && !string.IsNullOrEmpty(cand.dominantModelKey))
+                        bool missingDom = string.IsNullOrEmpty(cur.dominantModelKey) && !string.IsNullOrEmpty(cand.dominantModelKey);
+                        bool missingSlices = (cur.modelSlices == null || cur.modelSlices.Length == 0) && (cand.modelSlices != null && cand.modelSlices.Length > 0);
+                        if (missingDom || missingSlices)
                         {
-                            cur.dominantModel = cand.dominantModel;
-                            cur.dominantModelKey = cand.dominantModelKey;
-                            cur.dominantModelShare = cand.dominantModelShare;
+                            if (missingDom)
+                            {
+                                cur.dominantModel = cand.dominantModel;
+                                cur.dominantModelKey = cand.dominantModelKey;
+                                cur.dominantModelShare = cand.dominantModelShare;
+                            }
+                            if (missingSlices) cur.modelSlices = cand.modelSlices;
                             cur.hasFallbackPricing = cur.hasFallbackPricing && cand.hasFallbackPricing;
                             if (string.IsNullOrEmpty(cur.planLabel)) cur.planLabel = cand.planLabel;
                         }
@@ -3182,7 +3988,8 @@ namespace CodexQuotaOverlay
                 for (int i = 0; i < existingPersisted.Count; i++)
                 {
                     UsageDailyWeeklyQuotaRecord r = existingPersisted[i];
-                    if (r != null && string.Equals(r.sampleSource, "live", StringComparison.Ordinal) && !string.IsNullOrEmpty(r.dominantModelKey))
+                    if (r != null && string.Equals(r.sampleSource, "live", StringComparison.Ordinal) &&
+                        !string.IsNullOrEmpty(r.dominantModelKey) && r.modelSlices != null && r.modelSlices.Length > 0)
                     {
                         liveIds.Add(r.RecordId);
                     }
@@ -3298,7 +4105,7 @@ namespace CodexQuotaOverlay
                 double wCost = 0;
                 int wCount = 0;
                 bool hasFallback = false;
-                Dictionary<string, ModelCostAcc> costByModelKey = new Dictionary<string, ModelCostAcc>(StringComparer.OrdinalIgnoreCase);
+                List<UsageRequestRecord> matchedReqs = new List<UsageRequestRecord>();
                 List<UsageRequestRecord> appReqs = reqsByApp[picked.AppId];
                 for (int k = 0; k < appReqs.Count; k++)
                 {
@@ -3309,23 +4116,10 @@ namespace CodexQuotaOverlay
                     wTokens += r.TotalTokens;
                     wCost += reqCost;
                     wCount++;
-                    if (!UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName))
+                    matchedReqs.Add(r);
+                    if (!hasFallback && !UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
                     {
-                        string famKey = UsagePricingCatalog.CanonicalModelFamilyKey(r.ModelName);
-                        if (!string.IsNullOrEmpty(famKey))
-                        {
-                            ModelCostAcc acc;
-                            if (!costByModelKey.TryGetValue(famKey, out acc))
-                            {
-                                acc = new ModelCostAcc { Raw = r.ModelName };
-                                costByModelKey[famKey] = acc;
-                            }
-                            acc.Cost += reqCost;
-                        }
-                        if (!hasFallback && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
-                        {
-                            hasFallback = true;
-                        }
+                        hasFallback = true;
                     }
                 }
                 if (wCount < 3 || wTokens <= 0 || wCost <= 0) continue;
@@ -3333,9 +4127,7 @@ namespace CodexQuotaOverlay
                 double fullUsd = wCost / usedFrac;
                 if (double.IsNaN(fullTok) || double.IsInfinity(fullTok) || fullTok <= 0 || double.IsNaN(fullUsd) || double.IsInfinity(fullUsd) || fullUsd <= 0) continue;
 
-                string domName, domKey;
-                double? domShare;
-                ResolveDominantModel(costByModelKey, wCost, activeRules, out domName, out domKey, out domShare);
+                WindowModelBreakdown bd = AnalyzeWindowModels(matchedReqs, activeRules);
                 string plan = null;
                 if (plans != null) plans.TryGetValue(picked.AppId, out plan);
                 result.Add(new UsageDailyWeeklyQuotaRecord
@@ -3357,9 +4149,10 @@ namespace CodexQuotaOverlay
                     hasFallbackPricing = hasFallback,
                     sampleSource = "backfill",
                     recordedAtMs = picked.Point.timestampMs,
-                    dominantModel = domName,
-                    dominantModelKey = domKey,
-                    dominantModelShare = domShare
+                    dominantModel = bd.DominantName,
+                    dominantModelKey = bd.DominantKey,
+                    dominantModelShare = bd.DominantShare,
+                    modelSlices = bd.Slices
                 });
             }
             return result;
@@ -3383,23 +4176,109 @@ namespace CodexQuotaOverlay
             return Math.Round(pct, 1);
         }
 
-        private static string EffectiveDominantKey(UsageDailyWeeklyQuotaRecord rec)
+        private static void EvaluateRecordEfficiency(
+            UsageDailyWeeklyQuotaRecord record,
+            Dictionary<string, UsageModelQuotaCapacityEstimate> capMap,
+            double? fallbackAvgFullCost,
+            double? fallbackAvgFullTokens,
+            bool allowAnonSingleModelFallback,
+            out double? etaCost,
+            out double? etaTok,
+            out double coverage)
         {
-            if (rec == null || string.IsNullOrEmpty(rec.dominantModelKey)) return null;
-            double share = rec.dominantModelShare.HasValue ? rec.dominantModelShare.Value : 1.0;
-            return share >= 0.55 ? rec.dominantModelKey : null;
+            etaCost = null;
+            etaTok = null;
+            coverage = 0.0;
+            if (record == null) return;
+            double u = record.usedPercent / 100.0;
+            if (u < 0.005) return;
+            List<UsageQuotaModelSlice> slices = record.EffectiveModelSlices();
+            if (slices.Count == 0)
+            {
+                if (allowAnonSingleModelFallback && fallbackAvgFullCost.HasValue && fallbackAvgFullCost.Value > 0)
+                {
+                    double ec = record.estimatedFullCostUSD / fallbackAvgFullCost.Value;
+                    double et = (fallbackAvgFullTokens.HasValue && fallbackAvgFullTokens.Value > 0)
+                        ? ((double)record.estimatedFullTokens / fallbackAvgFullTokens.Value)
+                        : ec;
+                    if (!double.IsNaN(ec) && !double.IsInfinity(ec) && ec > 0)
+                    {
+                        etaCost = ec;
+                        etaTok = (!double.IsNaN(et) && !double.IsInfinity(et) && et > 0) ? et : ec;
+                        coverage = 1.0;
+                    }
+                }
+                return;
+            }
+            if (capMap == null || capMap.Count == 0) return;
+
+            double expCostU = 0.0;
+            double expTokU = 0.0;
+            double coveredCost = 0.0;
+            double knownCost = 0.0;
+
+            for (int i = 0; i < slices.Count; i++)
+            {
+                UsageQuotaModelSlice s = slices[i];
+                knownCost += s.usedCostUSD;
+                UsageModelQuotaCapacityEstimate cap;
+                if (capMap.TryGetValue(s.modelKey, out cap) && cap.estimatedFullCostUSD > 0)
+                {
+                    expCostU += s.usedCostUSD / cap.estimatedFullCostUSD;
+                    if (cap.estimatedFullTokens > 0) expTokU += (double)s.usedTokens / (double)cap.estimatedFullTokens;
+                    if (cap.isCalibrated) coveredCost += s.usedCostUSD;
+                }
+                else if (fallbackAvgFullCost.HasValue && fallbackAvgFullCost.Value > 0)
+                {
+                    expCostU += s.usedCostUSD / fallbackAvgFullCost.Value;
+                }
+            }
+            double unattr = Math.Max(0.0, record.usedCostUSD - knownCost);
+            if (unattr > 0.0001 && fallbackAvgFullCost.HasValue && fallbackAvgFullCost.Value > 0)
+            {
+                expCostU += unattr / fallbackAvgFullCost.Value;
+            }
+            double denomCost = Math.Max(record.usedCostUSD, knownCost);
+            coverage = denomCost > 0 ? Math.Max(0.0, Math.Min(1.0, coveredCost / denomCost)) : 0.0;
+            if (coverage < 0.85 || expCostU <= 0.0001) return;
+
+            double resC = expCostU / u;
+            double resT = expTokU > 0.0001 ? (expTokU / u) : resC;
+            if (!double.IsNaN(resC) && !double.IsInfinity(resC) && resC > 0)
+            {
+                etaCost = resC;
+                etaTok = (!double.IsNaN(resT) && !double.IsInfinity(resT) && resT > 0) ? resT : resC;
+            }
         }
 
-        private sealed class DominantCountAcc
+        private sealed class WeeklyPointEvalItem
         {
-            public int Count;
-            public string LatestDate;
-            public string Name;
+            public UsageDailyWeeklyQuotaRecord Record;
+            public bool IsNewCycle;
+            public bool IsModelMixMismatch;
+            public double? EtaCost;
+            public double? EtaTok;
+            public double Coverage;
+            public string MarginalName;
+            public string MarginalKey;
+            public double? MarginalShare;
+            public double? DeltaPrevCost;
+            public double? DeltaBaseCost;
+            public double? DeltaPrevTok;
+            public double? DeltaBaseTok;
         }
 
-        internal static object[] BuildWeeklyQuotaSeriesDtos(List<UsageDailyWeeklyQuotaRecord> allRecords, string appId)
+        internal static object[] BuildWeeklyQuotaSeriesDtos(
+            List<UsageDailyWeeklyQuotaRecord> allRecords,
+            string appId,
+            List<UsageQuotaHistoryPoint> history = null,
+            List<UsageRequestRecord> appRequests = null,
+            long? earliestAppLogMs = null,
+            IList<UsagePriceRule> rules = null)
         {
             if (allRecords == null || allRecords.Count == 0 || string.IsNullOrEmpty(appId)) return new object[0];
+            IList<UsagePriceRule> activeRules = (rules != null && rules.Count > 0) ? rules : UsagePricingCatalog.CreateDefaults();
+
             Dictionary<string, List<UsageDailyWeeklyQuotaRecord>> bySeries = new Dictionary<string, List<UsageDailyWeeklyQuotaRecord>>(StringComparer.Ordinal);
             for (int i = 0; i < allRecords.Count; i++)
             {
@@ -3429,129 +4308,252 @@ namespace CodexQuotaOverlay
                 List<UsageDailyWeeklyQuotaRecord> anyConfidentPrior = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x) { return !x.IsLowConfidence; }).ToList();
                 List<UsageDailyWeeklyQuotaRecord> reliablePrior = exactConfidentPrior.Count > 0 ? exactConfidentPrior : anyConfidentPrior;
                 bool hasReliableBaseline = reliablePrior.Count > 0;
+                List<UsageDailyWeeklyQuotaRecord> poolSrc = reliablePrior.Count > 0 ? reliablePrior : prior;
+                List<UsageDailyWeeklyQuotaRecord> recentPool = poolSrc.Skip(Math.Max(0, poolSrc.Count - 14)).ToList();
 
-                string latestDomKey = EffectiveDominantKey(latest);
-                List<UsageDailyWeeklyQuotaRecord> sameModelPrior = new List<UsageDailyWeeklyQuotaRecord>();
-                if (!string.IsNullOrEmpty(latestDomKey))
+                HashSet<string> distinctModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < sorted.Count; i++)
                 {
-                    for (int i = 0; i < reliablePrior.Count; i++)
+                    List<UsageQuotaModelSlice> sls = sorted[i].EffectiveModelSlices();
+                    for (int j = 0; j < sls.Count; j++)
                     {
-                        if (string.Equals(EffectiveDominantKey(reliablePrior[i]), latestDomKey, StringComparison.OrdinalIgnoreCase))
+                        if (sls[j].share >= 0.05 && !string.IsNullOrEmpty(sls[j].modelKey))
                         {
-                            sameModelPrior.Add(reliablePrior[i]);
-                        }
-                    }
-                }
-                bool baselineMatchedSameModel = sameModelPrior.Count > 0;
-                List<UsageDailyWeeklyQuotaRecord> poolSrc = baselineMatchedSameModel ? sameModelPrior : (reliablePrior.Count > 0 ? reliablePrior : prior);
-                List<UsageDailyWeeklyQuotaRecord> pool = poolSrc.Skip(Math.Max(0, poolSrc.Count - 14)).ToList();
-
-                double? baseCost = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return x.estimatedFullCostUSD; }).ToList());
-                double? baseTokD = MedianDouble(pool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return (double)x.estimatedFullTokens; }).ToList());
-                long? baseTok = baseTokD.HasValue ? (long?)((long)Math.Round(baseTokD.Value)) : null;
-
-                string baseDomKey = null;
-                string baseDomName = null;
-                Dictionary<string, DominantCountAcc> domCounts = new Dictionary<string, DominantCountAcc>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < pool.Count; i++)
-                {
-                    string dk = EffectiveDominantKey(pool[i]);
-                    if (string.IsNullOrEmpty(dk)) continue;
-                    DominantCountAcc acc;
-                    if (!domCounts.TryGetValue(dk, out acc))
-                    {
-                        acc = new DominantCountAcc { Count = 0, LatestDate = pool[i].dateKey, Name = string.IsNullOrEmpty(pool[i].dominantModel) ? dk : pool[i].dominantModel };
-                        domCounts[dk] = acc;
-                    }
-                    acc.Count++;
-                    if (string.Compare(pool[i].dateKey, acc.LatestDate, StringComparison.Ordinal) >= 0)
-                    {
-                        acc.LatestDate = pool[i].dateKey;
-                        if (!string.IsNullOrEmpty(pool[i].dominantModel)) acc.Name = pool[i].dominantModel;
-                    }
-                }
-                DominantCountAcc topAcc = null;
-                foreach (KeyValuePair<string, DominantCountAcc> kv in domCounts)
-                {
-                    if (topAcc == null || kv.Value.Count > topAcc.Count ||
-                        (kv.Value.Count == topAcc.Count && string.Compare(kv.Value.LatestDate, topAcc.LatestDate, StringComparison.Ordinal) > 0))
-                    {
-                        topAcc = kv.Value;
-                        baseDomKey = kv.Key;
-                        baseDomName = kv.Value.Name;
-                    }
-                }
-
-                bool isModelMixShift = !baselineMatchedSameModel &&
-                    !string.IsNullOrEmpty(latestDomKey) &&
-                    !string.IsNullOrEmpty(baseDomKey) &&
-                    !string.Equals(latestDomKey, baseDomKey, StringComparison.OrdinalIgnoreCase);
-
-                UsageDailyWeeklyQuotaRecord prevCycleRec = null;
-                if (latest.resetsAtMs.HasValue)
-                {
-                    List<UsageDailyWeeklyQuotaRecord> earlier = prior.Where(delegate(UsageDailyWeeklyQuotaRecord x)
-                    {
-                        return x.resetsAtMs.HasValue && Math.Abs(latest.resetsAtMs.Value - x.resetsAtMs.Value) > 24L * 3600L * 1000L;
-                    }).ToList();
-                    if (earlier.Count > 0)
-                    {
-                        long prevReset = earlier[earlier.Count - 1].resetsAtMs.Value;
-                        List<UsageDailyWeeklyQuotaRecord> samePrevCycle = new List<UsageDailyWeeklyQuotaRecord>();
-                        for (int i = 0; i < earlier.Count; i++)
-                        {
-                            if (Math.Abs(earlier[i].resetsAtMs.Value - prevReset) <= 24L * 3600L * 1000L)
-                            {
-                                samePrevCycle.Add(earlier[i]);
-                            }
-                        }
-                        if (!string.IsNullOrEmpty(latestDomKey))
-                        {
-                            for (int i = 0; i < samePrevCycle.Count; i++)
-                            {
-                                UsageDailyWeeklyQuotaRecord cand = samePrevCycle[i];
-                                if (!cand.IsLowConfidence && string.Equals(EffectiveDominantKey(cand), latestDomKey, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent) prevCycleRec = cand;
-                                }
-                            }
-                        }
-                        if (prevCycleRec == null)
-                        {
-                            for (int i = 0; i < samePrevCycle.Count; i++)
-                            {
-                                UsageDailyWeeklyQuotaRecord cand = samePrevCycle[i];
-                                if (prevCycleRec == null || cand.usedPercent > prevCycleRec.usedPercent + 0.5 ||
-                                    (Math.Abs(cand.usedPercent - prevCycleRec.usedPercent) <= 0.5 && cand.recordedAtMs > prevCycleRec.recordedAtMs))
-                                {
-                                    prevCycleRec = cand;
-                                }
-                            }
+                            distinctModels.Add(sls[j].modelKey.ToLowerInvariant());
                         }
                     }
                 }
 
-                List<object> ptDtos = new List<object>();
-                double? lastPrevCostDelta = null;
-                double? lastPrevTokDelta = null;
+                List<PoolObservationSlice> priorDailySlices = ExtractDailyRecordCycleSlices(prior);
+                List<PoolObservationSlice> priorHistSlices = ExtractHistoryMacroSlices(appId, history, appRequests, earliestAppLogMs, 7L * 86400000L, latest.modelGroupLabel, latest.dateKey, activeRules);
+                List<PoolObservationSlice> priorCombined = CombineWeeklyObservationSlices(priorDailySlices, priorHistSlices);
+                List<UsageModelQuotaCapacityEstimate> rawPriorCaps = SolvePoolModelCapacities(priorCombined, 0.05);
+                Dictionary<string, UsageModelQuotaCapacityEstimate> rawPriorMap = new Dictionary<string, UsageModelQuotaCapacityEstimate>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < rawPriorCaps.Count; i++) rawPriorMap[rawPriorCaps[i].modelKey] = rawPriorCaps[i];
+
+                double? rawFallbackBaseCost = MedianDouble(recentPool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return x.estimatedFullCostUSD; }).ToList());
+                double? rawFallbackBaseTokD = MedianDouble(recentPool.Select(delegate(UsageDailyWeeklyQuotaRecord x) { return (double)x.estimatedFullTokens; }).ToList());
+
+                List<double> centerCostEtas = new List<double>();
+                List<double> centerTokEtas = new List<double>();
+                for (int i = 0; i < recentPool.Count; i++)
+                {
+                    if (recentPool[i].hasFallbackPricing) continue;
+                    double? ec, et;
+                    double cov;
+                    EvaluateRecordEfficiency(recentPool[i], rawPriorMap, rawFallbackBaseCost, rawFallbackBaseTokD, distinctModels.Count <= 1, out ec, out et, out cov);
+                    if (ec.HasValue) centerCostEtas.Add(ec.Value);
+                    if (et.HasValue) centerTokEtas.Add(et.Value);
+                }
+                double? medC = MedianDouble(centerCostEtas);
+                double scaleC = (medC.HasValue && !double.IsNaN(medC.Value) && medC.Value > 0.1 && medC.Value < 10.0) ? medC.Value : 1.0;
+                double? medT = MedianDouble(centerTokEtas);
+                double scaleT = (medT.HasValue && !double.IsNaN(medT.Value) && medT.Value > 0.1 && medT.Value < 10.0) ? medT.Value : scaleC;
+
+                List<UsageModelQuotaCapacityEstimate> baselineCaps = new List<UsageModelQuotaCapacityEstimate>(rawPriorCaps.Count);
+                Dictionary<string, UsageModelQuotaCapacityEstimate> priorCapMap = new Dictionary<string, UsageModelQuotaCapacityEstimate>(StringComparer.OrdinalIgnoreCase);
+                bool hasCalibratedPriorModels = false;
+                for (int i = 0; i < rawPriorCaps.Count; i++)
+                {
+                    UsageModelQuotaCapacityEstimate cp = rawPriorCaps[i];
+                    UsageModelQuotaCapacityEstimate scaled = new UsageModelQuotaCapacityEstimate
+                    {
+                        modelKey = cp.modelKey,
+                        modelName = cp.modelName,
+                        estimatedFullCostUSD = Math.Round(cp.estimatedFullCostUSD * scaleC, 4),
+                        estimatedFullTokens = Math.Max(1L, (long)Math.Round(cp.estimatedFullTokens * scaleT)),
+                        observedQuotaBurn = cp.observedQuotaBurn,
+                        isCalibrated = cp.isCalibrated
+                    };
+                    baselineCaps.Add(scaled);
+                    priorCapMap[scaled.modelKey] = scaled;
+                    if (scaled.isCalibrated) hasCalibratedPriorModels = true;
+                }
+
+                List<PoolObservationSlice> allDailySlices = ExtractDailyRecordCycleSlices(sorted);
+                List<PoolObservationSlice> allHistSlices = ExtractHistoryMacroSlices(appId, history, appRequests, earliestAppLogMs, 7L * 86400000L, latest.modelGroupLabel, null, activeRules);
+                List<PoolObservationSlice> allCombined = CombineWeeklyObservationSlices(allDailySlices, allHistSlices);
+                List<UsageModelQuotaCapacityEstimate> liveCaps = SolvePoolModelCapacities(allCombined, 0.05);
+                Dictionary<string, UsageModelQuotaCapacityEstimate> liveCapMap = new Dictionary<string, UsageModelQuotaCapacityEstimate>(StringComparer.OrdinalIgnoreCase);
+                List<UsageModelQuotaCapacityEstimate> allCalibrated = new List<UsageModelQuotaCapacityEstimate>();
+                for (int i = 0; i < liveCaps.Count; i++)
+                {
+                    liveCapMap[liveCaps[i].modelKey] = liveCaps[i];
+                    if (liveCaps[i].isCalibrated) allCalibrated.Add(liveCaps[i]);
+                }
+
+                UsageModelQuotaCapacityEstimate baseTopCal = baselineCaps.FirstOrDefault(delegate(UsageModelQuotaCapacityEstimate x) { return x.isCalibrated; });
+                string baseDomKey = baseTopCal != null ? baseTopCal.modelKey : (recentPool.Count > 0 ? recentPool[recentPool.Count - 1].dominantModelKey : null);
+                string baseDomName = baseTopCal != null ? baseTopCal.modelName : (recentPool.Count > 0 ? recentPool[recentPool.Count - 1].dominantModel : null);
+
+                List<WeeklyPointEvalItem> evalPts = new List<WeeklyPointEvalItem>(sorted.Count);
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     UsageDailyWeeklyQuotaRecord rec = sorted[i];
                     UsageDailyWeeklyQuotaRecord prev = i > 0 ? sorted[i - 1] : null;
                     bool isNewCycle = prev != null && prev.resetsAtMs.HasValue && rec.resetsAtMs.HasValue &&
                         Math.Abs(rec.resetsAtMs.Value - prev.resetsAtMs.Value) > 24L * 3600L * 1000L;
-                    string recDomKey = EffectiveDominantKey(rec);
-                    bool mismatch = !string.IsNullOrEmpty(baseDomKey) && !string.IsNullOrEmpty(recDomKey) &&
-                        !string.Equals(recDomKey, baseDomKey, StringComparison.OrdinalIgnoreCase);
-                    double? dPrevCost = PercentChange(rec.estimatedFullCostUSD, prev != null ? (double?)prev.estimatedFullCostUSD : null);
-                    double? dBaseCost = PercentChange(rec.estimatedFullCostUSD, baseCost);
-                    double? dPrevTok = PercentChange((double)rec.estimatedFullTokens, prev != null ? (double?)((double)prev.estimatedFullTokens) : null);
-                    double? dBaseTok = PercentChange((double)rec.estimatedFullTokens, baseTokD);
-                    if (i == sorted.Count - 1)
+
+                    string margName = rec.dominantModel;
+                    string margKey = rec.dominantModelKey;
+                    double? margShare = rec.dominantModelShare;
+                    List<UsageQuotaModelSlice> recSlices = rec.EffectiveModelSlices();
+                    if (prev != null && !isNewCycle && (rec.usedPercent - prev.usedPercent) >= 1.5 && recSlices.Count > 0)
                     {
-                        lastPrevCostDelta = dPrevCost;
-                        lastPrevTokDelta = dPrevTok;
+                        List<UsageQuotaModelSlice> prevSlices = prev.EffectiveModelSlices();
+                        Dictionary<string, double> pMap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        for (int j = 0; j < prevSlices.Count; j++) pMap[prevSlices[j].modelKey] = prevSlices[j].usedCostUSD;
+                        string bestK = null, bestN = null;
+                        double bestDC = 0.0, totDC = 0.0;
+                        for (int j = 0; j < recSlices.Count; j++)
+                        {
+                            double pv;
+                            double dc = Math.Max(0.0, recSlices[j].usedCostUSD - (pMap.TryGetValue(recSlices[j].modelKey, out pv) ? pv : 0.0));
+                            totDC += dc;
+                            if (dc > bestDC) { bestDC = dc; bestK = recSlices[j].modelKey; bestN = recSlices[j].modelName; }
+                        }
+                        if (totDC > 0.01 && !string.IsNullOrEmpty(bestK))
+                        {
+                            margKey = bestK;
+                            margName = string.IsNullOrEmpty(bestN) ? bestK : bestN;
+                            margShare = Math.Max(0.0, Math.Min(1.0, Math.Round(bestDC / totDC, 2)));
+                        }
                     }
+
+                    double? ec = null, et = null;
+                    double cov = 0.0;
+                    bool mismatch = false;
+                    if (hasCalibratedPriorModels)
+                    {
+                        EvaluateRecordEfficiency(rec, priorCapMap, rawFallbackBaseCost, rawFallbackBaseTokD, distinctModels.Count <= 1, out ec, out et, out cov);
+                        mismatch = (!ec.HasValue) && recSlices.Count > 0;
+                    }
+                    else if (distinctModels.Count == 0)
+                    {
+                        ec = (rawFallbackBaseCost.HasValue && rawFallbackBaseCost.Value > 0) ? (double?)(rec.estimatedFullCostUSD / rawFallbackBaseCost.Value) : null;
+                        et = (rawFallbackBaseTokD.HasValue && rawFallbackBaseTokD.Value > 0) ? (double?)((double)rec.estimatedFullTokens / rawFallbackBaseTokD.Value) : ec;
+                        cov = ec.HasValue ? 1.0 : 0.0;
+                        mismatch = false;
+                    }
+                    else
+                    {
+                        EvaluateRecordEfficiency(rec, liveCapMap, rec.estimatedFullCostUSD, (double)rec.estimatedFullTokens, false, out ec, out et, out cov);
+                        if (hasReliableBaseline) cov = 0.0;
+                        mismatch = hasReliableBaseline && recSlices.Count > 0;
+                    }
+
+                    WeeklyPointEvalItem prevEval = evalPts.Count > 0 ? evalPts[evalPts.Count - 1] : null;
+                    double? dBaseC = ec.HasValue ? PercentChange(ec.Value, 1.0) : null;
+                    double? dPrevC = (ec.HasValue && prevEval != null && prevEval.EtaCost.HasValue)
+                        ? PercentChange(ec.Value, prevEval.EtaCost)
+                        : ((distinctModels.Count == 0 && prev != null) ? PercentChange(rec.estimatedFullCostUSD, prev.estimatedFullCostUSD) : null);
+                    double? dBaseT = et.HasValue ? PercentChange(et.Value, 1.0) : null;
+                    double? dPrevT = (et.HasValue && prevEval != null && prevEval.EtaTok.HasValue)
+                        ? PercentChange(et.Value, prevEval.EtaTok)
+                        : ((distinctModels.Count == 0 && prev != null) ? PercentChange((double)rec.estimatedFullTokens, (double)prev.estimatedFullTokens) : null);
+
+                    evalPts.Add(new WeeklyPointEvalItem
+                    {
+                        Record = rec,
+                        IsNewCycle = isNewCycle,
+                        IsModelMixMismatch = mismatch,
+                        EtaCost = ec,
+                        EtaTok = et,
+                        Coverage = cov,
+                        MarginalName = margName,
+                        MarginalKey = margKey,
+                        MarginalShare = margShare,
+                        DeltaPrevCost = dPrevC,
+                        DeltaBaseCost = dBaseC,
+                        DeltaPrevTok = dPrevT,
+                        DeltaBaseTok = dBaseT
+                    });
+                }
+
+                WeeklyPointEvalItem latestPt = evalPts[evalPts.Count - 1];
+                bool latestComparable = hasReliableBaseline && ((hasCalibratedPriorModels && latestPt.EtaCost.HasValue) || distinctModels.Count == 0);
+                bool isModelMixShift = hasReliableBaseline && !latestComparable && distinctModels.Count > 0;
+                bool baselineMatchedSameModel = hasReliableBaseline && latestComparable && distinctModels.Count > 0;
+
+                UsageModelQuotaCapacityEstimate chosenRef = null;
+                string[] refCands = new string[] { latestPt.MarginalKey, latest.dominantModelKey, baseDomKey };
+                for (int cIdx = 0; cIdx < refCands.Length && chosenRef == null; cIdx++)
+                {
+                    string ck = refCands[cIdx];
+                    if (string.IsNullOrEmpty(ck)) continue;
+                    chosenRef = allCalibrated.FirstOrDefault(delegate(UsageModelQuotaCapacityEstimate x) { return string.Equals(x.modelKey, ck, StringComparison.OrdinalIgnoreCase); });
+                    if (chosenRef == null)
+                    {
+                        chosenRef = baselineCaps.FirstOrDefault(delegate(UsageModelQuotaCapacityEstimate x) { return x.isCalibrated && string.Equals(x.modelKey, ck, StringComparison.OrdinalIgnoreCase); });
+                    }
+                }
+                if (chosenRef == null)
+                {
+                    chosenRef = allCalibrated.Count > 0 ? allCalibrated[0] : baselineCaps.FirstOrDefault(delegate(UsageModelQuotaCapacityEstimate x) { return x.isCalibrated; });
+                }
+
+                bool isMultiPool = distinctModels.Count >= 2 && chosenRef != null;
+                UsageModelQuotaCapacityEstimate refPriorCap = null;
+                if (chosenRef != null)
+                {
+                    refPriorCap = baselineCaps.FirstOrDefault(delegate(UsageModelQuotaCapacityEstimate x)
+                    {
+                        return x.isCalibrated && string.Equals(x.modelKey, chosenRef.modelKey, StringComparison.OrdinalIgnoreCase);
+                    });
+                }
+
+                double? summaryBaseCost = isMultiPool
+                    ? (refPriorCap != null ? (double?)refPriorCap.estimatedFullCostUSD : (chosenRef != null ? (double?)chosenRef.estimatedFullCostUSD : null))
+                    : (refPriorCap != null ? (double?)refPriorCap.estimatedFullCostUSD : rawFallbackBaseCost);
+                long? summaryBaseTok = isMultiPool
+                    ? (refPriorCap != null ? (long?)refPriorCap.estimatedFullTokens : (chosenRef != null ? (long?)chosenRef.estimatedFullTokens : null))
+                    : (refPriorCap != null ? (long?)refPriorCap.estimatedFullTokens : (rawFallbackBaseTokD.HasValue ? (long?)((long)Math.Round(rawFallbackBaseTokD.Value)) : null));
+
+                double summaryLatestCost = (isMultiPool && latestPt.EtaCost.HasValue && summaryBaseCost.HasValue && summaryBaseCost.Value > 0)
+                    ? Math.Round(latestPt.EtaCost.Value * summaryBaseCost.Value, 4)
+                    : Math.Round(latest.estimatedFullCostUSD, 4);
+                long summaryLatestTok = (isMultiPool && latestPt.EtaTok.HasValue && summaryBaseTok.HasValue && summaryBaseTok.Value > 0)
+                    ? (long)Math.Round(latestPt.EtaTok.Value * (double)summaryBaseTok.Value)
+                    : latest.estimatedFullTokens;
+
+                double? vsPrevCycleCost = null;
+                double? vsPrevCycleTok = null;
+                if (latest.resetsAtMs.HasValue && evalPts.Count > 1)
+                {
+                    List<WeeklyPointEvalItem> earlierPts = new List<WeeklyPointEvalItem>();
+                    for (int i = 0; i < evalPts.Count - 1; i++)
+                    {
+                        if (evalPts[i].Record.resetsAtMs.HasValue && Math.Abs(latest.resetsAtMs.Value - evalPts[i].Record.resetsAtMs.Value) > 24L * 3600L * 1000L)
+                        {
+                            earlierPts.Add(evalPts[i]);
+                        }
+                    }
+                    if (earlierPts.Count > 0)
+                    {
+                        long prevReset = earlierPts[earlierPts.Count - 1].Record.resetsAtMs.Value;
+                        WeeklyPointEvalItem bestPrev = null;
+                        for (int i = 0; i < earlierPts.Count; i++)
+                        {
+                            WeeklyPointEvalItem cand = earlierPts[i];
+                            if (Math.Abs(cand.Record.resetsAtMs.Value - prevReset) > 24L * 3600L * 1000L) continue;
+                            if (cand.Record.IsLowConfidence || !cand.EtaCost.HasValue) continue;
+                            if (bestPrev == null || cand.Record.usedPercent > bestPrev.Record.usedPercent) bestPrev = cand;
+                        }
+                        if (bestPrev != null && latestPt.EtaCost.HasValue && bestPrev.EtaCost.HasValue)
+                        {
+                            vsPrevCycleCost = PercentChange(latestPt.EtaCost.Value, bestPrev.EtaCost.Value);
+                            vsPrevCycleTok = (latestPt.EtaTok.HasValue && bestPrev.EtaTok.HasValue)
+                                ? PercentChange(latestPt.EtaTok.Value, bestPrev.EtaTok.Value)
+                                : vsPrevCycleCost;
+                        }
+                    }
+                }
+
+                List<object> ptDtos = new List<object>(evalPts.Count);
+                for (int i = 0; i < evalPts.Count; i++)
+                {
+                    WeeklyPointEvalItem ep = evalPts[i];
+                    UsageDailyWeeklyQuotaRecord rec = ep.Record;
                     ptDtos.Add(new
                     {
                         dateKey = rec.dateKey,
@@ -3569,29 +4571,34 @@ namespace CodexQuotaOverlay
                         isLowConfidence = rec.IsLowConfidence,
                         roundingUncertaintyPct = rec.RoundingUncertaintyPct,
                         sampleSource = rec.sampleSource,
-                        isNewCycle = isNewCycle,
+                        isNewCycle = ep.IsNewCycle,
                         dominantModel = rec.dominantModel,
                         dominantModelKey = rec.dominantModelKey,
                         dominantModelShare = rec.dominantModelShare,
-                        isModelMixMismatch = mismatch,
-                        deltaVsPreviousCostPct = dPrevCost,
-                        deltaVsBaselineCostPct = dBaseCost,
-                        deltaVsPreviousTokensPct = dPrevTok,
-                        deltaVsBaselineTokensPct = dBaseTok
+                        modelSlices = rec.EffectiveModelSlices().ToArray(),
+                        marginalModelName = ep.MarginalName,
+                        marginalModelKey = ep.MarginalKey,
+                        marginalModelShare = ep.MarginalShare,
+                        costEfficiencyRatio = ep.EtaCost.HasValue ? (double?)Math.Round(ep.EtaCost.Value, 6) : null,
+                        tokenEfficiencyRatio = ep.EtaTok.HasValue ? (double?)Math.Round(ep.EtaTok.Value, 6) : null,
+                        calibratedCoverage = Math.Round(ep.Coverage, 4),
+                        isModelMixMismatch = ep.IsModelMixMismatch,
+                        deltaVsPreviousCostPct = ep.DeltaPrevCost,
+                        deltaVsBaselineCostPct = ep.DeltaBaseCost,
+                        deltaVsPreviousTokensPct = ep.DeltaPrevTok,
+                        deltaVsBaselineTokensPct = ep.DeltaBaseTok
                     });
                 }
 
-                double? vsBaseCost = PercentChange(latest.estimatedFullCostUSD, baseCost);
-                double? vsPrevCycleCost = PercentChange(latest.estimatedFullCostUSD, prevCycleRec != null ? (double?)prevCycleRec.estimatedFullCostUSD : null);
-                double? vsBaseTok = PercentChange((double)latest.estimatedFullTokens, baseTokD);
-                double? vsPrevCycleTok = PercentChange((double)latest.estimatedFullTokens, prevCycleRec != null ? (double?)((double)prevCycleRec.estimatedFullTokens) : null);
+                double? vsBaseCost = latestComparable ? latestPt.DeltaBaseCost : null;
+                double? vsBaseTok = latestComparable ? latestPt.DeltaBaseTok : null;
 
                 string status;
                 if (sorted.Count < 2) status = "collecting";
                 else if (latest.IsLowConfidence) status = "lowConfidence";
                 else if (latest.hasFallbackPricing) status = "unverifiedPricing";
-                else if (isModelMixShift) status = "modelMixShift";
                 else if (!hasReliableBaseline) status = "lowConfidence";
+                else if (isModelMixShift) status = "modelMixShift";
                 else if (vsBaseCost.HasValue && vsBaseCost.Value <= -15.0) status = "cut";
                 else if (vsBaseCost.HasValue && vsBaseCost.Value >= 15.0) status = "raised";
                 else status = "stable";
@@ -3605,22 +4612,28 @@ namespace CodexQuotaOverlay
                     title = resolvedTitle,
                     modelGroupLabel = latest.modelGroupLabel,
                     status = status,
-                    baselineCostUSD = baseCost.HasValue ? (double?)Math.Round(baseCost.Value, 4) : null,
-                    baselineTokens = baseTok,
-                    latestCostUSD = Math.Round(latest.estimatedFullCostUSD, 4),
-                    latestTokens = latest.estimatedFullTokens,
-                    vsPreviousDayCostPct = lastPrevCostDelta,
+                    baselineCostUSD = summaryBaseCost.HasValue ? (double?)Math.Round(summaryBaseCost.Value, 4) : null,
+                    baselineTokens = summaryBaseTok,
+                    latestCostUSD = summaryLatestCost,
+                    latestTokens = summaryLatestTok,
+                    vsPreviousDayCostPct = latestPt.DeltaPrevCost,
                     vsBaselineCostPct = vsBaseCost,
                     vsPreviousCycleCostPct = vsPrevCycleCost,
-                    vsPreviousDayTokensPct = lastPrevTokDelta,
+                    vsPreviousDayTokensPct = latestPt.DeltaPrevTok,
                     vsBaselineTokensPct = vsBaseTok,
                     vsPreviousCycleTokensPct = vsPrevCycleTok,
-                    baselineDominantModel = baseDomName,
-                    baselineDominantModelKey = baseDomKey,
-                    latestDominantModel = latest.dominantModel,
-                    latestDominantModelKey = latest.dominantModelKey,
-                    latestDominantModelShare = latest.dominantModelShare,
+                    baselineDominantModel = chosenRef != null ? chosenRef.modelName : baseDomName,
+                    baselineDominantModelKey = chosenRef != null ? chosenRef.modelKey : baseDomKey,
+                    latestDominantModel = !string.IsNullOrEmpty(latestPt.MarginalName) ? latestPt.MarginalName : latest.dominantModel,
+                    latestDominantModelKey = !string.IsNullOrEmpty(latestPt.MarginalKey) ? latestPt.MarginalKey : latest.dominantModelKey,
+                    latestDominantModelShare = latestPt.MarginalShare.HasValue ? latestPt.MarginalShare : latest.dominantModelShare,
                     baselineMatchedSameModel = baselineMatchedSameModel,
+                    isMultiModelPool = isMultiPool,
+                    distinctModelCount = distinctModels.Count,
+                    defaultReferenceModelKey = chosenRef != null ? chosenRef.modelKey : null,
+                    defaultReferenceModelName = chosenRef != null ? chosenRef.modelName : null,
+                    modelCapacities = liveCaps.ToArray(),
+                    baselineModelCapacities = baselineCaps.ToArray(),
                     points = ptDtos.ToArray()
                 });
             }
@@ -3723,6 +4736,50 @@ namespace CodexQuotaOverlay
             if (mixJson.IndexOf("\"status\":\"modelMixShift\"", StringComparison.Ordinal) < 0)
             {
                 throw new Exception("UsageBillingEngine 模型切换防误报自测失败");
+            }
+
+            // 5. 验证共用池多模型独立容量解算（Neon -> Carbon 混用回切不误报削减，真实同池缩水仍准确检出 cut）
+            List<UsageDailyWeeklyQuotaRecord> multiPoolSample = new List<UsageDailyWeeklyQuotaRecord>
+            {
+                new UsageDailyWeeklyQuotaRecord
+                {
+                    dateKey = "2026-12-24", appID = "antigravity", seriesKey = "antigravity::gemini", windowLabel = "Gemini 模型 · 周限额", modelGroupLabel = "Gemini 模型",
+                    estimatedFullTokens = 1300000000L, estimatedFullCostUSD = 750.0, usedTokens = 520000000L, usedCostUSD = 300.0, usedPercent = 40.0, remainingPercent = 60.0,
+                    requestCount = 600, resetsAtMs = 1798161231000L, sampleSource = "backfill", recordedAtMs = 1798102871768L,
+                    dominantModel = "Gemini Carbon", dominantModelKey = "gemini-carbon", dominantModelShare = 1.0,
+                    modelSlices = new UsageQuotaModelSlice[] { new UsageQuotaModelSlice { modelKey = "gemini-carbon", modelName = "Gemini Carbon", usedTokens = 520000000L, usedCostUSD = 300.0, requestCount = 600, share = 1.0 } }
+                },
+                new UsageDailyWeeklyQuotaRecord
+                {
+                    dateKey = "2026-12-27", appID = "antigravity", seriesKey = "antigravity::gemini", windowLabel = "Gemini 模型 · 周限额", modelGroupLabel = "Gemini 模型",
+                    estimatedFullTokens = 5560000000L, estimatedFullCostUSD = 1941.5, usedTokens = 722800000L, usedCostUSD = 252.4, usedPercent = 13.0, remainingPercent = 87.0,
+                    requestCount = 2800, resetsAtMs = 1798766031000L, sampleSource = "live", recordedAtMs = 1798382322840L,
+                    dominantModel = "Gemini Neon", dominantModelKey = "gemini-neon", dominantModelShare = 0.91,
+                    modelSlices = new UsageQuotaModelSlice[]
+                    {
+                        new UsageQuotaModelSlice { modelKey = "gemini-neon", modelName = "Gemini Neon", usedTokens = 677000000L, usedCostUSD = 229.0, requestCount = 2600, share = 0.9073 },
+                        new UsageQuotaModelSlice { modelKey = "gemini-carbon", modelName = "Gemini Carbon", usedTokens = 45800000L, usedCostUSD = 23.4, requestCount = 200, share = 0.0927 }
+                    }
+                },
+                new UsageDailyWeeklyQuotaRecord
+                {
+                    dateKey = "2026-12-28", appID = "antigravity", seriesKey = "antigravity::gemini", windowLabel = "Gemini 模型 · 周限额", modelGroupLabel = "Gemini 模型",
+                    estimatedFullTokens = 3180000000L, estimatedFullCostUSD = 1303.1, usedTokens = 1033500000L, usedCostUSD = 423.5, usedPercent = 32.5, remainingPercent = 67.5,
+                    requestCount = 4100, resetsAtMs = 1798766031000L, sampleSource = "live", recordedAtMs = 1798460504852L,
+                    dominantModel = "Gemini Neon", dominantModelKey = "gemini-neon", dominantModelShare = 0.63,
+                    modelSlices = new UsageQuotaModelSlice[]
+                    {
+                        new UsageQuotaModelSlice { modelKey = "gemini-neon", modelName = "Gemini Neon", usedTokens = 786000000L, usedCostUSD = 266.0, requestCount = 3000, share = 0.6281 },
+                        new UsageQuotaModelSlice { modelKey = "gemini-carbon", modelName = "Gemini Carbon", usedTokens = 247500000L, usedCostUSD = 157.5, requestCount = 1100, share = 0.3719 }
+                    }
+                }
+            };
+            object[] multiStableOut = BuildWeeklyQuotaSeriesDtos(multiPoolSample, "antigravity");
+            string multiStableJson = new JavaScriptSerializer().Serialize(multiStableOut);
+            if (multiStableJson.IndexOf("\"status\":\"stable\"", StringComparison.Ordinal) < 0 ||
+                multiStableJson.IndexOf("\"isMultiModelPool\":true", StringComparison.Ordinal) < 0)
+            {
+                throw new Exception("UsageBillingEngine 多模型共用池混用归一化稳定自测失败");
             }
         }
     }

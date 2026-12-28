@@ -245,6 +245,7 @@ namespace CodexCompanion.PulseWebPreview {
     showAddPrice: false,
     weeklyMetric: 'cost',
     weeklySeriesByApp: {},
+    weeklyRefModelBySeries: {},
     weeklyExpandedApps: {},
     payload: null
   };
@@ -682,12 +683,26 @@ namespace CodexCompanion.PulseWebPreview {
             var isComp = !!w.isUnthrottledCompanion;
             var isFull = !isComp && pct >= 99.95 && !w.resetsAtMs;
             var barColor = isComp ? 'var(--blue)' : (pct <= 5 ? 'var(--red)' : (pct <= 20 ? 'var(--amber)' : 'var(--blue)'));
-            var hasEst = !isComp && w.estimatedFullTokens != null && w.estimatedFullCostUSD != null;
+            var useActiveProj = !!w.hasMultiModelCalibration && w.activeModelFullCostUSD != null && w.activeModelFullTokens != null;
+            var dispFullTok = useActiveProj ? w.activeModelFullTokens : w.estimatedFullTokens;
+            var dispFullUsd = useActiveProj ? w.activeModelFullCostUSD : w.estimatedFullCostUSD;
+            var dispRemTok = useActiveProj ? (w.activeModelRemainingTokens != null ? w.activeModelRemainingTokens : w.estimatedRemainingTokens) : w.estimatedRemainingTokens;
+            var dispRemUsd = useActiveProj ? (w.activeModelRemainingCostUSD != null ? w.activeModelRemainingCostUSD : w.estimatedRemainingCostUSD) : w.estimatedRemainingCostUSD;
+            var actTag = w.activeModelName ? shortDomModel(w.activeModelName) : '';
+            var fullBadgeLbl = (useActiveProj && actTag) ? (actTag + ' 满额') : '预估满额';
+            var hasEst = !isComp && dispFullTokensValid(dispFullTok, dispFullUsd);
             var fbModels = Array.isArray(w.fallbackModels) ? w.fallbackModels : [];
             var hasFb = fbModels.length > 0;
-            var estTip = hasEst
-              ? ('按本周期已用 ' + usedPct.toFixed(1) + '%（' + fmtTok(w.totalTokens) + ' / ' + fmtUsd(w.estimatedCostUSD) + '）反推 100% 满额：约 ' + fmtTok(w.estimatedFullTokens) + ' Token / ' + fmtUsd(w.estimatedFullCostUSD) + (w.estimatedRemainingCostUSD != null ? '；按当前剩余约 ' + fmtTok(w.estimatedRemainingTokens) + ' / ' + fmtUsd(w.estimatedRemainingCostUSD) : '') + (hasFb ? '。注意：' + fbModels.join('、') + ' 尚未收录精确单价，当前按同档位/兜底规则估算，可点击前往同步公开价目。' : '（仅按本机日志反推；若同期有网页端/生图等共享消耗，满额估值会略偏低）。'))
-              : '按本周期已用反推 100% 满额（本周期消耗满 1% 且至少 3 次请求后显示）';
+            var estTip = '';
+            if (hasEst) {
+              if (useActiveProj && w.activeModelName) {
+                estTip = '本窗口存在多模型共用扣额，按当前活跃模型 ' + w.activeModelName + ' 独立扣额权重折算 100% 满额：约 ' + fmtTok(dispFullTok) + ' Token / ' + fmtUsd(dispFullUsd) + (dispRemUsd != null ? ('；若继续使用 ' + w.activeModelName + '，当前剩余 ' + pct.toFixed(1) + '% 预计可用约 ' + fmtTok(dispRemTok) + ' / ' + fmtUsd(dispRemUsd)) : '') + (w.estimatedFullCostUSD != null ? ('（本周期已用 ' + usedPct.toFixed(1) + '% 的混合均摊外推为 ' + fmtTok(w.estimatedFullTokens) + ' / ' + fmtUsd(w.estimatedFullCostUSD) + '）') : '') + (hasFb ? '。注意：' + fbModels.join('、') + ' 尚未收录精确单价。' : '。');
+              } else {
+                estTip = '按本周期已用 ' + usedPct.toFixed(1) + '%（' + fmtTok(w.totalTokens) + ' / ' + fmtUsd(w.estimatedCostUSD) + '）反推 100% 满额：约 ' + fmtTok(dispFullTok) + ' Token / ' + fmtUsd(dispFullUsd) + (dispRemUsd != null ? '；按当前剩余约 ' + fmtTok(dispRemTok) + ' / ' + fmtUsd(dispRemUsd) : '') + (hasFb ? '。注意：' + fbModels.join('、') + ' 尚未收录精确单价，当前按同档位/兜底规则估算，可点击前往同步公开价目。' : '。');
+              }
+            } else {
+              estTip = '按本周期已用反推 100% 满额（本周期消耗满 1% 且至少 3 次请求后显示）';
+            }
             var fbPill = hasFb ? '<button class=""pill amber"" data-utab=""pricing"" title=""' + esc('部分模型尚未收录精确单价（' + fbModels.join('、') + '），点击前往同步公开价目或调整单价') + '"" style=""border:none;cursor:pointer;font-size:9.5px"">含估算单价</button>' : '';
             html += '<div class=""card-el""><div style=""display:flex;justify-content:space-between;align-items:center;gap:6px""><span style=""display:inline-flex;align-items:center;gap:6px;min-width:0""><span style=""font-size:12px;color:var(--ink-2)"">' + esc(w.windowLabel) + '</span>' + fbPill + '</span>' + (isComp ? '<span class=""pill green"">Pro 无限流</span>' : '<strong class=""mono"" style=""font-size:15px;color:' + (pct <= 5 ? 'var(--red)' : 'var(--ink)') + '"">' + pct.toFixed(1) + '%</strong>') + '</div>';
             html += '<div class=""bar-track"" style=""height:6px;margin:8px 0""><div class=""bar-fill"" style=""width:' + Math.max(3, Math.min(100, pct)) + '%;background:' + barColor + '""></div></div>';
@@ -699,7 +714,9 @@ namespace CodexCompanion.PulseWebPreview {
             } else if (isFull) {
               leftMeta = '<span style=""color:var(--ink-3)"">-  -</span>';
             } else if (hasEst) {
-              leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:6px;white-space:nowrap""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:var(--subtle);color:var(--ink-3)"">预估满额</span><strong style=""color:var(--ink);font-weight:600"">' + fmtTok(w.estimatedFullTokens) + '</strong><strong style=""color:' + (hasFb ? 'var(--amber)' : 'var(--ink)') + ';font-weight:600"">' + fmtUsd(w.estimatedFullCostUSD) + '</strong></span>';
+              var badgeBg = useActiveProj ? 'rgba(59,130,246,0.14)' : 'var(--subtle)';
+              var badgeFg = useActiveProj ? 'var(--blue)' : 'var(--ink-3)';
+              leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:6px;white-space:nowrap""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:' + badgeBg + ';color:' + badgeFg + '"">' + esc(fullBadgeLbl) + '</span><strong style=""color:var(--ink);font-weight:600"">' + fmtTok(dispFullTok) + '</strong><strong style=""color:' + (hasFb ? 'var(--amber)' : 'var(--ink)') + ';font-weight:600"">' + fmtUsd(dispFullUsd) + '</strong></span>';
             } else {
               leftMeta = '<span title=""' + esc(estTip) + '"" style=""display:inline-flex;align-items:center;gap:5px;color:var(--ink-3)""><span style=""font-size:10px;padding:1px 5px;border-radius:999px;background:var(--subtle)"">预估满额</span><span>—</span></span>';
             }
@@ -707,11 +724,17 @@ namespace CodexCompanion.PulseWebPreview {
             html += '<div class=""mono"" style=""display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-3)""><span>' + leftMeta + '</span><span>' + esc(rightMeta) + '</span></div>';
             if (w.hasLocalTokenData && !isFull) {
               var usedPrefix = isComp ? '近 5h 已用 ' : '本周期已用 ';
+              var remLbl = (useActiveProj && actTag) ? (' · 按 ' + actTag + ' 约剩 ') : ' · 约剩 ';
               var usedText = (w.totalTokens > 0)
-                ? (usedPrefix + fmtTok(w.totalTokens) + ' · ' + fmtUsd(w.estimatedCostUSD) + (w.estimatedRemainingCostUSD != null ? ' · 约剩 ' + fmtUsd(w.estimatedRemainingCostUSD) : ''))
+                ? (usedPrefix + fmtTok(w.totalTokens) + ' · ' + fmtUsd(w.estimatedCostUSD) + (dispRemUsd != null ? (remLbl + fmtUsd(dispRemUsd)) : ''))
                 : (usedPrefix + '0');
               var reqText = w.requestCount > 0 ? (w.requestCount + ' 次请求') : '';
               html += '<div class=""mono"" style=""display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3);margin-top:4px""><span>' + esc(usedText) + '</span><span>' + esc(reqText) + '</span></div>';
+              var winCalCaps = Array.isArray(w.modelCapacities) ? w.modelCapacities.filter(function(c){ return c && c.isCalibrated; }) : [];
+              if (!isComp && winCalCaps.length >= 2) {
+                var refStr = winCalCaps.slice(0, 3).map(function(c){ return shortDomModel(c.modelName) + ' ' + fmtUsd(c.estimatedFullCostUSD); }).join(' · ');
+                html += '<div class=""mono"" style=""font-size:9.8px;color:var(--ink-3);margin-top:3px"">' + esc('单模型满额参考：' + refStr) + '</div>';
+              }
             }
             html += '</div>';
           });
@@ -741,6 +764,9 @@ namespace CodexCompanion.PulseWebPreview {
     return html;
   }
 
+  function dispFullTokensValid(tok, usd) {
+    return tok != null && usd != null && Number(tok) > 0 && Number(usd) > 0;
+  }
   function fmtSignedPct(v) {
     if (v == null || isNaN(v)) return '—';
     var n = Number(v);
@@ -758,7 +784,88 @@ namespace CodexCompanion.PulseWebPreview {
     var s = String(raw || '').trim();
     if (/^gemini 4 /i.test(s)) return s.slice(9);
     if (/^gemini /i.test(s)) return s.slice(7);
+    if (/^claude /i.test(s)) return s.slice(7);
     return s;
+  }
+  function resolveWeeklyRulerView(series, selectedRefKey) {
+    var caps = Array.isArray(series.modelCapacities) ? series.modelCapacities : [];
+    var calList = caps.filter(function(c){ return c && c.isCalibrated; });
+    var isMulti = !!series.isMultiModelPool && calList.length > 0;
+    var pts = series.points || [];
+    var costByDate = {}, tokByDate = {};
+    if (!isMulti) {
+      pts.forEach(function(pt){ costByDate[pt.dateKey] = pt.estimatedFullCostUSD; tokByDate[pt.dateKey] = pt.estimatedFullTokens; });
+      return {
+        isMultiModelNormalized: false,
+        refKey: series.defaultReferenceModelKey || series.baselineDominantModelKey || null,
+        refName: series.defaultReferenceModelName || series.baselineDominantModel || null,
+        baseCost: series.baselineCostUSD,
+        baseTok: series.baselineTokens,
+        latestCost: series.latestCostUSD,
+        latestTok: series.latestTokens,
+        costByDate: costByDate,
+        tokByDate: tokByDate,
+        calList: calList,
+        uncalList: caps.filter(function(c){ return c && !c.isCalibrated && Number(c.observedQuotaBurn || 0) >= 0.01; })
+      };
+    }
+    var chosen = null;
+    var targetKeys = [selectedRefKey, series.defaultReferenceModelKey];
+    for (var t = 0; t < targetKeys.length && !chosen; t++) {
+      var tk = String(targetKeys[t] || '').toLowerCase();
+      if (!tk) continue;
+      for (var i = 0; i < calList.length; i++) {
+        if (String(calList[i].modelKey || '').toLowerCase() === tk) { chosen = calList[i]; break; }
+      }
+    }
+    if (!chosen) chosen = calList[0];
+    var priorCaps = Array.isArray(series.baselineModelCapacities) ? series.baselineModelCapacities : [];
+    var priorMatch = null;
+    for (var p = 0; p < priorCaps.length; p++) {
+      if (priorCaps[p] && priorCaps[p].isCalibrated && String(priorCaps[p].modelKey || '').toLowerCase() === String(chosen.modelKey || '').toLowerCase()) {
+        priorMatch = priorCaps[p]; break;
+      }
+    }
+    var refBaseCost = priorMatch ? Number(priorMatch.estimatedFullCostUSD || 0) : Number(chosen.estimatedFullCostUSD || 0);
+    var refBaseTok = priorMatch ? Number(priorMatch.estimatedFullTokens || 0) : Number(chosen.estimatedFullTokens || 0);
+    pts.forEach(function(pt){
+      if (pt.costEfficiencyRatio != null && refBaseCost > 0) {
+        costByDate[pt.dateKey] = Number(pt.costEfficiencyRatio) * refBaseCost;
+        var etaT = pt.tokenEfficiencyRatio != null ? Number(pt.tokenEfficiencyRatio) : Number(pt.costEfficiencyRatio);
+        tokByDate[pt.dateKey] = Math.round(etaT * refBaseTok);
+      } else {
+        costByDate[pt.dateKey] = pt.estimatedFullCostUSD;
+        tokByDate[pt.dateKey] = pt.estimatedFullTokens;
+      }
+    });
+    var lastPt = pts.length ? pts[pts.length - 1] : null;
+    return {
+      isMultiModelNormalized: true,
+      refKey: chosen.modelKey,
+      refName: chosen.modelName,
+      baseCost: refBaseCost > 0 ? refBaseCost : series.baselineCostUSD,
+      baseTok: refBaseTok > 0 ? refBaseTok : series.baselineTokens,
+      latestCost: lastPt ? costByDate[lastPt.dateKey] : series.latestCostUSD,
+      latestTok: lastPt ? tokByDate[lastPt.dateKey] : series.latestTokens,
+      costByDate: costByDate,
+      tokByDate: tokByDate,
+      calList: calList,
+      uncalList: caps.filter(function(c){ return c && !c.isCalibrated && Number(c.observedQuotaBurn || 0) >= 0.01; })
+    };
+  }
+  function formatPointMixLabel(pt) {
+    var slices = Array.isArray(pt.modelSlices) ? pt.modelSlices.filter(function(s){ return s && Number(s.share || 0) >= 0.08; }) : [];
+    if (slices.length >= 2) {
+      return slices.slice(0, 2).map(function(s){ return shortDomModel(s.modelName) + ' ' + Math.round(Number(s.share) * 100) + '%'; }).join(' · ');
+    }
+    if (slices.length === 1) {
+      return shortDomModel(slices[0].modelName) + ' ' + Math.round(Number(slices[0].share) * 100) + '%';
+    }
+    if (pt.dominantModel) {
+      var sh = pt.dominantModelShare != null ? (' ' + Math.round(Number(pt.dominantModelShare) * 100) + '%') : '';
+      return shortDomModel(pt.dominantModel) + sh;
+    }
+    return '';
   }
   function renderWeeklyQuotaHistory(appId, seriesList) {
     var selKey = state.weeklySeriesByApp[appId];
@@ -767,6 +874,7 @@ namespace CodexCompanion.PulseWebPreview {
       if (seriesList[i].id === selKey) { active = seriesList[i]; break; }
     }
     var showTok = state.weeklyMetric === 'tokens';
+    var resolved = resolveWeeklyRulerView(active, state.weeklyRefModelBySeries[active.id]);
     var pts = active.points || [];
     var recent = pts.slice(Math.max(0, pts.length - 30));
     var expanded = !!state.weeklyExpandedApps[appId];
@@ -790,10 +898,15 @@ namespace CodexCompanion.PulseWebPreview {
       }
     } else statusPill = '<span class=""pill"">已记录 ' + pts.length + ' 天 · 持续观察</span>';
 
-    var latestStr = showTok ? (active.latestTokens != null ? fmtTok(active.latestTokens) : '—') : (active.latestCostUSD != null ? fmtUsd(active.latestCostUSD) : '—');
-    var baseVal = showTok ? active.baselineTokens : active.baselineCostUSD;
+    var latestStr = showTok ? (resolved.latestTok != null ? fmtTok(resolved.latestTok) : '—') : (resolved.latestCost != null ? fmtUsd(resolved.latestCost) : '—');
+    var baseVal = showTok ? resolved.baseTok : resolved.baseCost;
     var baseStr = baseVal != null ? (showTok ? fmtTok(baseVal) : fmtUsd(baseVal)) : '—';
-    var baseTitle = (active.baselineMatchedSameModel && active.baselineDominantModel) ? ('同模型基线（' + shortDomModel(active.baselineDominantModel) + '）') : '近期基线（中位数）';
+    var latestTitle = (resolved.isMultiModelNormalized && resolved.refName)
+      ? ('最新等效（' + shortDomModel(resolved.refName) + '）')
+      : '最新预估';
+    var baseTitle = (resolved.isMultiModelNormalized && resolved.refName)
+      ? ('同模型基线（' + shortDomModel(resolved.refName) + '）')
+      : ((active.baselineMatchedSameModel && active.baselineDominantModel) ? ('同模型基线（' + shortDomModel(active.baselineDominantModel) + '）') : '近期基线（中位数）');
     var vsBase = showTok ? active.vsBaselineTokensPct : active.vsBaselineCostPct;
     var vsPrev = showTok ? active.vsPreviousDayTokensPct : active.vsPreviousDayCostPct;
     var vsCycle = showTok ? active.vsPreviousCycleTokensPct : active.vsPreviousCycleCostPct;
@@ -812,8 +925,22 @@ namespace CodexCompanion.PulseWebPreview {
       html += '</div>';
     }
 
+    if (resolved.isMultiModelNormalized && resolved.calList.length) {
+      html += '<div style=""display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px""><span style=""font-size:10.5px;color:var(--ink-3)"">单模型满周参考</span>';
+      resolved.calList.forEach(function(cap){
+        var sel = String(resolved.refKey || '').toLowerCase() === String(cap.modelKey || '').toLowerCase();
+        var capVal = showTok ? (fmtTok(cap.estimatedFullTokens) + ' tok') : fmtUsd(cap.estimatedFullCostUSD);
+        var capTip = '若满周 100% 全用 ' + cap.modelName + '，预计可用约 ' + fmtUsd(cap.estimatedFullCostUSD) + ' / ' + fmtTok(cap.estimatedFullTokens) + ' Token（点击切换图表折算标尺）';
+        html += '<button class=""filter-btn' + (sel ? ' active' : '') + '"" style=""font-size:10.5px;padding:3px 9px"" title=""' + esc(capTip) + '"" data-wref-series=""' + esc(active.id) + '"" data-wref-model=""' + esc(cap.modelKey) + '"">' + esc(shortDomModel(cap.modelName) + ' ≈ ' + capVal) + '</button>';
+      });
+      resolved.uncalList.slice(0, 2).forEach(function(cap){
+        html += '<span class=""pill"" style=""font-size:10px;color:var(--ink-3)"">' + esc(shortDomModel(cap.modelName) + ' 积累中') + '</span>';
+      });
+      html += '</div>';
+    }
+
     html += '<div style=""display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"">';
-    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">最新预估</div><div class=""mono"" style=""font-size:13px;font-weight:700"">' + esc(latestStr) + '</div></div>';
+    html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">' + esc(latestTitle) + '</div><div class=""mono"" style=""font-size:13px;font-weight:700"">' + esc(latestStr) + '</div></div>';
     html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">' + esc(baseTitle) + '</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:var(--ink-2)"">' + esc(baseStr) + '</div></div>';
     html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较基线</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + (suppressColor ? 'var(--ink-2)' : deltaToneColor(vsBase)) + '"">' + esc(fmtSignedPct(vsBase)) + '</div></div>';
     html += '<div class=""card"" style=""padding:6px 10px""><div style=""font-size:10px;color:var(--ink-3)"">较前一日</div><div class=""mono"" style=""font-size:13px;font-weight:700;color:' + (suppressColor ? 'var(--ink-2)' : deltaToneColor(vsPrev)) + '"">' + esc(fmtSignedPct(vsPrev)) + '</div></div>';
@@ -825,28 +952,39 @@ namespace CodexCompanion.PulseWebPreview {
     var ctxNote = '';
     if (active.status === 'modelMixShift') {
       var shareS = active.latestDominantModelShare != null ? ('（' + Math.round(Number(active.latestDominantModelShare) * 100) + '%）') : '';
-      ctxNote = '当前主用 ' + (active.latestDominantModel || '当前模型') + shareS + '，近期高样本基线主用 ' + (active.baselineDominantModel || '历史模型') + '；共用池不同模型扣额权重不同，待同模型累计满 10% 样本后再判定增减。';
+      ctxNote = '当前切换至 ' + (active.latestDominantModel || '当前模型') + shareS + '，该模型尚在积累独立扣额基线；共用池不同模型扣额权重不同，待该模型累计消耗满 5% 周额度并达高样本阈值后再判定增减。';
     } else if (active.status === 'unverifiedPricing') {
       ctxNote = '本周期包含尚未收录精确单价的模型，暂不判定额度削减或上调，可在「模型单价」同步或校对。';
     } else if (active.status === 'lowConfidence' && latestPt && latestPt.isLowConfidence) {
       var eS = latestPt.roundingUncertaintyPct != null ? ('，整数取整误差约 ±' + Number(latestPt.roundingUncertaintyPct).toFixed(1) + '%') : '';
       ctxNote = '当前周期仅用 ' + Number(latestPt.usedPercent || 0).toFixed(1) + '%（< 10% 低样本阈值' + eS + '），消耗满 10% 后自动参与增减判定。';
+    } else if ((active.status === 'cut' || active.status === 'raised' || active.status === 'stable') && resolved.isMultiModelNormalized && resolved.refName) {
+      ctxNote = '已按各模型实测扣额权重解算独立满额，并统一折算为 ' + resolved.refName + ' 等效标尺（点击上方模型胶囊可切换标尺），消除混用与切换模型造成的假性波动。';
     }
     if (ctxNote) {
       html += '<div style=""font-size:10.5px;color:var(--ink-2);background:var(--subtle);padding:6px 9px;border-radius:7px;margin-bottom:8px"">' + esc(ctxNote) + '</div>';
     }
 
     var maxV = Math.max(1, Number(baseVal || 0));
-    recent.forEach(function(pt){ var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0); if (v > maxV) maxV = v; });
+    recent.forEach(function(pt){
+      var dispC = resolved.costByDate[pt.dateKey] != null ? resolved.costByDate[pt.dateKey] : pt.estimatedFullCostUSD;
+      var dispT = resolved.tokByDate[pt.dateKey] != null ? resolved.tokByDate[pt.dateKey] : pt.estimatedFullTokens;
+      var v = showTok ? Number(dispT || 0) : Number(dispC || 0);
+      if (v > maxV) maxV = v;
+    });
     maxV = maxV * 1.12;
     html += '<div class=""card"" style=""padding:8px;margin-bottom:8px""><div style=""display:flex;align-items:flex-end;gap:6px;height:86px"">';
     recent.forEach(function(pt){
-      var v = showTok ? Number(pt.estimatedFullTokens || 0) : Number(pt.estimatedFullCostUSD || 0);
+      var dispC = resolved.costByDate[pt.dateKey] != null ? resolved.costByDate[pt.dateKey] : pt.estimatedFullCostUSD;
+      var dispT = resolved.tokByDate[pt.dateKey] != null ? resolved.tokByDate[pt.dateKey] : pt.estimatedFullTokens;
+      var v = showTok ? Number(dispT || 0) : Number(dispC || 0);
       var h = Math.max(5, Math.round((v / maxV) * 64));
       var dB = showTok ? pt.deltaVsBaselineTokensPct : pt.deltaVsBaselineCostPct;
       var col = pt.isLowConfidence ? 'var(--amber)' : ((pt.isModelMixMismatch || pt.hasFallbackPricing || active.status === 'modelMixShift') ? 'var(--blue)' : (dB != null && dB <= -15 ? 'var(--red)' : (dB != null && dB >= 15 ? 'var(--green)' : 'var(--blue)')));
-      var domTip = pt.dominantModel ? (' · 主用 ' + pt.dominantModel + (pt.dominantModelShare != null ? (' ' + Math.round(Number(pt.dominantModelShare) * 100) + '%') : '')) : '';
-      var tip = pt.dateKey + '：预估满额 ' + fmtUsd(pt.estimatedFullCostUSD) + ' / ' + fmtTok(pt.estimatedFullTokens) + ' tok（已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '%，' + (pt.requestCount || 0) + ' 次请求' + domTip + '）';
+      var mixLbl = formatPointMixLabel(pt);
+      var domTip = mixLbl ? (' · 构成 ' + mixLbl) : '';
+      var rawTip = resolved.isMultiModelNormalized ? ('（混用实推 ' + fmtUsd(pt.estimatedFullCostUSD) + '）') : '';
+      var tip = pt.dateKey + '：' + (resolved.isMultiModelNormalized && resolved.refName ? ('按 ' + resolved.refName + ' 等效 ') : '预估满额 ') + fmtUsd(dispC) + ' / ' + fmtTok(dispT) + ' tok' + rawTip + '（已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '%，' + (pt.requestCount || 0) + ' 次请求' + domTip + '）';
       html += '<div title=""' + esc(tip) + '"" style=""flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0"">';
       html += '<div style=""width:100%;max-width:28px;height:' + h + 'px;border-radius:4px 4px 2px 2px;background:' + col + ';opacity:' + (pt.isLowConfidence ? '0.5' : '0.88') + '""></div>';
       html += '<span class=""mono"" style=""font-size:9px;color:var(--ink-3)"">' + esc(pt.dateLabel || '') + '</span></div>';
@@ -859,19 +997,26 @@ namespace CodexCompanion.PulseWebPreview {
     }
     html += '</div><div style=""display:flex;flex-direction:column;gap:4px"">';
     visibleRows.forEach(function(pt){
+      var dispC = resolved.costByDate[pt.dateKey] != null ? resolved.costByDate[pt.dateKey] : pt.estimatedFullCostUSD;
+      var dispT = resolved.tokByDate[pt.dateKey] != null ? resolved.tokByDate[pt.dateKey] : pt.estimatedFullTokens;
       var d = showTok ? (pt.deltaVsBaselineTokensPct != null ? pt.deltaVsBaselineTokensPct : pt.deltaVsPreviousTokensPct) : (pt.deltaVsBaselineCostPct != null ? pt.deltaVsBaselineCostPct : pt.deltaVsPreviousCostPct);
       var badges = '';
-      if (pt.dominantModel) {
-        var sh = pt.dominantModelShare != null ? (' ' + Math.round(Number(pt.dominantModelShare) * 100) + '%') : '';
-        badges += ' <span class=""pill' + (pt.isModelMixMismatch ? ' blue' : '') + '"">' + esc(shortDomModel(pt.dominantModel) + sh) + '</span>';
+      var mixLbl = formatPointMixLabel(pt);
+      if (mixLbl) {
+        badges += ' <span class=""pill' + (pt.isModelMixMismatch ? ' blue' : '') + '"">' + esc(mixLbl) + '</span>';
+      }
+      if (pt.marginalModelKey && pt.dominantModelKey && String(pt.marginalModelKey).toLowerCase() !== String(pt.dominantModelKey).toLowerCase() && Number(pt.marginalModelShare || 0) >= 0.55 && pt.marginalModelName) {
+        badges += ' <span class=""pill blue"">' + esc('当日 ' + shortDomModel(pt.marginalModelName)) + '</span>';
       }
       if (pt.isNewCycle) badges += ' <span class=""pill blue"">新周期</span>';
       if (pt.isLowConfidence) badges += ' <span class=""pill amber"">低样本</span>';
       if (pt.hasFallbackPricing) badges += ' <span class=""pill amber"">估算价</span>';
       if (pt.sampleSource === 'backfill') badges += ' <span class=""pill"">回填</span>';
+      var showRawHint = resolved.isMultiModelNormalized && Number(pt.estimatedFullCostUSD || 0) > 0 && (Math.abs(dispC - Number(pt.estimatedFullCostUSD)) / Number(pt.estimatedFullCostUSD) >= 0.08);
+      var rawHintHtml = showRawHint ? ('<span style=""color:var(--ink-3);font-size:10px"">' + esc('实推 ' + fmtUsd(pt.estimatedFullCostUSD)) + '</span>') : '';
       var rowDeltaCol = (pt.isModelMixMismatch || pt.isLowConfidence || pt.hasFallbackPricing) ? 'var(--ink-2)' : deltaToneColor(d);
       html += '<div class=""row-card"" style=""padding:6px 10px""><div class=""row-left""><span class=""mono"" style=""font-size:11px;color:var(--ink-2)"">' + esc(pt.dateKey) + '</span>' + badges + '</div>';
-      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px""><strong style=""color:var(--ink)"">' + esc(fmtUsd(pt.estimatedFullCostUSD)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(pt.estimatedFullTokens)) + ' tok</span><strong style=""color:' + rowDeltaCol + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
+      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px"">' + rawHintHtml + '<strong style=""color:var(--ink)"">' + esc(fmtUsd(dispC)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(dispT)) + ' tok</span><strong style=""color:' + rowDeltaCol + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
     });
     html += '</div></div>';
     return html;
@@ -1350,6 +1495,9 @@ namespace CodexCompanion.PulseWebPreview {
     });
     document.querySelectorAll('[data-wseries-app]').forEach(function(b){
       b.onclick = function(){ state.weeklySeriesByApp[b.getAttribute('data-wseries-app')] = b.getAttribute('data-wseries-key'); render(); };
+    });
+    document.querySelectorAll('[data-wref-series]').forEach(function(b){
+      b.onclick = function(){ state.weeklyRefModelBySeries[b.getAttribute('data-wref-series')] = b.getAttribute('data-wref-model'); render(); };
     });
     document.querySelectorAll('[data-wexpand]').forEach(function(b){
       b.onclick = function(){ var id = b.getAttribute('data-wexpand'); state.weeklyExpandedApps[id] = !state.weeklyExpandedApps[id]; render(); };

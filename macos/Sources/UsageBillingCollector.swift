@@ -1224,18 +1224,29 @@ final class UsageBillingCollector: @unchecked Sendable {
             quotaHistory: history,
             now: now
         )
-        let existingDaily = dailyWeeklyStore.loadAll(now: now)
+        let rawExistingDaily = dailyWeeklyStore.loadAll(now: now)
+        let enrichedExistingLives = UsageBillingAggregator.enrichLiveRecordsMissingSlices(
+            existing: rawExistingDaily,
+            requestsByApp: reqsByApp,
+            earliestAppLogByApp: earliestAppLogByApp,
+            quotaHistory: history,
+            rules: activeRules
+        ).filter { $0.sampleSource == "live" && !$0.modelSlices.isEmpty }
+        let combinedLiveIncoming = UsageBillingAggregator.mergeDailyWeeklyRecords(
+            existing: enrichedExistingLives,
+            incoming: liveDailyRecords
+        )
         let backfilledDaily = UsageBillingAggregator.backfillDailyWeeklyRecords(
             quotaHistory: history,
             requests: pricedRequests,
             rules: activeRules,
             detectedPlans: detectedPlans,
-            existingPersisted: UsageBillingAggregator.mergeDailyWeeklyRecords(existing: existingDaily, incoming: liveDailyRecords),
+            existingPersisted: UsageBillingAggregator.mergeDailyWeeklyRecords(existing: rawExistingDaily, incoming: combinedLiveIncoming),
             logHorizonStart: cutoff,
             now: now
         )
         let persistedDaily = dailyWeeklyStore.reconcile(
-            liveIncoming: liveDailyRecords,
+            liveIncoming: combinedLiveIncoming,
             backfillIncoming: backfilledDaily,
             quotaHistory: history,
             earliestAppLogByApp: earliestAppLogByApp,

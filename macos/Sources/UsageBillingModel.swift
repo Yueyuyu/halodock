@@ -1070,6 +1070,30 @@ struct QuotaHistoryPoint: Codable, Equatable {
     var timestamp: Date { Date(timeIntervalSince1970: Double(timestampMs) / 1000.0) }
 }
 
+/// 共用额度池中单个模型族在本周期截至观测时刻的累计实耗切片（支持长期持久化与跨日边际差分）。
+struct QuotaModelUsageSlice: Identifiable, Codable, Equatable, Sendable {
+    let modelKey: String
+    let modelName: String
+    let usedTokens: Int
+    let usedCostUSD: Double
+    let requestCount: Int
+    let share: Double
+
+    var id: String { modelKey }
+}
+
+/// 共用额度池解算出的「单模型 100% 独立等效满额」（若满周期 100% 全用该模型预计可用的 Token 与折合美元）。
+struct ModelQuotaCapacityEstimate: Identifiable, Codable, Equatable, Sendable {
+    let modelKey: String
+    let modelName: String
+    let estimatedFullCostUSD: Double
+    let estimatedFullTokens: Int
+    let observedQuotaBurn: Double
+    let isCalibrated: Bool
+
+    var id: String { modelKey }
+}
+
 /// 每日记录的「100% 满周期预估周额度」快照，用于长期追踪官方周额度是否被动态调整或削减。
 struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
     let dateKey: String             // yyyy-MM-dd (本地自然日)
@@ -1092,6 +1116,7 @@ struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
     let dominantModel: String?      // 本周期内折合费用占比最高的模型名称（如 Gemini Neon / GPT-6.3 Astra）
     let dominantModelKey: String?   // 规范化同系模型键（如 gemini-neon / gemini-carbon / gpt-6.3-astra）
     let dominantModelShare: Double? // 主用模型占本周期折合费用的比例 (0...1)
+    let modelSlices: [QuotaModelUsageSlice] // 本周期分模型累计实耗构成（用于解算单模型扣额权重与消除混用误报）
 
     init(
         dateKey: String,
@@ -1113,7 +1138,8 @@ struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
         recordedAtMs: Int64,
         dominantModel: String? = nil,
         dominantModelKey: String? = nil,
-        dominantModelShare: Double? = nil
+        dominantModelShare: Double? = nil,
+        modelSlices: [QuotaModelUsageSlice] = []
     ) {
         self.dateKey = dateKey
         self.appID = appID
@@ -1135,6 +1161,56 @@ struct DailyWeeklyQuotaRecord: Identifiable, Codable, Equatable, Sendable {
         self.dominantModel = dominantModel
         self.dominantModelKey = dominantModelKey
         self.dominantModelShare = dominantModelShare
+        self.modelSlices = modelSlices
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dateKey, appID, seriesKey, windowLabel, modelGroupLabel
+        case estimatedFullTokens, estimatedFullCostUSD, usedTokens, usedCostUSD
+        case usedPercent, remainingPercent, requestCount, resetsAtMs, planLabel
+        case hasFallbackPricing, sampleSource, recordedAtMs
+        case dominantModel, dominantModelKey, dominantModelShare, modelSlices
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dateKey = try c.decode(String.self, forKey: .dateKey)
+        appID = try c.decode(String.self, forKey: .appID)
+        seriesKey = try c.decode(String.self, forKey: .seriesKey)
+        windowLabel = try c.decode(String.self, forKey: .windowLabel)
+        modelGroupLabel = try c.decodeIfPresent(String.self, forKey: .modelGroupLabel)
+        estimatedFullTokens = try c.decode(Int.self, forKey: .estimatedFullTokens)
+        estimatedFullCostUSD = try c.decode(Double.self, forKey: .estimatedFullCostUSD)
+        usedTokens = try c.decode(Int.self, forKey: .usedTokens)
+        usedCostUSD = try c.decode(Double.self, forKey: .usedCostUSD)
+        usedPercent = try c.decode(Double.self, forKey: .usedPercent)
+        remainingPercent = try c.decode(Double.self, forKey: .remainingPercent)
+        requestCount = try c.decode(Int.self, forKey: .requestCount)
+        resetsAtMs = try c.decodeIfPresent(Int64.self, forKey: .resetsAtMs)
+        planLabel = try c.decodeIfPresent(String.self, forKey: .planLabel)
+        hasFallbackPricing = try c.decodeIfPresent(Bool.self, forKey: .hasFallbackPricing) ?? false
+        sampleSource = try c.decodeIfPresent(String.self, forKey: .sampleSource) ?? "live"
+        recordedAtMs = try c.decode(Int64.self, forKey: .recordedAtMs)
+        dominantModel = try c.decodeIfPresent(String.self, forKey: .dominantModel)
+        dominantModelKey = try c.decodeIfPresent(String.self, forKey: .dominantModelKey)
+        dominantModelShare = try c.decodeIfPresent(Double.self, forKey: .dominantModelShare)
+        modelSlices = try c.decodeIfPresent([QuotaModelUsageSlice].self, forKey: .modelSlices) ?? []
+    }
+
+    /// 优先返回精确分模型切片；对缺少 modelSlices 的旧历史记录，按 dominantModelShare 安全合成已知主模型切片。
+    var effectiveModelSlices: [QuotaModelUsageSlice] {
+        if !modelSlices.isEmpty { return modelSlices }
+        guard let dk = dominantModelKey, !dk.isEmpty, usedCostUSD > 0 else { return [] }
+        let sh = min(1.0, max(0.0, dominantModelShare ?? 1.0))
+        guard sh > 0 else { return [] }
+        return [QuotaModelUsageSlice(
+            modelKey: dk,
+            modelName: dominantModel ?? dk,
+            usedTokens: Int((Double(usedTokens) * sh).rounded()),
+            usedCostUSD: (usedCostUSD * sh * 10000.0).rounded() / 10000.0,
+            requestCount: max(1, Int((Double(requestCount) * sh).rounded())),
+            share: sh
+        )]
     }
 
     var id: String { "\(dateKey)::\(seriesKey)" }
@@ -1178,8 +1254,26 @@ struct DailyWeeklyQuotaPointSummary: Identifiable, Equatable, Sendable {
     let deltaVsBaselineTokensPct: Double?
     let isNewCycle: Bool
     let isModelMixMismatch: Bool
+    let costEfficiencyRatio: Double?
+    let tokenEfficiencyRatio: Double?
+    let calibratedCoverage: Double
+    let marginalModelName: String?
+    let marginalModelKey: String?
+    let marginalModelShare: Double?
 
     var id: String { record.id }
+}
+
+struct ResolvedWeeklySeriesView: Equatable, Sendable {
+    let referenceModelKey: String?
+    let referenceModelName: String?
+    let isMultiModelNormalized: Bool
+    let baselineCostUSD: Double?
+    let baselineTokens: Int?
+    let latestCostUSD: Double?
+    let latestTokens: Int?
+    let pointCostByID: [String: Double]
+    let pointTokensByID: [String: Int]
 }
 
 struct WeeklyQuotaSeriesSummary: Identifiable, Equatable, Sendable {
@@ -1205,6 +1299,88 @@ struct WeeklyQuotaSeriesSummary: Identifiable, Equatable, Sendable {
     let latestDominantModelKey: String?
     let latestDominantModelShare: Double?
     let baselineMatchedSameModel: Bool
+    let modelCapacities: [ModelQuotaCapacityEstimate]
+    let baselineModelCapacities: [ModelQuotaCapacityEstimate]
+    let defaultReferenceModelKey: String?
+    let defaultReferenceModelName: String?
+    let distinctModelCount: Int
+
+    var calibratedModels: [ModelQuotaCapacityEstimate] {
+        modelCapacities.filter(\.isCalibrated)
+    }
+
+    var isMultiModelPool: Bool {
+        distinctModelCount >= 2 && !calibratedModels.isEmpty
+    }
+
+    func resolvedView(selectedReferenceModelKey: String? = nil) -> ResolvedWeeklySeriesView {
+        let calList = calibratedModels
+        guard isMultiModelPool else {
+            var cMap: [String: Double] = [:]
+            var tMap: [String: Int] = [:]
+            for pt in points {
+                cMap[pt.id] = pt.record.estimatedFullCostUSD
+                tMap[pt.id] = pt.record.estimatedFullTokens
+            }
+            return ResolvedWeeklySeriesView(
+                referenceModelKey: defaultReferenceModelKey ?? baselineDominantModelKey,
+                referenceModelName: defaultReferenceModelName ?? baselineDominantModel,
+                isMultiModelNormalized: false,
+                baselineCostUSD: baselineCostUSD,
+                baselineTokens: baselineTokens,
+                latestCostUSD: latestCostUSD,
+                latestTokens: latestTokens,
+                pointCostByID: cMap,
+                pointTokensByID: tMap
+            )
+        }
+
+        let chosenModel: ModelQuotaCapacityEstimate = {
+            if let sel = selectedReferenceModelKey?.lowercased(),
+               let matched = calList.first(where: { $0.modelKey.lowercased() == sel }) {
+                return matched
+            }
+            if let def = defaultReferenceModelKey?.lowercased(),
+               let matched = calList.first(where: { $0.modelKey.lowercased() == def }) {
+                return matched
+            }
+            return calList[0]
+        }()
+
+        let priorCap = baselineModelCapacities.first {
+            $0.modelKey.lowercased() == chosenModel.modelKey.lowercased() && $0.isCalibrated
+        }
+        let refBaseCost = priorCap?.estimatedFullCostUSD ?? chosenModel.estimatedFullCostUSD
+        let refBaseTok = priorCap?.estimatedFullTokens ?? chosenModel.estimatedFullTokens
+
+        var cMap: [String: Double] = [:]
+        var tMap: [String: Int] = [:]
+        for pt in points {
+            if let etaC = pt.costEfficiencyRatio, refBaseCost > 0 {
+                cMap[pt.id] = (etaC * refBaseCost * 10000.0).rounded() / 10000.0
+                let etaT = pt.tokenEfficiencyRatio ?? etaC
+                tMap[pt.id] = Int((etaT * Double(refBaseTok)).rounded())
+            } else {
+                cMap[pt.id] = pt.record.estimatedFullCostUSD
+                tMap[pt.id] = pt.record.estimatedFullTokens
+            }
+        }
+        let latestPt = points.last
+        let resolvedLatestCost = latestPt.flatMap { cMap[$0.id] } ?? latestCostUSD
+        let resolvedLatestTok = latestPt.flatMap { tMap[$0.id] } ?? latestTokens
+
+        return ResolvedWeeklySeriesView(
+            referenceModelKey: chosenModel.modelKey,
+            referenceModelName: chosenModel.modelName,
+            isMultiModelNormalized: true,
+            baselineCostUSD: refBaseCost > 0 ? refBaseCost : baselineCostUSD,
+            baselineTokens: refBaseTok > 0 ? refBaseTok : baselineTokens,
+            latestCostUSD: resolvedLatestCost,
+            latestTokens: resolvedLatestTok,
+            pointCostByID: cMap,
+            pointTokensByID: tMap
+        )
+    }
 }
 
 /// 单个额度窗口（例如 5 小时限额 / 周限额 / Gemini 模型周限额）内的 Token 与折合美元归因及 100% 满额反推。
@@ -1225,20 +1401,43 @@ struct WindowUsageAttribution: Identifiable, Equatable {
     let requestCount: Int
     let hasLocalTokenData: Bool
     let isUnthrottledCompanion: Bool
-    /// 按本周期已消耗反推的 100% 满额估算（消耗满 1% 且 >= 3 次请求时计算，与 Powertools 保持一致）
+    /// 按本周期已消耗反推的 100% 混合实测满额（用于事实归档与单模型直接展示）
     let estimatedFullTokens: Int?
     let estimatedFullCostUSD: Double?
-    /// 结合当前剩余比例折算的预计剩余可用 Token / 美元
+    /// 结合当前剩余比例折算的混合实测剩余可用 Token / 美元
     let estimatedRemainingTokens: Int?
     let estimatedRemainingCostUSD: Double?
     /// 该窗口内使用了回退/兜底估算单价的模型名列表（用于透明提示，杜绝静默误导）
     let fallbackModels: [String]
-    /// 本周期内折合费用占比最高的主用模型信息（用于识别共用池内模型切换）
+    /// 本周期内折合费用占比最高的主用模型信息
     let dominantModel: String?
     let dominantModelKey: String?
     let dominantModelShare: Double?
+    /// 本周期分模型累计实耗构成与池内已校准的单模型独立 100% 满额
+    let modelSlices: [QuotaModelUsageSlice]
+    let modelCapacities: [ModelQuotaCapacityEstimate]
+    /// 本窗口最近活跃使用的模型及按该模型扣额权重折算的等效满额 / 预计剩余可用量
+    let activeModelName: String?
+    let activeModelKey: String?
+    let activeModelFullCostUSD: Double?
+    let activeModelFullTokens: Int?
+    let activeModelRemainingCostUSD: Double?
+    let activeModelRemainingTokens: Int?
 
     var hasFallbackPricing: Bool { !fallbackModels.isEmpty }
+
+    var calibratedModelCapacities: [ModelQuotaCapacityEstimate] {
+        modelCapacities.filter(\.isCalibrated)
+    }
+
+    /// 当前窗口是否发生了显著多模型混用（或最近切换到了不同于累计主导的模型），此时应优先展示按当前活跃模型校准的满额与剩余量。
+    var hasMultiModelCalibration: Bool {
+        guard activeModelFullCostUSD != nil else { return false }
+        if calibratedModelCapacities.count >= 2 { return true }
+        if modelSlices.count >= 2 && (dominantModelShare ?? 1.0) < 0.90 { return true }
+        if let activeKey = activeModelKey, let domKey = dominantModelKey, activeKey != domKey { return true }
+        return false
+    }
 
     var usedFraction: Double {
         max(0.0, min(1.0, (100.0 - remainingPercent) / 100.0))
@@ -1263,7 +1462,11 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         fallbackModels: [String] = [],
         dominantModel: String? = nil,
         dominantModelKey: String? = nil,
-        dominantModelShare: Double? = nil
+        dominantModelShare: Double? = nil,
+        modelSlices: [QuotaModelUsageSlice] = [],
+        modelCapacities: [ModelQuotaCapacityEstimate] = [],
+        activeModelName: String? = nil,
+        activeModelKey: String? = nil
     ) {
         self.id = id
         self.appID = appID
@@ -1285,6 +1488,12 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         self.dominantModel = dominantModel
         self.dominantModelKey = dominantModelKey
         self.dominantModelShare = dominantModelShare
+        self.modelSlices = modelSlices
+        self.modelCapacities = modelCapacities
+        let effActiveKey = activeModelKey ?? dominantModelKey
+        let effActiveName = activeModelName ?? dominantModel
+        self.activeModelKey = effActiveKey
+        self.activeModelName = effActiveName
 
         let usedFrac = max(0.0, min(1.0, (100.0 - resolvedPct) / 100.0))
         let remFrac = max(0.0, min(1.0, resolvedPct / 100.0))
@@ -1310,11 +1519,52 @@ struct WindowUsageAttribution: Identifiable, Equatable {
                 self.estimatedFullCostUSD = nil
                 self.estimatedRemainingCostUSD = nil
             }
+
+            // 若当前活跃模型在池内已有校准容量，按「各模型历史扣额率 × 本窗口实时效率倍率 η」折算当前活跃模型的满额与剩余可用量
+            if let aKey = effActiveKey?.lowercased(),
+               let activeCap = modelCapacities.first(where: { $0.modelKey.lowercased() == aKey && $0.isCalibrated }),
+               activeCap.estimatedFullCostUSD > 0, activeCap.estimatedFullTokens > 0 {
+                let capByKey = Dictionary(uniqueKeysWithValues: modelCapacities.map { ($0.modelKey.lowercased(), $0) })
+                var expUsedCost = 0.0
+                var expUsedTok = 0.0
+                var coveredCost = 0.0
+                for sl in modelSlices {
+                    let sk = sl.modelKey.lowercased()
+                    if let c = capByKey[sk], c.estimatedFullCostUSD > 0, c.estimatedFullTokens > 0 {
+                        expUsedCost += sl.usedCostUSD / c.estimatedFullCostUSD
+                        expUsedTok += Double(sl.usedTokens) / Double(c.estimatedFullTokens)
+                        if c.isCalibrated { coveredCost += sl.usedCostUSD }
+                    }
+                }
+                let totalSliceCost = modelSlices.reduce(0.0) { $0 + $1.usedCostUSD }
+                let coverage = totalSliceCost > 0 ? (coveredCost / totalSliceCost) : 0.0
+                let etaCost: Double = (coverage >= 0.80 && expUsedCost > 0.001)
+                    ? min(2.5, max(0.25, expUsedCost / usedFrac))
+                    : 1.0
+                let etaTok: Double = (coverage >= 0.80 && expUsedTok > 0.001)
+                    ? min(2.5, max(0.25, expUsedTok / usedFrac))
+                    : etaCost
+                let adjFullCost = activeCap.estimatedFullCostUSD * etaCost
+                let adjFullTok = Double(activeCap.estimatedFullTokens) * etaTok
+                self.activeModelFullCostUSD = adjFullCost
+                self.activeModelFullTokens = Int(adjFullTok.rounded())
+                self.activeModelRemainingCostUSD = adjFullCost * remFrac
+                self.activeModelRemainingTokens = Int((adjFullTok * remFrac).rounded())
+            } else {
+                self.activeModelFullCostUSD = nil
+                self.activeModelFullTokens = nil
+                self.activeModelRemainingCostUSD = nil
+                self.activeModelRemainingTokens = nil
+            }
         } else {
             self.estimatedFullTokens = nil
             self.estimatedFullCostUSD = nil
             self.estimatedRemainingTokens = nil
             self.estimatedRemainingCostUSD = nil
+            self.activeModelFullCostUSD = nil
+            self.activeModelFullTokens = nil
+            self.activeModelRemainingCostUSD = nil
+            self.activeModelRemainingTokens = nil
         }
     }
 }
@@ -1861,17 +2111,542 @@ enum UsageBillingAggregator {
         return false
     }
 
-    private static func resolveDominantModel(
-        costByKey: [String: (cost: Double, raw: String)],
-        totalCost: Double,
+    private struct WindowModelBreakdownResult {
+        let slices: [QuotaModelUsageSlice]
+        let dominantName: String?
+        let dominantKey: String?
+        let dominantShare: Double?
+        let activeName: String?
+        let activeKey: String?
+    }
+
+    private static func analyzeWindowModels(
+        requests: [UsageRequestEvent],
         rules: [ModelPriceRule]
-    ) -> (name: String?, key: String?, share: Double?) {
-        guard totalCost > 0, let best = costByKey.max(by: { $0.value.cost < $1.value.cost }), best.value.cost > 0 else {
-            return (nil, nil, nil)
+    ) -> WindowModelBreakdownResult {
+        struct Acc {
+            var tokens: Int = 0
+            var cost: Double = 0.0
+            var count: Int = 0
+            var rawName: String
         }
-        let share = min(1.0, max(0.0, (best.value.cost / totalCost * 100.0).rounded() / 100.0))
-        let name = ModelPricingEngine.friendlyModelDisplayName(for: best.key, rules: rules, fallbackRaw: best.value.raw)
-        return (name, best.key, share)
+        var byKey: [String: Acc] = [:]
+        var latestTimestamp: Date? = nil
+        for r in requests {
+            guard !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) else { continue }
+            let famKey = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
+            guard !famKey.isEmpty else { continue }
+            let c = r.estimatedCostUSD(rules: rules)
+            var cur = byKey[famKey] ?? Acc(rawName: r.modelName)
+            cur.tokens += r.totalTokens
+            cur.cost += c
+            cur.count += 1
+            byKey[famKey] = cur
+            if latestTimestamp == nil || r.timestamp > latestTimestamp! {
+                latestTimestamp = r.timestamp
+            }
+        }
+        let totalKnownCost = byKey.values.reduce(0.0) { $0 + $1.cost }
+        guard totalKnownCost > 0, !byKey.isEmpty else {
+            return WindowModelBreakdownResult(slices: [], dominantName: nil, dominantKey: nil, dominantShare: nil, activeName: nil, activeKey: nil)
+        }
+
+        let slices: [QuotaModelUsageSlice] = byKey.map { (key, acc) in
+            let friendly = ModelPricingEngine.friendlyModelDisplayName(for: key, rules: rules, fallbackRaw: acc.rawName)
+            let sh = min(1.0, max(0.0, (acc.cost / totalKnownCost * 10000.0).rounded() / 10000.0))
+            return QuotaModelUsageSlice(
+                modelKey: key,
+                modelName: friendly,
+                usedTokens: acc.tokens,
+                usedCostUSD: (acc.cost * 10000.0).rounded() / 10000.0,
+                requestCount: acc.count,
+                share: sh
+            )
+        }.sorted { lhs, rhs in
+            if abs(lhs.usedCostUSD - rhs.usedCostUSD) > 1e-6 { return lhs.usedCostUSD > rhs.usedCostUSD }
+            if lhs.usedTokens != rhs.usedTokens { return lhs.usedTokens > rhs.usedTokens }
+            return lhs.modelKey < rhs.modelKey
+        }
+
+        let top = slices.first
+        let domShare = top.map { min(1.0, max(0.0, ($0.share * 100.0).rounded() / 100.0)) }
+
+        // 取最近 15 分钟活跃时段内费用占比最高的模型作为「当前正在使用的模型」，避免偶发轻量子智能体请求干扰当前主模型识别
+        var activeKey = top?.modelKey
+        var activeName = top?.modelName
+        if let latestTs = latestTimestamp {
+            let recentCutoff = latestTs.addingTimeInterval(-15 * 60)
+            var recentCostByKey: [String: (cost: Double, raw: String)] = [:]
+            for r in requests where r.timestamp >= recentCutoff && !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) {
+                let fk = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
+                guard !fk.isEmpty else { continue }
+                let prev = recentCostByKey[fk]
+                recentCostByKey[fk] = ((prev?.cost ?? 0) + r.estimatedCostUSD(rules: rules), prev?.raw ?? r.modelName)
+            }
+            if let bestRecent = recentCostByKey.max(by: { $0.value.cost < $1.value.cost }), bestRecent.value.cost > 0 {
+                activeKey = bestRecent.key
+                activeName = ModelPricingEngine.friendlyModelDisplayName(for: bestRecent.key, rules: rules, fallbackRaw: bestRecent.value.raw)
+            }
+        }
+
+        return WindowModelBreakdownResult(
+            slices: slices,
+            dominantName: top?.modelName,
+            dominantKey: top?.modelKey,
+            dominantShare: domShare,
+            activeName: activeName,
+            activeKey: activeKey
+        )
+    }
+
+    // MARK: - 通用共用池分模型 100% 独立满额解算器（Huber-IRLS + 物理先验正则非负坐标下降）
+
+    struct PoolObservationSlice: Sendable {
+        let cycleBucket: Int64
+        let deltaUsedFraction: Double
+        let modelCosts: [String: Double]
+        let modelTokens: [String: Int]
+        let modelNames: [String: String]
+        let unattributedCostUSD: Double
+    }
+
+    private static let unattributedModelBucketKey = "__unattributed__"
+
+    static func solvePoolModelCapacities(
+        slices rawSlices: [PoolObservationSlice],
+        minCalibratedBurn: Double = 0.05
+    ) -> [ModelQuotaCapacityEstimate] {
+        let slices = rawSlices.filter { s in
+            guard s.deltaUsedFraction >= 0.02, s.deltaUsedFraction.isFinite else { return false }
+            let sumC = s.modelCosts.values.reduce(0.0, +) + max(0.0, s.unattributedCostUSD)
+            return sumC > 0.0001 && sumC.isFinite
+        }
+        guard !slices.isEmpty else { return [] }
+
+        var realModelSet: Set<String> = []
+        var nameByKey: [String: String] = [:]
+        var hasUnattributed = false
+        var totalU = 0.0
+        var totalC = 0.0
+
+        for s in slices {
+            totalU += s.deltaUsedFraction
+            for (k, v) in s.modelCosts where v > 0 && !k.isEmpty && k != unattributedModelBucketKey {
+                realModelSet.insert(k)
+                totalC += v
+                if nameByKey[k] == nil, let nm = s.modelNames[k], !nm.isEmpty {
+                    nameByKey[k] = nm
+                }
+            }
+            if s.unattributedCostUSD > 0.0001 {
+                hasUnattributed = true
+                totalC += s.unattributedCostUSD
+            }
+        }
+        let realModels = realModelSet.sorted()
+        guard !realModels.isEmpty, totalU > 0.0001, totalC > 0.0001 else { return [] }
+
+        var allCols = realModels
+        if hasUnattributed { allCols.append(unattributedModelBucketKey) }
+
+        let w0 = totalU / totalC
+        var theta: [String: Double] = Dictionary(uniqueKeysWithValues: allCols.map { ($0, 1.0) })
+        let priorMu = 0.015 * 0.015
+        let huberDelta = 0.045
+
+        func sliceCost(_ s: PoolObservationSlice, _ col: String) -> Double {
+            if col == unattributedModelBucketKey { return max(0.0, s.unattributedCostUSD) }
+            return max(0.0, s.modelCosts[col] ?? 0.0)
+        }
+
+        for _ in 0..<8 {
+            var weights: [Double] = []
+            weights.reserveCapacity(slices.count)
+            for s in slices {
+                var pred = 0.0
+                for col in allCols {
+                    pred += (theta[col] ?? 1.0) * w0 * sliceCost(s, col)
+                }
+                let err = abs(pred - s.deltaUsedFraction)
+                weights.append(err <= huberDelta ? 1.0 : (huberDelta / max(err, 1e-6)))
+            }
+            for _ in 0..<36 {
+                for col in allCols {
+                    var num = 2.0 * priorMu * 1.0
+                    var den = 2.0 * priorMu
+                    for (idx, s) in slices.enumerated() {
+                        let x = w0 * sliceCost(s, col)
+                        guard x > 0 else { continue }
+                        var otherSum = 0.0
+                        for other in allCols where other != col {
+                            otherSum += (theta[other] ?? 1.0) * w0 * sliceCost(s, other)
+                        }
+                        let rem = s.deltaUsedFraction - otherSum
+                        let wk = weights[idx]
+                        num += 2.0 * wk * x * rem
+                        den += 2.0 * wk * x * x
+                    }
+                    let updated = den > 0 ? (num / den) : 1.0
+                    theta[col] = min(10.0, max(0.10, updated))
+                }
+            }
+        }
+
+        var estimates: [ModelQuotaCapacityEstimate] = []
+        for m in realModels {
+            let mult = theta[m] ?? 1.0
+            let burnPerUSD = mult * w0
+            guard burnPerUSD > 0, burnPerUSD.isFinite else { continue }
+            let fullUSD = 1.0 / burnPerUSD
+
+            var sumModelCost = 0.0
+            var sumModelTok = 0
+            var maxShare = 0.0
+            var minShare = 1.0
+            for s in slices {
+                let sTotalCost = s.modelCosts.values.reduce(0.0, +) + max(0.0, s.unattributedCostUSD)
+                let cm = max(0.0, s.modelCosts[m] ?? 0.0)
+                sumModelCost += cm
+                sumModelTok += max(0, s.modelTokens[m] ?? 0)
+                if sTotalCost > 0 {
+                    let sh = cm / sTotalCost
+                    if sh > maxShare { maxShare = sh }
+                    if sh < minShare { minShare = sh }
+                }
+            }
+            let tokPerUSD = sumModelCost > 0 ? (Double(sumModelTok) / sumModelCost) : 0.0
+            let fullTokDouble = fullUSD * tokPerUSD
+            let fullTok = (fullTokDouble.isFinite && fullTokDouble > 0 && fullTokDouble < Double(Int.max / 2))
+                ? Int(fullTokDouble.rounded())
+                : 0
+            let observedBurn = sumModelCost / fullUSD
+            // 可辨识度守卫：单模型池、存在高纯度切片 (>=65%)，或跨切片混用占比跨度 >=20% 打破共线性后才标为已独立校准
+            let isIdentifiable = (allCols.count == 1 && maxShare >= 0.85)
+                || (maxShare >= 0.65)
+                || ((maxShare - minShare) >= 0.20 && maxShare >= 0.25)
+            let calibrated = (observedBurn >= minCalibratedBurn) && isIdentifiable && fullTok > 0
+
+            estimates.append(ModelQuotaCapacityEstimate(
+                modelKey: m,
+                modelName: nameByKey[m] ?? m,
+                estimatedFullCostUSD: (fullUSD * 10000.0).rounded() / 10000.0,
+                estimatedFullTokens: fullTok,
+                observedQuotaBurn: (observedBurn * 1000.0).rounded() / 1000.0,
+                isCalibrated: calibrated
+            ))
+        }
+
+        return estimates.sorted { lhs, rhs in
+            if lhs.isCalibrated != rhs.isCalibrated { return lhs.isCalibrated && !rhs.isCalibrated }
+            if abs(lhs.observedQuotaBurn - rhs.observedQuotaBurn) > 1e-4 { return lhs.observedQuotaBurn > rhs.observedQuotaBurn }
+            return lhs.modelKey < rhs.modelKey
+        }
+    }
+
+    private static func extractHistoryMacroSlices(
+        appID: PulseAppID,
+        quotaHistory: [QuotaHistoryPoint],
+        requests: [UsageRequestEvent],
+        earliestAppLog: Date?,
+        targetDurationSeconds: TimeInterval,
+        modelGroupLabel: String?,
+        beforeDateKey: String? = nil,
+        rules: [ModelPriceRule],
+        calendar: Calendar = .current
+    ) -> [PoolObservationSlice] {
+        guard !quotaHistory.isEmpty, !requests.isEmpty else { return [] }
+        let isWeekly = isWeeklyWindow(durationSeconds: targetDurationSeconds)
+        let minDeltaU = isWeekly ? 0.04 : 0.06
+        let minSpanSec: TimeInterval = isWeekly ? (45 * 60) : (10 * 60)
+        let coverageTol: TimeInterval = isWeekly ? (6 * 3_600) : 1_800
+
+        let matchingPts = quotaHistory.filter { pt in
+            guard pt.appID == appID.rawValue else { return false }
+            if let beforeDateKey, dayKey(for: pt.timestamp, calendar: calendar) >= beforeDateKey {
+                return false
+            }
+            let dur = inferWindowDurationSeconds(label: pt.windowLabel, shortTag: pt.windowID)
+            if isWeekly {
+                guard isWeeklyWindow(durationSeconds: dur) else { return false }
+            } else {
+                guard abs(dur - targetDurationSeconds) <= max(1_800, targetDurationSeconds * 0.25) else { return false }
+            }
+            if appID == .antigravity {
+                guard inferAntigravityGroup(from: pt.windowLabel) == modelGroupLabel else { return false }
+            }
+            return true
+        }.sorted { $0.timestampMs < $1.timestampMs }
+
+        guard !matchingPts.isEmpty else { return [] }
+        let sortedReqs = requests.sorted { $0.timestamp < $1.timestamp }
+
+        var out: [PoolObservationSlice] = []
+        var anchorTime: Date? = nil
+        var anchorUsed: Double = 0.0
+        var anchorResetMs: Int64? = nil
+        var anchoredAtCycleZero = false
+
+        for pt in matchingPts {
+            let ptTime = pt.timestamp
+            let rem = pt.effectiveRemainingPercent
+            let u = max(0.0, min(1.0, (100.0 - rem) / 100.0))
+            let rst = pt.resetsAtMs
+
+            let isSameCycle: Bool = {
+                guard let aTime = anchorTime else { return false }
+                if ptTime < aTime { return false }
+                if let aRst = anchorResetMs, let bRst = rst {
+                    return abs(bRst - aRst) <= 3_600_000 && u >= anchorUsed - 0.015
+                }
+                return (ptTime.timeIntervalSince(aTime) <= targetDurationSeconds) && (u >= anchorUsed - 0.015)
+            }()
+
+            if !isSameCycle {
+                if let rstMs = rst {
+                    let winStart = Date(timeIntervalSince1970: Double(rstMs) / 1000.0).addingTimeInterval(-targetDurationSeconds)
+                    if let earliest = earliestAppLog, winStart >= earliest.addingTimeInterval(-coverageTol) {
+                        anchorTime = winStart
+                        anchorUsed = 0.0
+                        anchorResetMs = rstMs
+                        anchoredAtCycleZero = true
+                    } else {
+                        anchorTime = ptTime
+                        anchorUsed = u
+                        anchorResetMs = rstMs
+                        anchoredAtCycleZero = false
+                        continue
+                    }
+                } else {
+                    anchorTime = ptTime
+                    anchorUsed = u
+                    anchorResetMs = nil
+                    anchoredAtCycleZero = false
+                    continue
+                }
+            }
+
+            guard let aTime = anchorTime else { continue }
+            let du = u - anchorUsed
+            guard du >= minDeltaU, ptTime.timeIntervalSince(aTime) >= minSpanSec else { continue }
+
+            let upperTime = ptTime.addingTimeInterval(15)
+            var mCosts: [String: Double] = [:]
+            var mToks: [String: Int] = [:]
+            var mNames: [String: String] = [:]
+            var reqCount = 0
+            var sawFallback = false
+
+            for r in sortedReqs {
+                if r.timestamp > upperTime { break }
+                let afterStart = anchoredAtCycleZero ? (r.timestamp >= aTime) : (r.timestamp > aTime)
+                guard afterStart else { continue }
+                guard matchesModelGroup(modelName: r.modelName, groupLabel: modelGroupLabel) else { continue }
+                guard !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) else { continue }
+                let fk = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
+                guard !fk.isEmpty else { continue }
+                if r.resolvedMatchKind(rules: rules).isFallback {
+                    sawFallback = true
+                }
+                let c = r.estimatedCostUSD(rules: rules)
+                mCosts[fk, default: 0.0] += c
+                mToks[fk, default: 0] += r.totalTokens
+                if mNames[fk] == nil {
+                    mNames[fk] = ModelPricingEngine.friendlyModelDisplayName(for: fk, rules: rules, fallbackRaw: r.modelName)
+                }
+                reqCount += 1
+            }
+
+            if !sawFallback, reqCount >= 3, mCosts.values.reduce(0.0, +) > 0.0001 {
+                let bucket = (rst ?? Int64(ptTime.timeIntervalSince1970 * 1000.0)) / (isWeekly ? (24 * 3_600_000) : 3_600_000)
+                out.append(PoolObservationSlice(
+                    cycleBucket: bucket,
+                    deltaUsedFraction: du,
+                    modelCosts: mCosts,
+                    modelTokens: mToks,
+                    modelNames: mNames,
+                    unattributedCostUSD: 0.0
+                ))
+                anchorTime = ptTime
+                anchorUsed = u
+                anchoredAtCycleZero = false
+            }
+        }
+        return out
+    }
+
+    private static func extractDailyRecordCycleSlices(
+        records: [DailyWeeklyQuotaRecord]
+    ) -> [PoolObservationSlice] {
+        guard !records.isEmpty else { return [] }
+        let sorted = records.sorted { $0.dateKey < $1.dateKey }
+        var out: [PoolObservationSlice] = []
+
+        var currentBucket: Int64? = nil
+        var prevResetMs: Int64? = nil
+        var prevUsedFrac: Double = 0.0
+        var prevCosts: [String: Double] = [:]
+        var prevToks: [String: Int] = [:]
+        var prevUnattr: Double = 0.0
+        var syntheticCycleIndex: Int64 = 1
+
+        for rec in sorted {
+            let isSameCycle: Bool = {
+                guard currentBucket != nil else { return false }
+                if let a = prevResetMs, let b = rec.resetsAtMs {
+                    return abs(b - a) <= 24 * 3_600 * 1000
+                }
+                return (rec.usedPercent / 100.0) >= (prevUsedFrac - 0.01)
+            }()
+
+            if !isSameCycle {
+                syntheticCycleIndex += 1
+                currentBucket = rec.resetsAtMs.map { $0 / (24 * 3_600_000) } ?? (-syntheticCycleIndex)
+                prevResetMs = rec.resetsAtMs
+                prevUsedFrac = 0.0
+                prevCosts = [:]
+                prevToks = [:]
+                prevUnattr = 0.0
+            }
+
+            guard !rec.hasFallbackPricing else { continue }
+            let u = max(0.0, min(1.0, rec.usedPercent / 100.0))
+            let du = u - prevUsedFrac
+            guard du >= 0.025 else { continue }
+
+            let effSlices = rec.effectiveModelSlices
+            var curCosts: [String: Double] = [:]
+            var curToks: [String: Int] = [:]
+            var names: [String: String] = [:]
+            for s in effSlices {
+                curCosts[s.modelKey, default: 0.0] += s.usedCostUSD
+                curToks[s.modelKey, default: 0] += s.usedTokens
+                names[s.modelKey] = s.modelName
+            }
+            let sumKnown = curCosts.values.reduce(0.0, +)
+            let curUnattr = max(0.0, rec.usedCostUSD - sumKnown)
+
+            var dc: [String: Double] = [:]
+            var dt: [String: Int] = [:]
+            let allKeys = Set(curCosts.keys).union(prevCosts.keys)
+            for k in allKeys {
+                let diffC = max(0.0, (curCosts[k] ?? 0.0) - (prevCosts[k] ?? 0.0))
+                let diffT = max(0, (curToks[k] ?? 0) - (prevToks[k] ?? 0))
+                if diffC > 0 {
+                    dc[k] = diffC
+                    dt[k] = diffT
+                }
+            }
+            let dUnattr = max(0.0, curUnattr - prevUnattr)
+            if dc.values.reduce(0.0, +) + dUnattr > 0.0001 {
+                out.append(PoolObservationSlice(
+                    cycleBucket: currentBucket ?? 0,
+                    deltaUsedFraction: du,
+                    modelCosts: dc,
+                    modelTokens: dt,
+                    modelNames: names,
+                    unattributedCostUSD: dUnattr
+                ))
+                prevUsedFrac = u
+                prevCosts = curCosts
+                prevToks = curToks
+                prevUnattr = curUnattr
+                prevResetMs = rec.resetsAtMs ?? prevResetMs
+            }
+        }
+        return out
+    }
+
+    private static func combineWeeklyObservationSlices(
+        dailySlices: [PoolObservationSlice],
+        historySlices: [PoolObservationSlice]
+    ) -> [PoolObservationSlice] {
+        if historySlices.isEmpty { return dailySlices }
+        if dailySlices.isEmpty { return historySlices }
+
+        var dailyByBucket: [Int64: [PoolObservationSlice]] = [:]
+        for s in dailySlices { dailyByBucket[s.cycleBucket, default: []].append(s) }
+        var histByBucket: [Int64: [PoolObservationSlice]] = [:]
+        for s in historySlices { histByBucket[s.cycleBucket, default: []].append(s) }
+
+        let allBuckets = Set(dailyByBucket.keys).union(histByBucket.keys).sorted()
+        var merged: [PoolObservationSlice] = []
+        for b in allBuckets {
+            let dList = dailyByBucket[b] ?? []
+            let hList = histByBucket[b] ?? []
+            if dList.isEmpty {
+                merged.append(contentsOf: hList)
+            } else if hList.isEmpty {
+                merged.append(contentsOf: dList)
+            } else {
+                let dU = dList.reduce(0.0) { $0 + $1.deltaUsedFraction }
+                let hU = hList.reduce(0.0) { $0 + $1.deltaUsedFraction }
+                // 若本地快照历史在同周期提供了更细的日内多段模型切片且覆盖度相当，采用更细切片；否则采用按日归档切片（严格不重复计入同一周期）
+                if hList.count > dList.count && hU >= dU * 0.85 {
+                    merged.append(contentsOf: hList)
+                } else {
+                    merged.append(contentsOf: dList)
+                }
+            }
+        }
+        return merged
+    }
+
+    /// 为旧版本遗留的 live 每日周额度记录无损补齐本机日志中的分模型实耗切片（不改变原观测百分比与时间戳）。
+    static func enrichLiveRecordsMissingSlices(
+        existing: [DailyWeeklyQuotaRecord],
+        requestsByApp: [PulseAppID: [UsageRequestEvent]],
+        earliestAppLogByApp: [PulseAppID: Date],
+        quotaHistory: [QuotaHistoryPoint],
+        rules: [ModelPriceRule]
+    ) -> [DailyWeeklyQuotaRecord] {
+        existing.map { rec in
+            guard rec.sampleSource == "live", rec.modelSlices.isEmpty,
+                  let appID = PulseAppID(rawValue: rec.appID),
+                  let resetsMs = rec.resetsAtMs,
+                  let appReqs = requestsByApp[appID], !appReqs.isEmpty else {
+                return rec
+            }
+            let resetsDate = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0)
+            let winStart = resetsDate.addingTimeInterval(-7 * 86_400)
+            guard hasCycleLogCoverage(
+                windowStart: winStart,
+                earliestAppLog: earliestAppLogByApp[appID],
+                quotaHistory: quotaHistory,
+                appID: appID,
+                groupLabel: rec.modelGroupLabel
+            ) else {
+                return rec
+            }
+            let recEnd = Date(timeIntervalSince1970: Double(rec.recordedAtMs) / 1000.0).addingTimeInterval(60)
+            let matched = appReqs.filter {
+                $0.timestamp >= winStart && $0.timestamp <= recEnd && matchesModelGroup(modelName: $0.modelName, groupLabel: rec.modelGroupLabel)
+            }
+            let analysis = analyzeWindowModels(requests: matched, rules: rules)
+            guard !analysis.slices.isEmpty else { return rec }
+            return DailyWeeklyQuotaRecord(
+                dateKey: rec.dateKey,
+                appID: rec.appID,
+                seriesKey: rec.seriesKey,
+                windowLabel: rec.windowLabel,
+                modelGroupLabel: rec.modelGroupLabel,
+                estimatedFullTokens: rec.estimatedFullTokens,
+                estimatedFullCostUSD: rec.estimatedFullCostUSD,
+                usedTokens: rec.usedTokens,
+                usedCostUSD: rec.usedCostUSD,
+                usedPercent: rec.usedPercent,
+                remainingPercent: rec.remainingPercent,
+                requestCount: rec.requestCount,
+                resetsAtMs: rec.resetsAtMs,
+                planLabel: rec.planLabel,
+                hasFallbackPricing: rec.hasFallbackPricing,
+                sampleSource: rec.sampleSource,
+                recordedAtMs: rec.recordedAtMs,
+                dominantModel: rec.dominantModel ?? analysis.dominantName,
+                dominantModelKey: rec.dominantModelKey ?? analysis.dominantKey,
+                dominantModelShare: rec.dominantModelShare ?? analysis.dominantShare,
+                modelSlices: analysis.slices
+            )
+        }
     }
 
     /// 从当前实时窗口归因提取当日「预估周额度」记录（与额度卡 1:1 对齐）。
@@ -1923,7 +2698,8 @@ enum UsageBillingAggregator {
                 recordedAtMs: nowMs,
                 dominantModel: win.dominantModel,
                 dominantModelKey: win.dominantModelKey,
-                dominantModelShare: win.dominantModelShare
+                dominantModelShare: win.dominantModelShare,
+                modelSlices: win.modelSlices
             ))
         }
         return out
@@ -1950,8 +2726,8 @@ enum UsageBillingAggregator {
                 continue
             }
             if cur.sampleSource == "live" && cand.sampleSource != "live" {
-                // 兼容升级迁移：若历史 live 记录来自旧版本且缺少主用模型字段，保留原 live 实测值并无损补齐主用模型信息
-                if cur.dominantModelKey == nil, cand.dominantModelKey != nil {
+                // 兼容升级迁移：若历史 live 记录缺少主用模型或分模型切片，保留原 live 实测值并无损补齐模型构成
+                if (cur.dominantModelKey == nil && cand.dominantModelKey != nil) || (cur.modelSlices.isEmpty && !cand.modelSlices.isEmpty) {
                     map[cand.id] = DailyWeeklyQuotaRecord(
                         dateKey: cur.dateKey,
                         appID: cur.appID,
@@ -1970,9 +2746,10 @@ enum UsageBillingAggregator {
                         hasFallbackPricing: cur.hasFallbackPricing && cand.hasFallbackPricing,
                         sampleSource: cur.sampleSource,
                         recordedAtMs: cur.recordedAtMs,
-                        dominantModel: cand.dominantModel,
-                        dominantModelKey: cand.dominantModelKey,
-                        dominantModelShare: cand.dominantModelShare
+                        dominantModel: cur.dominantModel ?? cand.dominantModel,
+                        dominantModelKey: cur.dominantModelKey ?? cand.dominantModelKey,
+                        dominantModelShare: cur.dominantModelShare ?? cand.dominantModelShare,
+                        modelSlices: cur.modelSlices.isEmpty ? cand.modelSlices : cur.modelSlices
                     )
                 }
                 continue
@@ -2069,7 +2846,9 @@ enum UsageBillingAggregator {
         calendar: Calendar = .current
     ) -> [DailyWeeklyQuotaRecord] {
         guard !quotaHistory.isEmpty, !requests.isEmpty else { return [] }
-        let liveIDs = Set(existingPersisted.filter { $0.sampleSource == "live" && $0.dominantModelKey != nil }.map(\.id))
+        let liveIDs = Set(existingPersisted.filter {
+            $0.sampleSource == "live" && $0.dominantModelKey != nil && !$0.modelSlices.isEmpty
+        }.map(\.id))
 
         var reqsByApp: [PulseAppID: [UsageRequestEvent]] = [:]
         var earliestReqByApp: [PulseAppID: Date] = [:]
@@ -2168,22 +2947,16 @@ enum UsageBillingAggregator {
             var wCost = 0.0
             var wCount = 0
             var hasFallback = false
-            var costByModelKey: [String: (cost: Double, raw: String)] = [:]
+            var matchedReqs: [UsageRequestEvent] = []
             for r in (reqsByApp[key.appID] ?? []) where r.timestamp >= windowStart && r.timestamp <= ptDate.addingTimeInterval(60) {
                 guard matchesModelGroup(modelName: r.modelName, groupLabel: picked.groupLabel) else { continue }
                 let reqCost = r.estimatedCostUSD(rules: rules)
                 wTokens += r.totalTokens
                 wCost += reqCost
                 wCount += 1
-                if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) {
-                    let famKey = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
-                    if !famKey.isEmpty {
-                        let prev = costByModelKey[famKey]
-                        costByModelKey[famKey] = ((prev?.cost ?? 0) + reqCost, prev?.raw ?? r.modelName)
-                    }
-                    if !hasFallback, r.resolvedMatchKind(rules: rules).isFallback {
-                        hasFallback = true
-                    }
+                matchedReqs.append(r)
+                if !hasFallback, !ModelPricingEngine.isGenericPlaceholderModel(r.modelName), r.resolvedMatchKind(rules: rules).isFallback {
+                    hasFallback = true
                 }
             }
             guard wCount >= 3, wTokens > 0, wCost > 0 else { continue }
@@ -2191,7 +2964,7 @@ enum UsageBillingAggregator {
             let fullUsd = wCost / usedFrac
             guard fullTok.isFinite, fullTok > 0, fullTok < Double(Int.max / 2), fullUsd.isFinite, fullUsd > 0 else { continue }
 
-            let dom = resolveDominantModel(costByKey: costByModelKey, totalCost: wCost, rules: rules)
+            let modelAnalysis = analyzeWindowModels(requests: matchedReqs, rules: rules)
             let label = picked.groupLabel != nil ? "\(picked.seriesTitle) · 周限额" : "周限额"
             backfilled.append(DailyWeeklyQuotaRecord(
                 dateKey: key.dateKey,
@@ -2211,9 +2984,10 @@ enum UsageBillingAggregator {
                 hasFallbackPricing: hasFallback,
                 sampleSource: "backfill",
                 recordedAtMs: picked.point.timestampMs,
-                dominantModel: dom.name,
-                dominantModelKey: dom.key,
-                dominantModelShare: dom.share
+                dominantModel: modelAnalysis.dominantName,
+                dominantModelKey: modelAnalysis.dominantKey,
+                dominantModelShare: modelAnalysis.dominantShare,
+                modelSlices: modelAnalysis.slices
             ))
         }
 
@@ -2240,15 +3014,78 @@ enum UsageBillingAggregator {
         return (pct * 10.0).rounded() / 10.0
     }
 
-    private static func effectiveDominantKey(_ rec: DailyWeeklyQuotaRecord) -> String? {
-        guard let key = rec.dominantModelKey, !key.isEmpty else { return nil }
-        let share = rec.dominantModelShare ?? 1.0
-        return share >= 0.55 ? key : nil
+    private static func evaluateRecordEfficiency(
+        record: DailyWeeklyQuotaRecord,
+        capacitiesByKey: [String: ModelQuotaCapacityEstimate],
+        fallbackAverageFullCost: Double?,
+        fallbackAverageFullTokens: Double? = nil,
+        allowAnonymousSingleModelFallback: Bool = false
+    ) -> (etaCost: Double?, etaTok: Double?, coverage: Double) {
+        let u = record.usedPercent / 100.0
+        guard u >= 0.005 else { return (nil, nil, 0.0) }
+        let slices = record.effectiveModelSlices
+        if slices.isEmpty {
+            if allowAnonymousSingleModelFallback, let avgCost = fallbackAverageFullCost, avgCost > 0 {
+                let ec = record.estimatedFullCostUSD / avgCost
+                let et: Double = {
+                    if let avgTok = fallbackAverageFullTokens, avgTok > 0 {
+                        return Double(record.estimatedFullTokens) / avgTok
+                    }
+                    return ec
+                }()
+                if ec.isFinite && ec > 0 {
+                    return (ec, et.isFinite && et > 0 ? et : ec, 1.0)
+                }
+            }
+            return (nil, nil, 0.0)
+        }
+        guard !capacitiesByKey.isEmpty else { return (nil, nil, 0.0) }
+
+        var expCostU = 0.0
+        var expTokU = 0.0
+        var coveredCost = 0.0
+        var knownCost = 0.0
+
+        for s in slices {
+            let k = s.modelKey.lowercased()
+            knownCost += s.usedCostUSD
+            if let cap = capacitiesByKey[k], cap.estimatedFullCostUSD > 0 {
+                expCostU += s.usedCostUSD / cap.estimatedFullCostUSD
+                if cap.estimatedFullTokens > 0 {
+                    expTokU += Double(s.usedTokens) / Double(cap.estimatedFullTokens)
+                }
+                if cap.isCalibrated {
+                    coveredCost += s.usedCostUSD
+                }
+            } else if let avgCost = fallbackAverageFullCost, avgCost > 0 {
+                expCostU += s.usedCostUSD / avgCost
+            }
+        }
+
+        let unattrCost = max(0.0, record.usedCostUSD - knownCost)
+        if unattrCost > 0.0001, let avgCost = fallbackAverageFullCost, avgCost > 0 {
+            expCostU += unattrCost / avgCost
+        }
+
+        let denomCost = max(record.usedCostUSD, knownCost)
+        let coverage = denomCost > 0 ? min(1.0, max(0.0, coveredCost / denomCost)) : 0.0
+        guard coverage >= 0.85, expCostU > 0.0001 else {
+            return (nil, nil, coverage)
+        }
+        let etaC = expCostU / u
+        let etaT = expTokU > 0.0001 ? (expTokU / u) : etaC
+        guard etaC.isFinite, etaC > 0 else { return (nil, nil, coverage) }
+        return (etaC, etaT.isFinite && etaT > 0 ? etaT : etaC, coverage)
     }
 
     static func buildWeeklyQuotaSeriesSummaries(
         records: [DailyWeeklyQuotaRecord],
-        appID: PulseAppID
+        appID: PulseAppID,
+        quotaHistory: [QuotaHistoryPoint] = [],
+        requests: [UsageRequestEvent] = [],
+        earliestAppLog: Date? = nil,
+        rules: [ModelPriceRule] = ModelPriceRule.defaultRules,
+        calendar: Calendar = .current
     ) -> [WeeklyQuotaSeriesSummary] {
         let appRecords = records.filter { $0.appID == appID.rawValue }
         guard !appRecords.isEmpty else { return [] }
@@ -2267,69 +3104,89 @@ enum UsageBillingAggregator {
             let anyConfidentPrior = prior.filter { !$0.isLowConfidence }
             let reliablePrior = exactConfidentPrior.isEmpty ? anyConfidentPrior : exactConfidentPrior
             let hasReliableBaseline = !reliablePrior.isEmpty
+            let recentReliablePool = Array((reliablePrior.isEmpty ? prior : reliablePrior).suffix(14))
 
-            let latestDomKey = effectiveDominantKey(latest)
-            let sameModelPrior: [DailyWeeklyQuotaRecord] = {
-                guard let latestDomKey else { return [] }
-                return reliablePrior.filter { effectiveDominantKey($0) == latestDomKey }
+            // 统计序列中出现过的全部显著模型（占比 >= 5%）
+            var distinctModels: Set<String> = []
+            for rec in sorted {
+                for s in rec.effectiveModelSlices where s.share >= 0.05 && !s.modelKey.isEmpty {
+                    distinctModels.insert(s.modelKey.lowercased())
+                }
+            }
+
+            // 1. 仅使用历史记录（< latest.dateKey）拟合各模型基线容量，杜绝最新一日真实削减反向污染基线
+            let priorDailySlices = extractDailyRecordCycleSlices(records: prior)
+            let priorHistSlices = extractHistoryMacroSlices(
+                appID: appID,
+                quotaHistory: quotaHistory,
+                requests: requests,
+                earliestAppLog: earliestAppLog,
+                targetDurationSeconds: 7 * 86_400,
+                modelGroupLabel: latest.modelGroupLabel,
+                beforeDateKey: latest.dateKey,
+                rules: rules,
+                calendar: calendar
+            )
+            let priorCombinedSlices = combineWeeklyObservationSlices(dailySlices: priorDailySlices, historySlices: priorHistSlices)
+            let rawPriorCaps = solvePoolModelCapacities(slices: priorCombinedSlices, minCalibratedBurn: 0.05)
+            let rawPriorByKey = Dictionary(uniqueKeysWithValues: rawPriorCaps.map { ($0.modelKey.lowercased(), $0) })
+            let rawAvgPriorCost = medianDouble(recentReliablePool.map(\.estimatedFullCostUSD))
+
+            // 将基线分模型容量在近 14 个高置信度历史日上做中位数中心化对齐（单模型序列严格等价于 14 日中位数，多模型序列保留精确权重比并消除全局偏置）
+            var centerEtasCost: [Double] = []
+            var centerEtasTok: [Double] = []
+            for rec in recentReliablePool where !rec.hasFallbackPricing {
+                let ev = evaluateRecordEfficiency(record: rec, capacitiesByKey: rawPriorByKey, fallbackAverageFullCost: rawAvgPriorCost)
+                if let ec = ev.etaCost { centerEtasCost.append(ec) }
+                if let et = ev.etaTok { centerEtasTok.append(et) }
+            }
+            let scaleCost: Double = {
+                if let m = medianDouble(centerEtasCost), m.isFinite, m > 0.1, m < 10.0 { return m }
+                return 1.0
             }()
-            let baselineMatchedSameModel = !sameModelPrior.isEmpty
-            let baselineSource = baselineMatchedSameModel ? sameModelPrior : (reliablePrior.isEmpty ? prior : reliablePrior)
-            let baselinePool = Array(baselineSource.suffix(14))
-            let baselineCost = medianDouble(baselinePool.map(\.estimatedFullCostUSD))
-            let baselineTokensDouble = medianDouble(baselinePool.map { Double($0.estimatedFullTokens) })
-            let baselineTokens = baselineTokensDouble.map { Int($0.rounded()) }
-
-            // 识别基线池中的主导模型（用于判断跨日/跨周期是否发生了模型切换）
-            let (baselineDomKey, baselineDomName): (String?, String?) = {
-                var counts: [String: (count: Int, latestDate: String, name: String)] = [:]
-                for rec in baselinePool {
-                    guard let dk = effectiveDominantKey(rec) else { continue }
-                    let nm = rec.dominantModel ?? dk
-                    if let cur = counts[dk] {
-                        counts[dk] = (cur.count + 1, max(cur.latestDate, rec.dateKey), nm)
-                    } else {
-                        counts[dk] = (1, rec.dateKey, nm)
-                    }
-                }
-                guard let top = counts.max(by: { a, b in
-                    if a.value.count != b.value.count { return a.value.count < b.value.count }
-                    return a.value.latestDate < b.value.latestDate
-                }) else {
-                    return (nil, nil)
-                }
-                return (top.key, top.value.name)
-            }()
-
-            let isModelMixShift = !baselineMatchedSameModel
-                && latestDomKey != nil
-                && baselineDomKey != nil
-                && latestDomKey != baselineDomKey
-
-            // 寻找上一个不同周周期中的最高置信度样本（优先同主用模型）
-            let prevCycleRecord: DailyWeeklyQuotaRecord? = {
-                guard let latestReset = latest.resetsAtMs else { return nil }
-                let earlierCycleRecords = prior.filter { rec in
-                    guard let rReset = rec.resetsAtMs else { return false }
-                    return abs(latestReset - rReset) > 24 * 3_600 * 1000
-                }
-                guard let prevReset = earlierCycleRecords.last?.resetsAtMs else { return nil }
-                let samePrevCycle = earlierCycleRecords.filter { rec in
-                    guard let rReset = rec.resetsAtMs else { return false }
-                    return abs(rReset - prevReset) <= 24 * 3_600 * 1000
-                }
-                if let latestDomKey {
-                    let matching = samePrevCycle.filter { effectiveDominantKey($0) == latestDomKey && !$0.isLowConfidence }
-                    if let bestMatch = matching.max(by: { $0.usedPercent < $1.usedPercent }) {
-                        return bestMatch
-                    }
-                }
-                return samePrevCycle.max { a, b in
-                    if abs(a.usedPercent - b.usedPercent) > 0.5 { return a.usedPercent < b.usedPercent }
-                    return a.recordedAtMs < b.recordedAtMs
-                }
+            let scaleTok: Double = {
+                if let m = medianDouble(centerEtasTok), m.isFinite, m > 0.1, m < 10.0 { return m }
+                return scaleCost
             }()
 
+            let baselineModelCapacities: [ModelQuotaCapacityEstimate] = rawPriorCaps.map { cap in
+                ModelQuotaCapacityEstimate(
+                    modelKey: cap.modelKey,
+                    modelName: cap.modelName,
+                    estimatedFullCostUSD: (cap.estimatedFullCostUSD * scaleCost * 10000.0).rounded() / 10000.0,
+                    estimatedFullTokens: max(1, Int((Double(cap.estimatedFullTokens) * scaleTok).rounded())),
+                    observedQuotaBurn: cap.observedQuotaBurn,
+                    isCalibrated: cap.isCalibrated
+                )
+            }
+            let priorCapByKey = Dictionary(uniqueKeysWithValues: baselineModelCapacities.map { ($0.modelKey.lowercased(), $0) })
+            let hasCalibratedPriorModels = baselineModelCapacities.contains(where: \.isCalibrated)
+
+            // 2. 使用完整序列拟合全量最新单模型满周容量（用于分模型满周参考胶囊与标尺切换）
+            let allDailySlices = extractDailyRecordCycleSlices(records: sorted)
+            let allHistSlices = extractHistoryMacroSlices(
+                appID: appID,
+                quotaHistory: quotaHistory,
+                requests: requests,
+                earliestAppLog: earliestAppLog,
+                targetDurationSeconds: 7 * 86_400,
+                modelGroupLabel: latest.modelGroupLabel,
+                beforeDateKey: nil,
+                rules: rules,
+                calendar: calendar
+            )
+            let allCombinedSlices = combineWeeklyObservationSlices(dailySlices: allDailySlices, historySlices: allHistSlices)
+            let liveModelCapacities = solvePoolModelCapacities(slices: allCombinedSlices, minCalibratedBurn: 0.05)
+
+            // 匿名池回退基线（兼容完全不含模型字段的纯数值记录）
+            let rawFallbackBaseCost = medianDouble(recentReliablePool.map(\.estimatedFullCostUSD))
+            let rawFallbackBaseTokD = medianDouble(recentReliablePool.map { Double($0.estimatedFullTokens) })
+
+            let baselineTopCalibrated = baselineModelCapacities.first(where: \.isCalibrated)
+            let baselineDomKey = baselineTopCalibrated?.modelKey ?? recentReliablePool.last?.dominantModelKey
+            let baselineDomName = baselineTopCalibrated?.modelName ?? recentReliablePool.last?.dominantModel
+
+            // 3. 逐日计算当日边际主导模型与扣额权重归一化效率比 η_d
             var points: [DailyWeeklyQuotaPointSummary] = []
             for idx in sorted.indices {
                 let rec = sorted[idx]
@@ -2338,32 +3195,188 @@ enum UsageBillingAggregator {
                     guard let prev, let a = prev.resetsAtMs, let b = rec.resetsAtMs else { return false }
                     return abs(b - a) > 24 * 3_600 * 1000
                 }()
-                let recDomKey = effectiveDominantKey(rec)
-                let mismatch = (baselineDomKey != nil && recDomKey != nil && recDomKey != baselineDomKey)
+
+                // 计算同周期内的单日边际新增模型（识别今天刚切到新模型的情况）
+                var margName = rec.dominantModel
+                var margKey = rec.dominantModelKey
+                var margShare = rec.dominantModelShare
+                if let prev, !isNewCycle, (rec.usedPercent - prev.usedPercent) >= 1.5, !rec.effectiveModelSlices.isEmpty {
+                    let prevMap = Dictionary(uniqueKeysWithValues: prev.effectiveModelSlices.map { ($0.modelKey.lowercased(), $0.usedCostUSD) })
+                    var bestDeltaKey: String? = nil
+                    var bestDeltaName: String? = nil
+                    var bestDeltaCost = 0.0
+                    var totalDeltaCost = 0.0
+                    for s in rec.effectiveModelSlices {
+                        let dc = max(0.0, s.usedCostUSD - (prevMap[s.modelKey.lowercased()] ?? 0.0))
+                        totalDeltaCost += dc
+                        if dc > bestDeltaCost {
+                            bestDeltaCost = dc
+                            bestDeltaKey = s.modelKey
+                            bestDeltaName = s.modelName
+                        }
+                    }
+                    if totalDeltaCost > 0.01, let bKey = bestDeltaKey {
+                        margKey = bKey
+                        margName = bestDeltaName ?? bKey
+                        margShare = min(1.0, max(0.0, (bestDeltaCost / totalDeltaCost * 100.0).rounded() / 100.0))
+                    }
+                }
+
+                let etaCost: Double?
+                let etaTok: Double?
+                let coverage: Double
+                let mismatch: Bool
+
+                if hasCalibratedPriorModels {
+                    let ev = evaluateRecordEfficiency(
+                        record: rec,
+                        capacitiesByKey: priorCapByKey,
+                        fallbackAverageFullCost: rawFallbackBaseCost,
+                        fallbackAverageFullTokens: rawFallbackBaseTokD,
+                        allowAnonymousSingleModelFallback: distinctModels.count <= 1
+                    )
+                    etaCost = ev.etaCost
+                    etaTok = ev.etaTok
+                    coverage = ev.coverage
+                    mismatch = (ev.etaCost == nil) && !rec.effectiveModelSlices.isEmpty
+                } else if distinctModels.isEmpty {
+                    // 完全无模型归因的纯池记录：回退到原始满额直接对比
+                    let ec = (rawFallbackBaseCost ?? 0) > 0 ? (rec.estimatedFullCostUSD / rawFallbackBaseCost!) : nil
+                    let et = (rawFallbackBaseTokD ?? 0) > 0 ? (Double(rec.estimatedFullTokens) / rawFallbackBaseTokD!) : ec
+                    etaCost = ec
+                    etaTok = et
+                    coverage = ec != nil ? 1.0 : 0.0
+                    mismatch = false
+                } else {
+                    // 尚无高置信度校准历史基线（如首日或全部低样本）：使用全量模型容量做展示对齐，但不触发削减告警
+                    let liveByKey = Dictionary(uniqueKeysWithValues: liveModelCapacities.map { ($0.modelKey.lowercased(), $0) })
+                    let ev = evaluateRecordEfficiency(record: rec, capacitiesByKey: liveByKey, fallbackAverageFullCost: rec.estimatedFullCostUSD)
+                    etaCost = ev.etaCost
+                    etaTok = ev.etaTok
+                    coverage = hasReliableBaseline ? 0.0 : ev.coverage
+                    mismatch = hasReliableBaseline && !rec.effectiveModelSlices.isEmpty
+                }
+
+                let prevSummary = points.last
+                let dBaseCost = etaCost.flatMap { percentChange(current: $0, reference: 1.0) }
+                let dPrevCost: Double? = {
+                    if let ec = etaCost, let pec = prevSummary?.costEfficiencyRatio {
+                        return percentChange(current: ec, reference: pec)
+                    }
+                    if distinctModels.isEmpty, let prev {
+                        return percentChange(current: rec.estimatedFullCostUSD, reference: prev.estimatedFullCostUSD)
+                    }
+                    return nil
+                }()
+                let dBaseTok = etaTok.flatMap { percentChange(current: $0, reference: 1.0) }
+                let dPrevTok: Double? = {
+                    if let et = etaTok, let pet = prevSummary?.tokenEfficiencyRatio {
+                        return percentChange(current: et, reference: pet)
+                    }
+                    if distinctModels.isEmpty, let prev {
+                        return percentChange(current: Double(rec.estimatedFullTokens), reference: Double(prev.estimatedFullTokens))
+                    }
+                    return nil
+                }()
+
                 points.append(DailyWeeklyQuotaPointSummary(
                     record: rec,
-                    deltaVsPreviousCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: prev?.estimatedFullCostUSD),
-                    deltaVsBaselineCostPct: percentChange(current: rec.estimatedFullCostUSD, reference: baselineCost),
-                    deltaVsPreviousTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: prev.map { Double($0.estimatedFullTokens) }),
-                    deltaVsBaselineTokensPct: percentChange(current: Double(rec.estimatedFullTokens), reference: baselineTokensDouble),
+                    deltaVsPreviousCostPct: dPrevCost,
+                    deltaVsBaselineCostPct: dBaseCost,
+                    deltaVsPreviousTokensPct: dPrevTok,
+                    deltaVsBaselineTokensPct: dBaseTok,
                     isNewCycle: isNewCycle,
-                    isModelMixMismatch: mismatch
+                    isModelMixMismatch: mismatch,
+                    costEfficiencyRatio: etaCost,
+                    tokenEfficiencyRatio: etaTok,
+                    calibratedCoverage: coverage,
+                    marginalModelName: margName,
+                    marginalModelKey: margKey,
+                    marginalModelShare: margShare
                 ))
             }
 
-            let vsPrevDayCost = points.last?.deltaVsPreviousCostPct
-            let vsBaseCost = percentChange(current: latest.estimatedFullCostUSD, reference: baselineCost)
-            let vsPrevCycleCost = percentChange(current: latest.estimatedFullCostUSD, reference: prevCycleRecord?.estimatedFullCostUSD)
-            let vsPrevDayTok = points.last?.deltaVsPreviousTokensPct
-            let vsBaseTok = percentChange(current: Double(latest.estimatedFullTokens), reference: baselineTokensDouble)
-            let vsPrevCycleTok = percentChange(current: Double(latest.estimatedFullTokens), reference: prevCycleRecord.map { Double($0.estimatedFullTokens) })
+            let latestPt = points.last!
+            let latestComparable = hasReliableBaseline && (
+                (hasCalibratedPriorModels && latestPt.costEfficiencyRatio != nil) ||
+                distinctModels.isEmpty
+            )
+            let isModelMixShift = hasReliableBaseline && !latestComparable && !distinctModels.isEmpty
+            let baselineMatchedSameModel = hasReliableBaseline && latestComparable && !distinctModels.isEmpty
+
+            // 选定默认对齐标尺模型：优先取最新一日边际活跃已校准模型，其次最新累计主用已校准模型，再次基线主用校准模型
+            let allCalibrated = liveModelCapacities.filter(\.isCalibrated)
+            let chosenRefModel: ModelQuotaCapacityEstimate? = {
+                let candidates = [latestPt.marginalModelKey, latest.dominantModelKey, baselineDomKey].compactMap { $0?.lowercased() }
+                for cKey in candidates {
+                    if let m = allCalibrated.first(where: { $0.modelKey.lowercased() == cKey }) { return m }
+                    if let m = baselineModelCapacities.first(where: { $0.modelKey.lowercased() == cKey && $0.isCalibrated }) { return m }
+                }
+                return allCalibrated.first ?? baselineModelCapacities.first(where: \.isCalibrated)
+            }()
+
+            let isMultiPool = distinctModels.count >= 2 && chosenRefModel != nil
+            let refPriorCap = chosenRefModel.flatMap { ref in
+                baselineModelCapacities.first(where: { $0.modelKey.lowercased() == ref.modelKey.lowercased() && $0.isCalibrated })
+            }
+            let summaryBaseCost: Double? = isMultiPool
+                ? (refPriorCap?.estimatedFullCostUSD ?? chosenRefModel?.estimatedFullCostUSD)
+                : (refPriorCap?.estimatedFullCostUSD ?? rawFallbackBaseCost)
+            let summaryBaseTokens: Int? = isMultiPool
+                ? (refPriorCap?.estimatedFullTokens ?? chosenRefModel?.estimatedFullTokens)
+                : (refPriorCap?.estimatedFullTokens ?? rawFallbackBaseTokD.map { Int($0.rounded()) })
+            let summaryLatestCost: Double = {
+                if isMultiPool, let ec = latestPt.costEfficiencyRatio, let bc = summaryBaseCost, bc > 0 {
+                    return (ec * bc * 10000.0).rounded() / 10000.0
+                }
+                return latest.estimatedFullCostUSD
+            }()
+            let summaryLatestTokens: Int = {
+                if isMultiPool, let et = latestPt.tokenEfficiencyRatio, let bt = summaryBaseTokens, bt > 0 {
+                    return Int((et * Double(bt)).rounded())
+                }
+                return latest.estimatedFullTokens
+            }()
+
+            // 上一周周期对比：基于归一化扣额效率比 η 比较，彻底消除跨周期换模型（如上周期 Carbon、本周期 Neon）产生的虚假暴涨/暴跌
+            let (vsPrevCycleCost, vsPrevCycleTok): (Double?, Double?) = {
+                guard let latestReset = latest.resetsAtMs else { return (nil, nil) }
+                let earlierPts = points.dropLast().filter { pt in
+                    guard let rReset = pt.record.resetsAtMs else { return false }
+                    return abs(latestReset - rReset) > 24 * 3_600 * 1000
+                }
+                guard let prevReset = earlierPts.last?.record.resetsAtMs else { return (nil, nil) }
+                let samePrevCycle = earlierPts.filter { pt in
+                    guard let rReset = pt.record.resetsAtMs else { return false }
+                    return abs(rReset - prevReset) <= 24 * 3_600 * 1000
+                }
+                let calibratedPrev = samePrevCycle.filter { !$0.record.isLowConfidence && $0.costEfficiencyRatio != nil }
+                if let bestPrev = calibratedPrev.max(by: { $0.record.usedPercent < $1.record.usedPercent }),
+                   let latestEC = latestPt.costEfficiencyRatio,
+                   let prevEC = bestPrev.costEfficiencyRatio {
+                    let cDelta = percentChange(current: latestEC, reference: prevEC)
+                    let tDelta: Double? = {
+                        if let lET = latestPt.tokenEfficiencyRatio, let pET = bestPrev.tokenEfficiencyRatio {
+                            return percentChange(current: lET, reference: pET)
+                        }
+                        return cDelta
+                    }()
+                    return (cDelta, tDelta)
+                }
+                return (nil, nil)
+            }()
+
+            let vsPrevDayCost = latestPt.deltaVsPreviousCostPct
+            let vsBaseCost = latestComparable ? latestPt.deltaVsBaselineCostPct : nil
+            let vsPrevDayTok = latestPt.deltaVsPreviousTokensPct
+            let vsBaseTok = latestComparable ? latestPt.deltaVsBaselineTokensPct : nil
 
             let status: WeeklyQuotaShiftStatus = {
                 if sorted.count < 2 { return .collecting }
                 if latest.isLowConfidence { return .lowConfidence }
                 if latest.hasFallbackPricing { return .unverifiedPricing }
-                if isModelMixShift { return .modelMixShift }
                 if !hasReliableBaseline { return .lowConfidence }
+                if isModelMixShift { return .modelMixShift }
                 if let delta = vsBaseCost {
                     if delta <= -15.0 { return .cut }
                     if delta >= 15.0 { return .raised }
@@ -2378,10 +3391,10 @@ enum UsageBillingAggregator {
                 title: title,
                 modelGroupLabel: latest.modelGroupLabel,
                 points: points,
-                baselineCostUSD: baselineCost,
-                baselineTokens: baselineTokens,
-                latestCostUSD: latest.estimatedFullCostUSD,
-                latestTokens: latest.estimatedFullTokens,
+                baselineCostUSD: summaryBaseCost,
+                baselineTokens: summaryBaseTokens,
+                latestCostUSD: summaryLatestCost,
+                latestTokens: summaryLatestTokens,
                 vsPreviousDayCostPct: vsPrevDayCost,
                 vsBaselineCostPct: vsBaseCost,
                 vsPreviousCycleCostPct: vsPrevCycleCost,
@@ -2389,12 +3402,17 @@ enum UsageBillingAggregator {
                 vsBaselineTokensPct: vsBaseTok,
                 vsPreviousCycleTokensPct: vsPrevCycleTok,
                 status: status,
-                baselineDominantModel: baselineDomName,
-                baselineDominantModelKey: baselineDomKey,
-                latestDominantModel: latest.dominantModel,
-                latestDominantModelKey: latest.dominantModelKey,
-                latestDominantModelShare: latest.dominantModelShare,
-                baselineMatchedSameModel: baselineMatchedSameModel
+                baselineDominantModel: chosenRefModel?.modelName ?? baselineDomName,
+                baselineDominantModelKey: chosenRefModel?.modelKey ?? baselineDomKey,
+                latestDominantModel: latestPt.marginalModelName ?? latest.dominantModel,
+                latestDominantModelKey: latestPt.marginalModelKey ?? latest.dominantModelKey,
+                latestDominantModelShare: latestPt.marginalModelShare ?? latest.dominantModelShare,
+                baselineMatchedSameModel: baselineMatchedSameModel,
+                modelCapacities: liveModelCapacities,
+                baselineModelCapacities: baselineModelCapacities,
+                defaultReferenceModelKey: chosenRefModel?.modelKey,
+                defaultReferenceModelName: chosenRefModel?.modelName,
+                distinctModelCount: distinctModels.count
             )
         }
     }
@@ -2513,6 +3531,7 @@ enum UsageBillingAggregator {
 
             let avgTps: Double? = speedSec > 0.1 ? (Double(speedOut) / speedSec) : nil
             let hasLocal = !allAppRequests.isEmpty
+            let earliestAppLog = allAppRequests.min(by: { $0.timestamp < $1.timestamp })?.timestamp
 
             // 将当前实时额度窗口与本地 Token 消耗做时间窗对齐
             let liveQuota = quotaSnapshots[appID]
@@ -2520,6 +3539,7 @@ enum UsageBillingAggregator {
             var attributions: [WindowUsageAttribution] = []
             for win in liveWindows {
                 let dur = inferWindowDurationSeconds(label: win.label, shortTag: win.shortTag)
+                let isWeekly = isWeeklyWindow(durationSeconds: dur)
                 let isFullUnticking = (win.remainingPercent >= 99.95 && win.reset == nil)
                 let windowStart: Date
                 if let reset = win.reset, reset > now {
@@ -2533,7 +3553,7 @@ enum UsageBillingAggregator {
                 var wSavings = 0.0
                 var wCount = 0
                 var wFallbackSet: Set<String> = []
-                var costByModelKey: [String: (cost: Double, raw: String)] = [:]
+                var matchedWindowReqs: [UsageRequestEvent] = []
                 if hasLocal && !isFullUnticking {
                     for r in allAppRequests where r.timestamp >= windowStart && r.timestamp <= now.addingTimeInterval(60) {
                         guard matchesModelGroup(modelName: r.modelName, groupLabel: group) else { continue }
@@ -2542,19 +3562,58 @@ enum UsageBillingAggregator {
                         wCost += reqCost
                         wSavings += r.cacheSavingsUSD(rules: rules)
                         wCount += 1
-                        if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName) {
-                            let famKey = ModelPricingEngine.canonicalModelFamilyKey(r.modelName)
-                            if !famKey.isEmpty {
-                                let prev = costByModelKey[famKey]
-                                costByModelKey[famKey] = ((prev?.cost ?? 0) + reqCost, prev?.raw ?? r.modelName)
-                            }
-                            if r.resolvedMatchKind(rules: rules).isFallback {
-                                wFallbackSet.insert(r.modelName)
-                            }
+                        matchedWindowReqs.append(r)
+                        if !ModelPricingEngine.isGenericPlaceholderModel(r.modelName), r.resolvedMatchKind(rules: rules).isFallback {
+                            wFallbackSet.insert(r.modelName)
                         }
                     }
                 }
-                let dom = resolveDominantModel(costByKey: costByModelKey, totalCost: wCost, rules: rules)
+                let modelAnalysis = analyzeWindowModels(requests: matchedWindowReqs, rules: rules)
+
+                // 解算该窗口池（5h / 周限额 / 模型分组）内各模型的 100% 独立等效满额
+                var poolSlices = extractHistoryMacroSlices(
+                    appID: appID,
+                    quotaHistory: snapshot.quotaHistory,
+                    requests: allAppRequests,
+                    earliestAppLog: earliestAppLog,
+                    targetDurationSeconds: dur,
+                    modelGroupLabel: group,
+                    beforeDateKey: nil,
+                    rules: rules
+                )
+                if isWeekly {
+                    let sKey = weeklySeriesKeyAndTitle(appID: appID, modelGroupLabel: group).key
+                    let seriesRecords = snapshot.dailyWeeklyRecords.filter { $0.appID == appID.rawValue && $0.seriesKey == sKey }
+                    let dailySlices = extractDailyRecordCycleSlices(records: seriesRecords)
+                    poolSlices = combineWeeklyObservationSlices(dailySlices: dailySlices, historySlices: poolSlices)
+                }
+                let usedFracNow = max(0.0, min(1.0, (100.0 - win.remainingPercent) / 100.0))
+                if poolSlices.isEmpty, !isFullUnticking, wFallbackSet.isEmpty, usedFracNow >= 0.03, !modelAnalysis.slices.isEmpty {
+                    let covTol: TimeInterval = isWeekly ? (6 * 3_600) : 1_800
+                    if let earliest = earliestAppLog, windowStart >= earliest.addingTimeInterval(-covTol) {
+                        var mCosts: [String: Double] = [:]
+                        var mToks: [String: Int] = [:]
+                        var mNames: [String: String] = [:]
+                        for s in modelAnalysis.slices {
+                            mCosts[s.modelKey] = s.usedCostUSD
+                            mToks[s.modelKey] = s.usedTokens
+                            mNames[s.modelKey] = s.modelName
+                        }
+                        poolSlices.append(PoolObservationSlice(
+                            cycleBucket: 0,
+                            deltaUsedFraction: usedFracNow,
+                            modelCosts: mCosts,
+                            modelTokens: mToks,
+                            modelNames: mNames,
+                            unattributedCostUSD: 0.0
+                        ))
+                    }
+                }
+                let winCapacities = solvePoolModelCapacities(
+                    slices: poolSlices,
+                    minCalibratedBurn: isWeekly ? 0.05 : 0.08
+                )
+
                 attributions.append(WindowUsageAttribution(
                     id: "\(appID.rawValue):\(win.id)",
                     appID: appID,
@@ -2571,9 +3630,13 @@ enum UsageBillingAggregator {
                     requestCount: wCount,
                     hasLocalTokenData: hasLocal,
                     fallbackModels: wFallbackSet.sorted(),
-                    dominantModel: dom.name,
-                    dominantModelKey: dom.key,
-                    dominantModelShare: dom.share
+                    dominantModel: modelAnalysis.dominantName,
+                    dominantModelKey: modelAnalysis.dominantKey,
+                    dominantModelShare: modelAnalysis.dominantShare,
+                    modelSlices: modelAnalysis.slices,
+                    modelCapacities: winCapacities,
+                    activeModelName: modelAnalysis.activeName,
+                    activeModelKey: modelAnalysis.activeKey
                 ))
             }
 
@@ -2631,7 +3694,11 @@ enum UsageBillingAggregator {
                 .map { Double($0.remaining) }
             let weeklySeries = buildWeeklyQuotaSeriesSummaries(
                 records: snapshot.dailyWeeklyRecords,
-                appID: appID
+                appID: appID,
+                quotaHistory: snapshot.quotaHistory,
+                requests: allAppRequests,
+                earliestAppLog: earliestAppLog,
+                rules: rules
             )
 
             return AppUsageSummary(
