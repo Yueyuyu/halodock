@@ -292,7 +292,159 @@ enum OfflineBundleSmoke {
                 }
             }
         }
+        guard verifyPopulatedUsageLayoutSmoke(qaDir: qaDir) else {
+            print("FAIL populated usage narrow/wide layout smoke")
+            return false
+        }
         print("PASS mounted native bundle: version=" + version + " icon=ok popover=ok floating=ok control-center=ok offscreen-render=ok account=not-tested")
+        return true
+    }
+
+    @MainActor private static func verifyPopulatedUsageLayoutSmoke(qaDir: String?) -> Bool {
+        guard let settings = UserDefaults(suiteName: "io.github.yueyuyu.halodock.smoke.usage." + UUID().uuidString) else {
+            return false
+        }
+        settings.set(["codex", "antigravity"], forKey: "pulseAppOrder")
+        let usageModel = Dashboard(defaults: settings)
+        let now = Date()
+        let c1Rst = Int64(now.addingTimeInterval(-2 * 86_400).timeIntervalSince1970 * 1000.0)
+        let c2RstDate = now.addingTimeInterval(4 * 86_400)
+        let c2Rst = Int64(c2RstDate.timeIntervalSince1970 * 1000.0)
+
+        let agySnap = AppQuotaSnapshot(
+            id: .antigravity,
+            isOpen: true,
+            quotaState: .ready,
+            readMode: .auto,
+            windows: [
+                QuotaWindow(id: "gemini-5h", label: "Gemini 模型 · 5 小时限额", remaining: 74, remainingPercent: 74.0, reset: now.addingTimeInterval(3 * 3600), group: "Gemini 模型"),
+                QuotaWindow(id: "gemini-weekly", label: "Gemini 模型 · 周限额", remaining: 67, remainingPercent: 67.5, reset: c2RstDate, group: "Gemini 模型")
+            ],
+            sourceLabel: "agy CLI 本地只读",
+            notice: nil,
+            hasStoredCredential: false,
+            updatedAt: now
+        )
+        usageModel.applyExtraSnapshots([.antigravity: agySnap], codexOpen: true)
+
+        let records: [DailyWeeklyQuotaRecord] = [
+            // Codex: reproduces exact user screenshot scenario ("GPT-6.3 Astra 100%" + 新周期 + 低样本 + 回填, and 4-digit requestCount)
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-25", appID: "codex", seriesKey: "codex::weekly",
+                windowLabel: "周限额", modelGroupLabel: nil,
+                estimatedFullTokens: 813_230_000, estimatedFullCostUSD: 554.10,
+                usedTokens: 496_070_000, usedCostUSD: 338.00, usedPercent: 61.0, remainingPercent: 39.0,
+                requestCount: 3726, resetsAtMs: c1Rst, planLabel: "ChatGPT Pro", hasFallbackPricing: false, sampleSource: "backfill",
+                recordedAtMs: Int64(now.addingTimeInterval(-3 * 86_400).timeIntervalSince1970 * 1000.0),
+                dominantModel: "GPT-6.3 Astra", dominantModelKey: "gpt-6.3-astra", dominantModelShare: 1.0,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", usedTokens: 496_070_000, usedCostUSD: 338.00, requestCount: 3726, share: 1.0)
+                ]
+            ),
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-27", appID: "codex", seriesKey: "codex::weekly",
+                windowLabel: "周限额", modelGroupLabel: nil,
+                estimatedFullTokens: 851_380_000, estimatedFullCostUSD: 530.25,
+                usedTokens: 68_110_000, usedCostUSD: 42.42, usedPercent: 8.0, remainingPercent: 92.0,
+                requestCount: 587, resetsAtMs: c2Rst, planLabel: "ChatGPT Pro", hasFallbackPricing: false, sampleSource: "backfill",
+                recordedAtMs: Int64(now.addingTimeInterval(-86_400).timeIntervalSince1970 * 1000.0),
+                dominantModel: "GPT-6.3 Astra", dominantModelKey: "gpt-6.3-astra", dominantModelShare: 1.0,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", usedTokens: 68_110_000, usedCostUSD: 42.42, requestCount: 587, share: 1.0)
+                ]
+            ),
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-28", appID: "codex", seriesKey: "codex::weekly",
+                windowLabel: "周限额", modelGroupLabel: nil,
+                estimatedFullTokens: 842_000_000, estimatedFullCostUSD: 548.80,
+                usedTokens: 210_500_000, usedCostUSD: 137.20, usedPercent: 25.0, remainingPercent: 75.0,
+                requestCount: 1842, resetsAtMs: c2Rst, planLabel: "ChatGPT Pro", hasFallbackPricing: false, sampleSource: "live",
+                recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0),
+                dominantModel: "GPT-6.3 Astra", dominantModelKey: "gpt-6.3-astra", dominantModelShare: 1.0,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", usedTokens: 210_500_000, usedCostUSD: 137.20, requestCount: 1842, share: 1.0)
+                ]
+            ),
+            // Antigravity: multi-model shared pool with model capacity ruler + intra-cycle marginal shift + raw mix hint
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-24", appID: "antigravity", seriesKey: "antigravity::gemini",
+                windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+                estimatedFullTokens: 1_300_000_000, estimatedFullCostUSD: 750.0,
+                usedTokens: 520_000_000, usedCostUSD: 300.0, usedPercent: 40.0, remainingPercent: 60.0,
+                requestCount: 612, resetsAtMs: c1Rst, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "backfill",
+                recordedAtMs: Int64(now.addingTimeInterval(-4 * 86_400).timeIntervalSince1970 * 1000.0),
+                dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 1.0,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 520_000_000, usedCostUSD: 300.0, requestCount: 612, share: 1.0)
+                ]
+            ),
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-27", appID: "antigravity", seriesKey: "antigravity::gemini",
+                windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+                estimatedFullTokens: 5_560_000_000, estimatedFullCostUSD: 1941.5,
+                usedTokens: 722_800_000, usedCostUSD: 252.4, usedPercent: 13.0, remainingPercent: 87.0,
+                requestCount: 2933, resetsAtMs: c2Rst, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "live",
+                recordedAtMs: Int64(now.addingTimeInterval(-86_400).timeIntervalSince1970 * 1000.0),
+                dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.91,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 677_000_000, usedCostUSD: 229.0, requestCount: 2680, share: 0.9073),
+                    QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 45_800_000, usedCostUSD: 23.4, requestCount: 253, share: 0.0927)
+                ]
+            ),
+            DailyWeeklyQuotaRecord(
+                dateKey: "2026-12-28", appID: "antigravity", seriesKey: "antigravity::gemini",
+                windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+                estimatedFullTokens: 3_180_000_000, estimatedFullCostUSD: 1303.1,
+                usedTokens: 1_033_500_000, usedCostUSD: 423.5, usedPercent: 32.5, remainingPercent: 67.5,
+                requestCount: 4197, resetsAtMs: c2Rst, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "live",
+                recordedAtMs: Int64(now.timeIntervalSince1970 * 1000.0),
+                dominantModel: "Gemini Neon", dominantModelKey: "gemini-neon", dominantModelShare: 0.63,
+                modelSlices: [
+                    QuotaModelUsageSlice(modelKey: "gemini-neon", modelName: "Gemini Neon", usedTokens: 786_000_000, usedCostUSD: 266.0, requestCount: 3010, share: 0.6281),
+                    QuotaModelUsageSlice(modelKey: "gemini-carbon", modelName: "Gemini Carbon", usedTokens: 247_500_000, usedCostUSD: 157.5, requestCount: 1187, share: 0.3719)
+                ]
+            )
+        ]
+
+        usageModel.applyUsageBilling(UsageBillingSnapshot(
+            updatedAt: now,
+            isScanning: false,
+            requests: [],
+            errors: [],
+            quotaHistory: [],
+            dailyWeeklyRecords: records,
+            detectedPlans: [.codex: "ChatGPT Pro", .antigravity: "Google AI Ultra"],
+            pricingRules: ModelPriceRule.defaultRules
+        ))
+
+        for theme in [ControlCenterTheme.light, ControlCenterTheme.dark] {
+            guard let narrowBmp = ControlCenterWindowController.offscreenBitmap(
+                usageModel,
+                section: .usage,
+                theme: theme,
+                size: ControlCenterWindowController.minSize
+            ),
+            hasInk(narrowBmp, minWidth: 740, minHeight: 520) else {
+                return false
+            }
+        }
+
+        if let qaDir, !qaDir.isEmpty {
+            let outDir = URL(fileURLWithPath: qaDir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let dumps: [(String, ControlCenterTheme, NSSize)] = [
+                ("cc-760x540-usage-light.png", .light, NSSize(width: 760, height: 540)),
+                ("cc-760x1680-usage-light.png", .light, NSSize(width: 760, height: 1680)),
+                ("cc-760x1680-usage-dark.png", .dark, NSSize(width: 760, height: 1680)),
+                ("cc-1000x1480-usage-light.png", .light, NSSize(width: 1000, height: 1480))
+            ]
+            for (name, theme, sz) in dumps {
+                if let bmp = ControlCenterWindowController.windowPreviewBitmap(usageModel, section: .usage, theme: theme, size: sz),
+                   let png = bmp.representation(using: .png, properties: [:]) {
+                    try? png.write(to: outDir.appendingPathComponent(name))
+                }
+            }
+        }
         return true
     }
 

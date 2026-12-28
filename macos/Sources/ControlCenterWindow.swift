@@ -775,6 +775,8 @@ private struct ControlCenterRootView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: ui.section.title(language: model.appLanguage))
                     .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text(verbatim: ui.section.subtitle(language: model.appLanguage))
                     .font(.system(size: 12))
                     .foregroundStyle(palette.inkSecondary)
@@ -802,6 +804,7 @@ private struct ControlCenterRootView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(palette.amber)
                     .lineLimit(1)
+                    .layoutPriority(-1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(palette.amber.opacity(0.12), in: Capsule())
@@ -2858,18 +2861,90 @@ struct SimpleSparkline: View {
     }
 }
 
+struct FlowHStack: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 5
+
+    private struct PlacedItem {
+        let index: Int
+        let size: CGSize
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> (rows: [(items: [PlacedItem], height: CGFloat)], maxRowWidth: CGFloat, totalHeight: CGFloat) {
+        var rows: [(items: [PlacedItem], height: CGFloat)] = []
+        var currentItems: [PlacedItem] = []
+        var currentX: CGFloat = 0
+        var currentRowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for (index, subview) in subviews.enumerated() {
+            let ideal = subview.sizeThatFits(.unspecified)
+            let fittedWidth = maxWidth.isFinite ? min(ideal.width, max(0, maxWidth)) : ideal.width
+            let size = ideal.width > fittedWidth
+                ? subview.sizeThatFits(ProposedViewSize(width: fittedWidth, height: nil))
+                : ideal
+            if !currentItems.isEmpty && currentX + horizontalSpacing + size.width > maxWidth {
+                maxRowWidth = max(maxRowWidth, currentX)
+                rows.append((currentItems, currentRowHeight))
+                currentItems = [PlacedItem(index: index, size: size)]
+                currentX = size.width
+                currentRowHeight = size.height
+            } else {
+                currentX = currentItems.isEmpty ? size.width : (currentX + horizontalSpacing + size.width)
+                currentItems.append(PlacedItem(index: index, size: size))
+                currentRowHeight = max(currentRowHeight, size.height)
+            }
+        }
+        if !currentItems.isEmpty {
+            maxRowWidth = max(maxRowWidth, currentX)
+            rows.append((currentItems, currentRowHeight))
+        }
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * verticalSpacing
+        return (rows, maxRowWidth, totalHeight)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let layout = computeRows(maxWidth: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: layout.maxRowWidth, height: layout.totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let maxWidth = bounds.width > 0 ? bounds.width : (proposal.width ?? .infinity)
+        let layout = computeRows(maxWidth: maxWidth, subviews: subviews)
+        var y = bounds.minY
+        for row in layout.rows {
+            var x = bounds.minX
+            for item in row.items {
+                let yOffset = (row.height - item.size.height) * 0.5
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + yOffset),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: item.size.width, height: item.size.height)
+                )
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
+        }
+    }
+}
+
 struct StatusPill: View {
     let text: String
     let color: Color
+    var allowsTruncation: Bool = false
     @Environment(\.controlCenterPalette) private var palette
 
     var body: some View {
         Text(verbatim: text)
             .font(.system(size: 10, weight: .semibold))
+            .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(palette.isLight ? 0.13 : 0.16), in: Capsule())
             .foregroundStyle(color)
+            .fixedSize(horizontal: !allowsTruncation, vertical: false)
     }
 }
 
@@ -2909,6 +2984,8 @@ struct ControlCenterGhostButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
@@ -2929,6 +3006,8 @@ struct ControlCenterAccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(

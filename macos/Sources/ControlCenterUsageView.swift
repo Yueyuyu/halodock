@@ -361,9 +361,11 @@ struct UsageBillingSectionView: View {
                     isLightSurface: palette.isLight
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    FlowHStack(horizontalSpacing: 6, verticalSpacing: 4) {
                         Text(verbatim: summary.id.displayName)
                             .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         StatusPill(
                             text: snap.isOpen ? "运行中" : "未打开",
                             color: snap.isOpen ? palette.green : palette.inkMuted
@@ -375,10 +377,11 @@ struct UsageBillingSectionView: View {
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if !model.focusProfile.hidesAccountIdentifiers, let plan = summary.planLabel {
                     Text(verbatim: plan)
                         .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .background(palette.planBadgeBg, in: Capsule())
@@ -413,7 +416,7 @@ struct UsageBillingSectionView: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(palette.inkPrimary)
                         }
-                        let quotaCols = contentWidth >= 560
+                        let quotaCols = contentWidth >= 620
                             ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
                             : [GridItem(.flexible(), spacing: 14, alignment: .top)]
                         LazyVGrid(columns: quotaCols, spacing: 12) {
@@ -556,27 +559,54 @@ struct UsageBillingSectionView: View {
             return "近期基线（中位数）"
         }()
 
+        let availableRowWidth = max(320, contentWidth - 74)
+        let useCompactHistoryRows = contentWidth < 620 || visibleRows.contains { pt in
+            estimatedWeeklyHistoryRowSingleLineWidth(pt, resolved: resolved) > availableRowWidth
+        }
+
+        let metricSwitcher = HStack(spacing: 2) {
+            weeklyMetricTabButton(title: "折合满额 ($)", metric: "cost")
+            weeklyMetricTabButton(title: "满额 Token", metric: "tokens")
+        }
+        .padding(2)
+        .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .fixedSize(horizontal: true, vertical: false)
+
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "chart.line.uptrend.xyaxis")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.accentBlue)
-                Text("每日预估周额度记录")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                weeklyQuotaStatusPill(activeSeries)
-                Spacer(minLength: 6)
-                HStack(spacing: 2) {
-                    weeklyMetricTabButton(title: "折合满额 ($)", metric: "cost")
-                    weeklyMetricTabButton(title: "满额 Token", metric: "tokens")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.line.uptrend.xyaxis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.accentBlue)
+                    Text("每日预估周额度记录")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    weeklyQuotaStatusPill(activeSeries)
+                    Spacer(minLength: 8)
+                    metricSwitcher
                 }
-                .padding(2)
-                .background(palette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .fixedSize(horizontal: true, vertical: false)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chart.line.uptrend.xyaxis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.accentBlue)
+                        Text("每日预估周额度记录")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        metricSwitcher
+                    }
+                    weeklyQuotaStatusPill(activeSeries)
+                }
             }
 
             if seriesList.count > 1 {
-                HStack(spacing: 6) {
+                FlowHStack(horizontalSpacing: 6, verticalSpacing: 6) {
                     ForEach(seriesList) { item in
                         let selected = item.id == activeSeries.id
                         Button {
@@ -584,6 +614,8 @@ struct UsageBillingSectionView: View {
                         } label: {
                             Text(verbatim: "\(item.title)（\(item.points.count) 天）")
                                 .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(selected ? palette.cardBg : palette.subtleFill, in: Capsule())
@@ -592,7 +624,6 @@ struct UsageBillingSectionView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Spacer()
                 }
             }
 
@@ -601,7 +632,7 @@ struct UsageBillingSectionView: View {
             }
 
             let suppressDeltaColor = activeSeries.status == .modelMixShift || activeSeries.status == .lowConfidence || activeSeries.status == .unverifiedPricing
-            HStack(spacing: 10) {
+            FlowHStack(horizontalSpacing: 8, verticalSpacing: 8) {
                 weeklyCompactMetric(
                     title: latestMetricTitle,
                     value: latestText,
@@ -629,7 +660,6 @@ struct UsageBillingSectionView: View {
                         valueColor: suppressDeltaColor ? palette.inkSecondary : deltaColor(vsCycle)
                     )
                 }
-                Spacer(minLength: 0)
             }
 
             if let note = weeklyQuotaContextNote(activeSeries, resolved: resolved) {
@@ -677,7 +707,7 @@ struct UsageBillingSectionView: View {
                 }
 
                 ForEach(visibleRows) { pt in
-                    weeklyQuotaHistoryRow(pt, resolved: resolved, showTokens: showTokens)
+                    weeklyQuotaHistoryRow(pt, resolved: resolved, showTokens: showTokens, preferCompact: useCompactHistoryRows)
                 }
             }
         }
@@ -696,10 +726,11 @@ struct UsageBillingSectionView: View {
     ) -> some View {
         let calModels = series.calibratedModels
         let uncalModels = series.modelCapacities.filter { !$0.isCalibrated && $0.observedQuotaBurn >= 0.01 }
-        return HStack(spacing: 6) {
+        return FlowHStack(horizontalSpacing: 6, verticalSpacing: 5) {
             Text("单模型满周参考")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
 
             ForEach(calModels) { cap in
@@ -718,6 +749,7 @@ struct UsageBillingSectionView: View {
                             .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
                             .monospacedDigit()
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
@@ -727,6 +759,7 @@ struct UsageBillingSectionView: View {
                             .stroke(isSelected ? palette.green.opacity(0.65) : palette.border, lineWidth: 1)
                     )
                     .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
                 .help("若满周 100% 全用 \(cap.modelName)，预计可用约 \(UsageBillingAggregator.formatUSD(cap.estimatedFullCostUSD)) / \(UsageBillingAggregator.formatTokenCount(cap.estimatedFullTokens)) Token（点击切换图表折算标尺）")
@@ -735,13 +768,14 @@ struct UsageBillingSectionView: View {
             ForEach(uncalModels.prefix(2)) { cap in
                 Text(verbatim: "\(shortDominantModelTag(cap.modelName)) 积累中")
                     .font(.system(size: 10))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(palette.inkMuted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(palette.subtleFill, in: Capsule())
                     .help("\(cap.modelName) 当前累计消耗样本尚不足 5% 周额度，满 5% 后自动给出独立满周容量")
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -842,6 +876,7 @@ struct UsageBillingSectionView: View {
                 .foregroundStyle(valueColor)
                 .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -920,7 +955,8 @@ struct UsageBillingSectionView: View {
                 }
 
                 HStack(alignment: .bottom, spacing: 6) {
-                    ForEach(points) { pt in
+                    let labelStride = points.count > 20 ? 4 : (points.count > 12 ? 2 : 1)
+                    ForEach(Array(points.enumerated()), id: \.element.id) { idx, pt in
                         let dispTok = resolved.pointTokensByID[pt.id] ?? pt.record.estimatedFullTokens
                         let dispCost = resolved.pointCostByID[pt.id] ?? pt.record.estimatedFullCostUSD
                         let rawVal = showTokens ? Double(dispTok) : dispCost
@@ -939,6 +975,7 @@ struct UsageBillingSectionView: View {
                             ? UsageBillingAggregator.formatTokenCount(dispTok)
                             : UsageBillingAggregator.formatUSD(dispCost)
                         let tip = weeklyPointTooltip(pt, resolved: resolved)
+                        let showDateLabel = labelStride == 1 || idx == points.count - 1 || (idx % labelStride == 0 && points.count - 1 - idx >= labelStride)
 
                         VStack(spacing: 3) {
                             if pt.isNewCycle {
@@ -959,11 +996,12 @@ struct UsageBillingSectionView: View {
                                 .frame(maxWidth: 30, minHeight: 5, maxHeight: CGFloat(ratio) * chartBarMaxHeight)
                                 .frame(height: max(5, CGFloat(ratio) * chartBarMaxHeight))
                                 .help(tip)
-                            Text(verbatim: pt.record.dateLabel)
+                            Text(verbatim: showDateLabel ? pt.record.dateLabel : " ")
                                 .font(.system(size: 9))
                                 .monospacedDigit()
                                 .foregroundStyle(palette.inkMuted)
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -995,10 +1033,72 @@ struct UsageBillingSectionView: View {
         return nil
     }
 
+    private func estimatedPillWidth(_ text: String) -> CGFloat {
+        text.unicodeScalars.reduce(CGFloat(14)) { acc, scalar in
+            acc + (scalar.value >= 0x2E80 ? 10.4 : 6.1)
+        }
+    }
+
+    private func estimatedWeeklyHistoryRowSingleLineWidth(
+        _ pt: DailyWeeklyQuotaPointSummary,
+        resolved: ResolvedWeeklySeriesView
+    ) -> CGFloat {
+        let rec = pt.record
+        let dispCost = resolved.pointCostByID[pt.id] ?? rec.estimatedFullCostUSD
+        let showRawMixHint = resolved.isMultiModelNormalized
+            && rec.estimatedFullCostUSD > 0
+            && abs(dispCost - rec.estimatedFullCostUSD) / rec.estimatedFullCostUSD >= 0.08
+        let marginalShifted: Bool = {
+            guard let mKey = pt.marginalModelKey, let dKey = rec.dominantModelKey else { return false }
+            return mKey.lowercased() != dKey.lowercased() && (pt.marginalModelShare ?? 0) >= 0.55
+        }()
+
+        var pillTexts: [String] = []
+        if let mixLabel = formatModelMixLabel(for: rec) { pillTexts.append(mixLabel) }
+        if marginalShifted, let mName = pt.marginalModelName { pillTexts.append("当日 \(shortDominantModelTag(mName))") }
+        if pt.isNewCycle { pillTexts.append("新周期") }
+        if rec.isLowConfidence { pillTexts.append("低样本") }
+        if rec.hasFallbackPricing { pillTexts.append("估算价") }
+        if rec.sampleSource == "backfill" { pillTexts.append("回填") }
+
+        let pillsWidth = pillTexts.reduce(CGFloat(0)) { $0 + estimatedPillWidth($1) }
+            + CGFloat(max(0, pillTexts.count - 1)) * 4
+        let rawHintWidth: CGFloat = showRawMixHint ? 64 : 0
+        // date(74) + pills + primaryMetrics(54 + 70 + 48 + 12 + rawHint) + usedCount(102) + spacings/safety(32)
+        return 74 + pillsWidth + rawHintWidth + 184 + 102 + 32
+    }
+
+    @ViewBuilder
+    private func weeklyQuotaRowPills(
+        _ pt: DailyWeeklyQuotaPointSummary,
+        marginalShifted: Bool
+    ) -> some View {
+        let rec = pt.record
+        if let mixLabel = formatModelMixLabel(for: rec) {
+            StatusPill(text: mixLabel, color: pt.isModelMixMismatch ? palette.accentBlue : palette.inkMuted)
+        }
+        if marginalShifted, let mName = pt.marginalModelName {
+            StatusPill(text: "当日 \(shortDominantModelTag(mName))", color: palette.accentBlue)
+        }
+        if pt.isNewCycle {
+            StatusPill(text: "新周期", color: palette.cyan)
+        }
+        if rec.isLowConfidence {
+            StatusPill(text: "低样本", color: palette.amber)
+        }
+        if rec.hasFallbackPricing {
+            StatusPill(text: "估算价", color: palette.amber)
+        }
+        if rec.sampleSource == "backfill" {
+            StatusPill(text: "回填", color: palette.inkMuted)
+        }
+    }
+
     private func weeklyQuotaHistoryRow(
         _ pt: DailyWeeklyQuotaPointSummary,
         resolved: ResolvedWeeklySeriesView,
-        showTokens: Bool
+        showTokens: Bool,
+        preferCompact: Bool
     ) -> some View {
         let rec = pt.record
         let dispCost = resolved.pointCostByID[pt.id] ?? rec.estimatedFullCostUSD
@@ -1014,69 +1114,94 @@ struct UsageBillingSectionView: View {
             return mKey.lowercased() != dKey.lowercased() && (pt.marginalModelShare ?? 0) >= 0.55
         }()
 
-        return HStack(spacing: 8) {
-            Text(verbatim: rec.dateKey)
-                .font(.system(size: 11, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(palette.inkSecondary)
-                .frame(width: 78, alignment: .leading)
+        let dateLabel = Text(verbatim: rec.dateKey)
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .foregroundStyle(palette.inkSecondary)
+            .frame(width: 74, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
 
-            HStack(spacing: 4) {
-                if let mixLabel = formatModelMixLabel(for: rec) {
-                    StatusPill(text: mixLabel, color: pt.isModelMixMismatch ? palette.accentBlue : palette.inkMuted)
-                }
-                if marginalShifted, let mName = pt.marginalModelName {
-                    StatusPill(text: "当日 \(shortDominantModelTag(mName))", color: palette.accentBlue)
-                }
-                if pt.isNewCycle {
-                    StatusPill(text: "新周期", color: palette.cyan)
-                }
-                if rec.isLowConfidence {
-                    StatusPill(text: "低样本", color: palette.amber)
-                }
-                if rec.hasFallbackPricing {
-                    StatusPill(text: "估算价", color: palette.amber)
-                }
-                if rec.sampleSource == "backfill" {
-                    StatusPill(text: "回填", color: palette.inkMuted)
-                }
-            }
-
-            Spacer(minLength: 4)
-
+        let primaryMetrics = HStack(spacing: 6) {
             if showRawMixHint {
                 Text(verbatim: "实推 \(UsageBillingAggregator.formatUSD(rec.estimatedFullCostUSD))")
                     .font(.system(size: 9.5))
                     .monospacedDigit()
                     .foregroundStyle(palette.inkMuted)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             Text(verbatim: UsageBillingAggregator.formatUSD(dispCost))
                 .font(.system(size: 11.5, weight: showTokens ? .medium : .bold))
                 .monospacedDigit()
+                .lineLimit(1)
                 .foregroundStyle(showTokens ? palette.inkSecondary : palette.inkPrimary)
+                .frame(minWidth: 54, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
 
             Text(verbatim: UsageBillingAggregator.formatTokenCount(dispTok) + " tok")
                 .font(.system(size: 11, weight: showTokens ? .bold : .regular))
                 .monospacedDigit()
+                .lineLimit(1)
                 .foregroundStyle(showTokens ? palette.inkPrimary : palette.inkMuted)
-                .frame(minWidth: 68, alignment: .trailing)
+                .frame(minWidth: 70, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
 
             Text(verbatim: formatSignedPercent(delta))
                 .font(.system(size: 10.5, weight: .semibold))
                 .monospacedDigit()
+                .lineLimit(1)
                 .foregroundStyle((pt.isModelMixMismatch || rec.isLowConfidence || rec.hasFallbackPricing) ? palette.inkSecondary : deltaColor(delta))
-                .frame(width: 52, alignment: .trailing)
+                .frame(width: 48, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .fixedSize(horizontal: true, vertical: false)
 
-            Text(verbatim: String(format: "已用 %.1f%% · %d次", rec.usedPercent, rec.requestCount))
-                .font(.system(size: 10))
-                .monospacedDigit()
-                .foregroundStyle(palette.inkMuted)
-                .frame(minWidth: 96, alignment: .trailing)
+        let usedCountLabel = Text(verbatim: String(format: "已用 %.1f%% · %d次", rec.usedPercent, rec.requestCount))
+            .font(.system(size: 10))
+            .monospacedDigit()
+            .lineLimit(1)
+            .foregroundStyle(palette.inkMuted)
+            .frame(minWidth: 102, alignment: .trailing)
+            .fixedSize(horizontal: true, vertical: false)
+
+        let compactLayout = VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                dateLabel
+                Spacer(minLength: 6)
+                primaryMetrics
+            }
+            HStack(alignment: .center, spacing: 8) {
+                FlowHStack(horizontalSpacing: 4, verticalSpacing: 4) {
+                    weeklyQuotaRowPills(pt, marginalShifted: marginalShifted)
+                }
+                Spacer(minLength: 8)
+                usedCountLabel
+            }
+        }
+
+        return Group {
+            if preferCompact {
+                compactLayout
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        dateLabel
+                        HStack(spacing: 4) {
+                            weeklyQuotaRowPills(pt, marginalShifted: marginalShifted)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 6)
+                        primaryMetrics
+                        usedCountLabel
+                    }
+                    compactLayout
+                }
+            }
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
         .background(palette.cardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .help(weeklyPointTooltip(pt, resolved: resolved))
     }
@@ -1221,6 +1346,8 @@ struct UsageBillingSectionView: View {
                     Text(verbatim: String(format: "%.1f%%", win.remainingPercent))
                         .font(.system(size: 15, weight: .bold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(win.remainingPercent <= 5 ? palette.red : palette.inkPrimary)
                 }
             }
@@ -1236,15 +1363,19 @@ struct UsageBillingSectionView: View {
             .frame(height: 6)
 
             // 主行：显示按当前活跃模型校准的 100% 满额预估（单模型窗口保持原预估满额）与重置时间
-            HStack(spacing: 8) {
+            let fullEstimateLead = Group {
                 if win.isUnthrottledCompanion {
                     Text("无 5h 满额上限")
                         .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkMuted)
                 } else if win.hasLocalTokenData {
                     if isFullUnticking {
                         Text("-   -")
                             .font(.system(size: 11))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(palette.inkMuted)
                     } else if let fullTok = displayFullTok, let fullUsd = displayFullUsd {
                         HStack(spacing: 8) {
@@ -1269,6 +1400,7 @@ struct UsageBillingSectionView: View {
                                 .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(win.hasFallbackPricing ? palette.amber : palette.inkPrimary)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .help(estimateTooltip)
                     } else {
                         HStack(spacing: 6) {
@@ -1284,27 +1416,50 @@ struct UsageBillingSectionView: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(palette.inkMuted)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .help(estimateTooltip)
                     }
                 } else {
                     Text("仅额度快照 · 无本地 Token 日志")
                         .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkMuted)
                 }
-                Spacer(minLength: 4)
+            }
+
+            let resetTrail = Group {
                 if win.isUnthrottledCompanion {
                     Text("近 5h 窗口")
                         .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkMuted)
                 } else if let reset = win.resetsAt {
                     Text(verbatim: formatResetCompact(reset))
                         .font(.system(size: 11))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkMuted)
                 } else if isFullUnticking {
                     Text("满额未计时")
                         .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    fullEstimateLead
+                    Spacer(minLength: 4)
+                    resetTrail
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    fullEstimateLead
+                    resetTrail
                 }
             }
 
@@ -1332,6 +1487,8 @@ struct UsageBillingSectionView: View {
                         Text(verbatim: "\(win.requestCount) 次请求")
                             .font(.system(size: 10))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(palette.inkMuted)
                     }
                 }
@@ -1466,7 +1623,7 @@ struct UsageBillingSectionView: View {
                                     isLightSurface: palette.isLight
                                 )
                                 VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
+                                    FlowHStack(horizontalSpacing: 6, verticalSpacing: 4) {
                                         Text(verbatim: row.modelName)
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .lineLimit(1)
@@ -1483,17 +1640,20 @@ struct UsageBillingSectionView: View {
                                         .foregroundStyle(palette.inkMuted)
                                         .lineLimit(1)
                                 }
-                                Spacer()
+                                Spacer(minLength: 8)
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(verbatim: model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(row.estimatedCostUSD)))
                                         .font(.system(size: 13.5, weight: .bold))
                                         .monospacedDigit()
+                                        .lineLimit(1)
                                         .foregroundStyle(palette.green)
                                     Text(verbatim: model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(row.totalTokens) + " tok") + (row.averageSpeedTps.map { String(format: " · %.1f/s", $0) } ?? ""))
                                         .font(.system(size: 10.5))
                                         .monospacedDigit()
+                                        .lineLimit(1)
                                         .foregroundStyle(palette.inkSecondary)
                                 }
+                                .fixedSize(horizontal: true, vertical: false)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
@@ -1713,7 +1873,7 @@ struct UsageBillingSectionView: View {
                                         .font(.system(size: 12, weight: .semibold))
                                         .lineLimit(1)
                                     if !model.focusProfile.hidesBillingAmounts, let project = req.projectLabel {
-                                        StatusPill(text: project, color: palette.accentBlue)
+                                        StatusPill(text: project, color: palette.accentBlue, allowsTruncation: true)
                                     }
                                     if req.status != .success {
                                         StatusPill(text: req.status.label, color: palette.red)
@@ -1739,17 +1899,20 @@ struct UsageBillingSectionView: View {
                                 .foregroundStyle(palette.inkMuted)
                                 .lineLimit(1)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(verbatim: model.focusProfile.maskedCurrency(UsageBillingAggregator.formatUSD(cost)))
                                     .font(.system(size: 12.5, weight: .bold))
                                     .monospacedDigit()
+                                    .lineLimit(1)
                                     .foregroundStyle(palette.green)
                                 Text(verbatim: model.focusProfile.maskedTokens(UsageBillingAggregator.formatTokenCount(req.totalTokens) + " tok"))
                                     .font(.system(size: 10.5))
                                     .monospacedDigit()
+                                    .lineLimit(1)
                                     .foregroundStyle(palette.inkSecondary)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -1812,18 +1975,18 @@ struct UsageBillingSectionView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Text("仅提取脱敏错误分类与模块名，不含对话正文或凭据")
                     .font(.system(size: 11))
+                    .lineLimit(1)
                     .foregroundStyle(palette.inkMuted)
             }
 
             if !topCategories.isEmpty {
-                HStack(spacing: 6) {
+                FlowHStack(horizontalSpacing: 6, verticalSpacing: 6) {
                     ForEach(Array(topCategories), id: \.key) { cat, cnt in
                         StatusPill(text: "\(cat) · \(cnt)", color: palette.amber)
                     }
-                    Spacer()
                 }
             }
 
@@ -1841,14 +2004,16 @@ struct UsageBillingSectionView: View {
                                 .fill(err.severity == .error ? palette.red : palette.amber)
                                 .frame(width: 7, height: 7)
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
+                                FlowHStack(horizontalSpacing: 6, verticalSpacing: 4) {
                                     Text(verbatim: err.category)
                                         .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
                                     StatusPill(text: err.appID.displayName, color: palette.accentBlue)
                                     StatusPill(text: err.source, color: palette.inkSecondary)
                                     if let modelName = err.modelName {
                                         Text(verbatim: modelName)
                                             .font(.system(size: 11))
+                                            .lineLimit(1)
                                             .foregroundStyle(palette.inkSecondary)
                                     }
                                 }
@@ -1857,10 +2022,12 @@ struct UsageBillingSectionView: View {
                                     .foregroundStyle(palette.inkMuted)
                                     .lineLimit(2)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             Text(verbatim: Self.eventDateTimeFormatter.string(from: err.timestamp))
                                 .font(.system(size: 10.5))
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(palette.inkMuted)
                         }
                         .padding(.horizontal, 12)
@@ -2028,9 +2195,10 @@ struct UsageBillingSectionView: View {
             ForEach(items) { item in
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                        FlowHStack(horizontalSpacing: 6, verticalSpacing: 4) {
                             Text(verbatim: item.rawModelName)
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .lineLimit(1)
                             StatusPill(text: item.appID.displayName, color: palette.inkSecondary)
                             StatusPill(
                                 text: "\(item.matchKind.badgeLabel ?? "估算") → \(item.fallbackRule.displayName)",
@@ -2107,9 +2275,10 @@ struct UsageBillingSectionView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    FlowHStack(horizontalSpacing: 6, verticalSpacing: 4) {
                         Text(verbatim: rule.displayName)
                             .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
                         StatusPill(text: rule.provider, color: palette.accentBlue)
                         if rule.isCustom {
                             StatusPill(text: "自定义", color: palette.green)

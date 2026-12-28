@@ -106,7 +106,7 @@ namespace CodexCompanion.PulseWebPreview {
   }
   .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
   .section-head h2 { font-size: 14px; font-weight: 600; }
-  .pill { display: inline-flex; align-items: center; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: var(--subtle); color: var(--ink-2); }
+  .pill { display: inline-flex; align-items: center; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: var(--subtle); color: var(--ink-2); white-space: nowrap; flex-shrink: 0; }
   .pill.green { background: rgba(0,230,140,0.16); color: var(--green); }
   .pill.amber { background: rgba(255,194,38,0.16); color: var(--amber); }
   .pill.red { background: rgba(255,79,66,0.16); color: var(--red); }
@@ -1013,10 +1013,10 @@ namespace CodexCompanion.PulseWebPreview {
       if (pt.hasFallbackPricing) badges += ' <span class=""pill amber"">估算价</span>';
       if (pt.sampleSource === 'backfill') badges += ' <span class=""pill"">回填</span>';
       var showRawHint = resolved.isMultiModelNormalized && Number(pt.estimatedFullCostUSD || 0) > 0 && (Math.abs(dispC - Number(pt.estimatedFullCostUSD)) / Number(pt.estimatedFullCostUSD) >= 0.08);
-      var rawHintHtml = showRawHint ? ('<span style=""color:var(--ink-3);font-size:10px"">' + esc('实推 ' + fmtUsd(pt.estimatedFullCostUSD)) + '</span>') : '';
+      var rawHintHtml = showRawHint ? ('<span style=""color:var(--ink-3);font-size:10px;white-space:nowrap"">' + esc('实推 ' + fmtUsd(pt.estimatedFullCostUSD)) + '</span>') : '';
       var rowDeltaCol = (pt.isModelMixMismatch || pt.isLowConfidence || pt.hasFallbackPricing) ? 'var(--ink-2)' : deltaToneColor(d);
-      html += '<div class=""row-card"" style=""padding:6px 10px""><div class=""row-left""><span class=""mono"" style=""font-size:11px;color:var(--ink-2)"">' + esc(pt.dateKey) + '</span>' + badges + '</div>';
-      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:12px;font-size:11px"">' + rawHintHtml + '<strong style=""color:var(--ink)"">' + esc(fmtUsd(dispC)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(dispT)) + ' tok</span><strong style=""color:' + rowDeltaCol + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
+      html += '<div class=""row-card"" style=""padding:6px 10px;flex-wrap:wrap;row-gap:5px""><div class=""row-left"" style=""flex-wrap:wrap;gap:5px;min-width:190px""><span class=""mono"" style=""font-size:11px;color:var(--ink-2);white-space:nowrap;min-width:74px"">' + esc(pt.dateKey) + '</span>' + badges + '</div>';
+      html += '<div class=""mono"" style=""display:flex;align-items:center;gap:10px;font-size:11px;white-space:nowrap;margin-left:auto"">' + rawHintHtml + '<strong style=""color:var(--ink)"">' + esc(fmtUsd(dispC)) + '</strong><span style=""color:var(--ink-2)"">' + esc(fmtTok(dispT)) + ' tok</span><strong style=""color:' + rowDeltaCol + ';min-width:48px;text-align:right"">' + esc(fmtSignedPct(d)) + '</strong><span style=""color:var(--ink-3);font-size:10px"">已用 ' + Number(pt.usedPercent || 0).toFixed(1) + '% · ' + (pt.requestCount || 0) + '次</span></div></div>';
     });
     html += '</div></div>';
     return html;
