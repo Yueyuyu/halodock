@@ -228,12 +228,10 @@ final class NetworkHealthMonitor {
             version: 0,
             info: Unmanaged.passRetained(box).toOpaque(),
             retain: { ptr in
-                guard let ptr else { return nil }
                 _ = Unmanaged<WeakMonitorBox>.fromOpaque(ptr).retain()
                 return ptr
             },
             release: { ptr in
-                guard let ptr else { return }
                 Unmanaged<WeakMonitorBox>.fromOpaque(ptr).release()
             },
             copyDescription: nil
