@@ -8,6 +8,11 @@ import Network
 import SystemConfiguration
 
 final class NetworkHealthMonitor {
+    private final class WeakMonitorBox {
+        weak var monitor: NetworkHealthMonitor?
+        init(_ monitor: NetworkHealthMonitor) { self.monitor = monitor }
+    }
+
     private let queue = DispatchQueue(label: "io.github.yueyuyu.halodock.net-monitor", qos: .utility)
     private let probeQueue = DispatchQueue(label: "io.github.yueyuyu.halodock.net-probe", qos: .utility, attributes: .concurrent)
     private let historyStore: NetworkHistoryStore
@@ -15,6 +20,7 @@ final class NetworkHealthMonitor {
 
     private var scheduledProbeWorkItem: DispatchWorkItem?
     private var pathMonitor: NWPathMonitor?
+    private var dynamicStore: SCDynamicStore?
     private var debounceWorkItem: DispatchWorkItem?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -22,6 +28,9 @@ final class NetworkHealthMonitor {
     private var historyLoaded = false
     private var isRunning = false
     private var inFlight = false
+    private var probeGeneration: UInt64 = 0
+    private var lastPreemptUptimeSec: Double = 0
+    private var pendingImmediateProbe = false
     private var systemSleeping = false
     private var screenSleeping = false
     private var screenLocked = false
@@ -46,6 +55,9 @@ final class NetworkHealthMonitor {
     }
 
     deinit {
+        if let store = dynamicStore {
+            SCDynamicStoreSetDispatchQueue(store, nil)
+        }
         removePowerObservers()
     }
 
@@ -56,6 +68,7 @@ final class NetworkHealthMonitor {
             self.systemSleeping = false
             self.screenSleeping = false
             self.screenLocked = false
+            self.pendingImmediateProbe = false
             self.currentIntervalSeconds = NetworkPollingPolicy.normalIntervalSeconds
             if !self.historyLoaded {
                 self.historyLoaded = true
@@ -66,7 +79,8 @@ final class NetworkHealthMonitor {
             }
             self.installPowerObservers()
             self.startPathMonitor()
-            self.runProbeCycle()
+            self.startDynamicStoreObserver()
+            self.runProbeCycle(preemptInFlight: true)
         }
     }
 
@@ -74,12 +88,17 @@ final class NetworkHealthMonitor {
         queue.async { [weak self] in
             guard let self else { return }
             self.isRunning = false
+            self.pendingImmediateProbe = false
             self.debounceWorkItem?.cancel()
             self.debounceWorkItem = nil
             self.scheduledProbeWorkItem?.cancel()
             self.scheduledProbeWorkItem = nil
             self.pathMonitor?.cancel()
             self.pathMonitor = nil
+            if let store = self.dynamicStore {
+                SCDynamicStoreSetDispatchQueue(store, nil)
+                self.dynamicStore = nil
+            }
             self.removePowerObservers()
         }
     }
@@ -87,13 +106,15 @@ final class NetworkHealthMonitor {
     func probeNow() {
         queue.async { [weak self] in
             guard let self, self.isRunning else { return }
-            // 用户手动点击「复测」代表屏幕已点亮且处于活跃态，重置休眠/锁屏暂停状态并立即采样。
+            // 用户手动点击「复测」代表屏幕已点亮且处于活跃态，重置休眠/锁屏暂停状态并立即抢占采样。
             self.systemSleeping = false
             self.screenSleeping = false
             self.screenLocked = false
+            self.debounceWorkItem?.cancel()
+            self.debounceWorkItem = nil
             self.scheduledProbeWorkItem?.cancel()
             self.scheduledProbeWorkItem = nil
-            self.runProbeCycle()
+            self.runProbeCycle(preemptInFlight: true)
         }
     }
 
@@ -101,9 +122,9 @@ final class NetworkHealthMonitor {
         scheduledProbeWorkItem?.cancel()
         scheduledProbeWorkItem = nil
         guard isRunning, !isPausedForPower else { return }
-        let clamped = max(1.0, delay)
+        let clamped = max(0.8, delay)
         let item = DispatchWorkItem { [weak self] in
-            self?.runProbeCycle()
+            self?.runProbeCycle(preemptInFlight: false)
         }
         scheduledProbeWorkItem = item
         queue.asyncAfter(deadline: .now() + clamped, execute: item)
@@ -174,30 +195,97 @@ final class NetworkHealthMonitor {
         }
     }
 
+    private func requestImmediateProbe(debounceMs: Int = 220) {
+        guard isRunning, !isPausedForPower else { return }
+        debounceWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.runProbeCycle(preemptInFlight: true)
+        }
+        debounceWorkItem = item
+        queue.asyncAfter(deadline: .now() + .milliseconds(debounceMs), execute: item)
+    }
+
     private func startPathMonitor() {
         pathMonitor?.cancel()
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] _ in
             guard let self else { return }
             self.queue.async { [weak self] in
-                guard let self, self.isRunning, !self.isPausedForPower else { return }
-                self.debounceWorkItem?.cancel()
-                let item = DispatchWorkItem { [weak self] in
-                    self?.runProbeCycle()
-                }
-                self.debounceWorkItem = item
-                self.queue.asyncAfter(deadline: .now() + .milliseconds(450), execute: item)
+                self?.requestImmediateProbe(debounceMs: 220)
             }
         }
         monitor.start(queue: queue)
         pathMonitor = monitor
     }
 
-    private func runProbeCycle() {
-        guard isRunning, !isPausedForPower, !inFlight else { return }
+    private func startDynamicStoreObserver() {
+        if let existing = dynamicStore {
+            SCDynamicStoreSetDispatchQueue(existing, nil)
+            dynamicStore = nil
+        }
+        let box = WeakMonitorBox(self)
+        var ctx = SCDynamicStoreContext(
+            version: 0,
+            info: Unmanaged.passRetained(box).toOpaque(),
+            retain: { ptr in
+                guard let ptr else { return nil }
+                _ = Unmanaged<WeakMonitorBox>.fromOpaque(ptr).retain()
+                return ptr
+            },
+            release: { ptr in
+                guard let ptr else { return }
+                Unmanaged<WeakMonitorBox>.fromOpaque(ptr).release()
+            },
+            copyDescription: nil
+        )
+        let callback: SCDynamicStoreCallBack = { _, _, info in
+            guard let info else { return }
+            let weakBox = Unmanaged<WeakMonitorBox>.fromOpaque(info).takeUnretainedValue()
+            weakBox.monitor?.requestImmediateProbe(debounceMs: 200)
+        }
+        guard let store = SCDynamicStoreCreate(nil, "HaloDockNetworkChangeWatcher" as CFString, callback, &ctx) else {
+            Unmanaged.passUnretained(box).release()
+            return
+        }
+        Unmanaged.passUnretained(box).release()
+        let keys = [
+            "State:/Network/Global/IPv4",
+            "State:/Network/Global/DNS",
+            "State:/Network/Global/Proxies",
+        ] as CFArray
+        let patterns = [
+            "State:/Network/Interface/.*/Link",
+            "State:/Network/Service/.*/IPv4",
+        ] as CFArray
+        if SCDynamicStoreSetNotificationKeys(store, keys, patterns),
+           SCDynamicStoreSetDispatchQueue(store, queue) {
+            dynamicStore = store
+        }
+    }
+
+    private func runProbeCycle(preemptInFlight: Bool = false) {
+        guard isRunning, !isPausedForPower else { return }
+        let nowSec = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
+        if inFlight {
+            if !preemptInFlight {
+                return
+            }
+            // 短时间内连续收到多次路由变更通知时，合并为当前轮一结束立刻补跑，避免瞬间并发风暴；
+            // 若旧探测已飞行超过 350ms（例如正在旧断网网卡上等超时），立即递增 generation 并发抢占新链路探测。
+            if (nowSec - lastPreemptUptimeSec) < 0.35 {
+                pendingImmediateProbe = true
+                return
+            }
+        }
         scheduledProbeWorkItem?.cancel()
         scheduledProbeWorkItem = nil
+        pendingImmediateProbe = false
         inFlight = true
+        if preemptInFlight {
+            lastPreemptUptimeSec = nowSec
+        }
+        probeGeneration &+= 1
+        let gen = probeGeneration
         sequence = sequence &+ 1
         let seq = sequence
 
@@ -229,10 +317,10 @@ final class NetworkHealthMonitor {
         if iface.isConnected, let gwIP = iface.gatewayIP, let ifName {
             group.enter()
             probeQueue.async {
-                var latency = Self.icmpEcho(ip: gwIP, ifName: ifName, seq: seq, timeoutMs: 1200)
+                var latency = Self.icmpEcho(ip: gwIP, ifName: ifName, seq: seq, timeoutMs: 800)
                 if latency == nil {
                     // 部分企业路由器禁 Ping 但开放管理口 80/443，补充一次短超时 TCP 握手避免误报。
-                    latency = Self.tcpConnect(host: gwIP, port: 80, ifName: ifName, timeoutMs: 450)
+                    latency = Self.tcpConnect(host: gwIP, port: 80, ifName: ifName, timeoutMs: 350)
                 }
                 lock.lock()
                 gwMs = latency
@@ -248,12 +336,12 @@ final class NetworkHealthMonitor {
                 var latency: Double?
                 var usedTCP = preferTCP
                 if preferTCP {
-                    latency = Self.tcpConnect(host: "223.5.5.5", port: 443, ifName: ifName, timeoutMs: 1400)
+                    latency = Self.tcpConnect(host: "223.5.5.5", port: 443, ifName: ifName, timeoutMs: 1000)
                 } else {
-                    latency = Self.icmpEcho(ip: directTarget, ifName: ifName, seq: seq &+ 100, timeoutMs: 1400)
+                    latency = Self.icmpEcho(ip: directTarget, ifName: ifName, seq: seq &+ 100, timeoutMs: 1000)
                     if latency == nil && seq <= 2 {
                         // 首次探测若 ICMP 被公司防火墙完全拦截，尝试 TCP 443 确认是否仅禁 Ping。
-                        if let tcpMs = Self.tcpConnect(host: "223.5.5.5", port: 443, ifName: ifName, timeoutMs: 1200) {
+                        if let tcpMs = Self.tcpConnect(host: "223.5.5.5", port: 443, ifName: ifName, timeoutMs: 900) {
                             latency = tcpMs
                             usedTCP = true
                         }
@@ -271,7 +359,7 @@ final class NetworkHealthMonitor {
         if iface.isConnected, let ifName {
             group.enter()
             probeQueue.async {
-                let latency = Self.udpDNSProbe(serverIP: dnsServer, domain: dnsDomain, ifName: ifName, timeoutMs: 1500)
+                let latency = Self.udpDNSProbe(serverIP: dnsServer, domain: dnsDomain, ifName: ifName, timeoutMs: 1000)
                 lock.lock()
                 dnsMs = latency
                 dnsOk = (latency != nil)
@@ -296,6 +384,8 @@ final class NetworkHealthMonitor {
 
         group.notify(queue: queue) { [weak self] in
             guard let self else { return }
+            // 若该轮旧慢超时探测期间已被更新的路由/代理切换抢占，直接丢弃陈旧网卡的过时结果
+            guard gen == self.probeGeneration else { return }
             self.inFlight = false
             guard self.isRunning else { return }
             if let ifName, detectedTCPFallback {
@@ -324,11 +414,16 @@ final class NetworkHealthMonitor {
             self.historyStore.appendSample(sample, snapshot: snapshot)
             self.historyStore.appendIncidents(self.evaluator.lastNewIncidents, sample: sample, snapshot: snapshot)
             self.currentIntervalSeconds = snapshot.pollingIntervalSeconds
-            if !self.isPausedForPower {
-                self.scheduleNextProbe(after: self.currentIntervalSeconds)
-            }
             DispatchQueue.main.async {
                 self.onUpdate(snapshot)
+            }
+            if !self.isPausedForPower {
+                if self.pendingImmediateProbe {
+                    self.pendingImmediateProbe = false
+                    self.runProbeCycle(preemptInFlight: true)
+                } else {
+                    self.scheduleNextProbe(after: self.currentIntervalSeconds)
+                }
             }
         }
     }
@@ -839,14 +934,14 @@ final class NetworkHealthMonitor {
         target: (url: String, host: String, path: String)
     ) -> ProxyProbeResult {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        guard let fd = connectNonBlocking(host: host, port: port, timeoutMs: 900) else {
+        guard let fd = connectNonBlocking(host: host, port: port, timeoutMs: 600) else {
             return ProxyProbeResult(portReachable: false, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
         defer { close(fd) }
 
         let req = "GET \(target.url) HTTP/1.1\r\nHost: \(target.host)\r\nUser-Agent: HaloDock-NetProbe/1.0\r\nProxy-Connection: close\r\nConnection: close\r\n\r\n"
-        guard sendAll(fd: fd, bytes: Array(req.utf8), timeoutMs: 1000),
-              let resp = recvSome(fd: fd, maxBytes: 512, timeoutMs: 2800),
+        guard sendAll(fd: fd, bytes: Array(req.utf8), timeoutMs: 600),
+              let resp = recvSome(fd: fd, maxBytes: 512, timeoutMs: 1600),
               let status = parseHTTPStatus(resp) else {
             return ProxyProbeResult(portReachable: true, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
@@ -861,14 +956,14 @@ final class NetworkHealthMonitor {
         target: (url: String, host: String, path: String)
     ) -> ProxyProbeResult {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        guard let fd = connectNonBlocking(host: host, port: port, timeoutMs: 900) else {
+        guard let fd = connectNonBlocking(host: host, port: port, timeoutMs: 600) else {
             return ProxyProbeResult(portReachable: false, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
         defer { close(fd) }
 
         // SOCKS5 greeting: VER=5, NMETHODS=1, METHOD=0 (no auth)
-        guard sendAll(fd: fd, bytes: [0x05, 0x01, 0x00], timeoutMs: 900),
-              let greet = recvSome(fd: fd, maxBytes: 8, timeoutMs: 1200),
+        guard sendAll(fd: fd, bytes: [0x05, 0x01, 0x00], timeoutMs: 600),
+              let greet = recvSome(fd: fd, maxBytes: 8, timeoutMs: 800),
               greet.count >= 2, greet[0] == 0x05, greet[1] == 0x00 else {
             return ProxyProbeResult(portReachable: true, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
@@ -880,15 +975,15 @@ final class NetworkHealthMonitor {
         var connectReq: [UInt8] = [0x05, 0x01, 0x00, 0x03, UInt8(hostBytes.count)]
         connectReq.append(contentsOf: hostBytes)
         connectReq.append(contentsOf: [0x00, 0x50]) // port 80
-        guard sendAll(fd: fd, bytes: connectReq, timeoutMs: 1000),
-              let reply = recvSome(fd: fd, maxBytes: 32, timeoutMs: 2500),
+        guard sendAll(fd: fd, bytes: connectReq, timeoutMs: 600),
+              let reply = recvSome(fd: fd, maxBytes: 32, timeoutMs: 1400),
               reply.count >= 2, reply[0] == 0x05, reply[1] == 0x00 else {
             return ProxyProbeResult(portReachable: true, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
 
         let httpReq = "GET \(target.path) HTTP/1.1\r\nHost: \(target.host)\r\nUser-Agent: HaloDock-NetProbe/1.0\r\nConnection: close\r\n\r\n"
-        guard sendAll(fd: fd, bytes: Array(httpReq.utf8), timeoutMs: 1000),
-              let resp = recvSome(fd: fd, maxBytes: 512, timeoutMs: 2500),
+        guard sendAll(fd: fd, bytes: Array(httpReq.utf8), timeoutMs: 600),
+              let resp = recvSome(fd: fd, maxBytes: 512, timeoutMs: 1400),
               let status = parseHTTPStatus(resp) else {
             return ProxyProbeResult(portReachable: true, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
@@ -902,8 +997,8 @@ final class NetworkHealthMonitor {
             return ProxyProbeResult(portReachable: nil, channelReachable: false, latencyMs: nil, httpStatus: nil)
         }
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.0
-        cfg.timeoutIntervalForResource = 3.2
+        cfg.timeoutIntervalForRequest = 1.7
+        cfg.timeoutIntervalForResource = 1.8
         cfg.waitsForConnectivity = false
         cfg.connectionProxyDictionary = [:]
         cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -922,7 +1017,7 @@ final class NetworkHealthMonitor {
             sem.signal()
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + .milliseconds(3200))
+        _ = sem.wait(timeout: .now() + .milliseconds(1800))
         let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         if let code = status, (200...399).contains(code) {
             return ProxyProbeResult(portReachable: nil, channelReachable: true, latencyMs: dt, httpStatus: code)

@@ -1411,7 +1411,7 @@ private struct DiagnosticsSectionView: View {
                             Text(verbatim: net.verdictHeadline)
                                 .font(.system(size: 15, weight: .semibold))
                             StatusPill(
-                                text: net.isFastCadence ? "高频抓拍 3s" : "常规轮询 12s",
+                                text: net.isFastCadence ? "高频抓拍 2s" : "常规轮询 5s",
                                 color: net.isFastCadence ? palette.amber : palette.accentBlue
                             )
                         }

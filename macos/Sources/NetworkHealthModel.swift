@@ -327,11 +327,11 @@ struct NetworkHealthSnapshot: Equatable {
     }
 }
 
-/// 自适应采样间隔策略：网络正常时每 12 秒采样；出现丢包/超时/延迟超标时立即提频至 3 秒抓拍，
-/// 恢复后连续 2 轮全链路正常再退回 12 秒，避免抖动边界反复跳频。
+/// 自适应采样间隔策略：网络正常时每 5 秒采样；出现丢包/超时/延迟超标时立即提频至 2 秒抓拍，
+/// 恢复后连续 2 轮全链路正常再退回 5 秒，兼顾秒级故障发现与低开销。
 struct NetworkPollingPolicy: Equatable {
-    static let normalIntervalSeconds: TimeInterval = 12.0
-    static let fastIntervalSeconds: TimeInterval = 3.0
+    static let normalIntervalSeconds: TimeInterval = 5.0
+    static let fastIntervalSeconds: TimeInterval = 2.0
     static let recoveryConfirmationCount: Int = 2
 
     private(set) var currentIntervalSeconds: TimeInterval = normalIntervalSeconds
@@ -405,6 +405,8 @@ struct NetworkHealthEvaluator {
     }
 
     static let statsWindowSize = 20
+    static let recoveryStreakThreshold = 3
+    static let recentJitterWindowSize = 6
     static let historyLimit = 36
     static let incidentLimit = 200
     static let incidentRetention: TimeInterval = 24 * 3600
@@ -420,6 +422,7 @@ struct NetworkHealthEvaluator {
     private(set) var todaySummary: NetworkDailySummary?
 
     private var lastInterfaceSignature: String?
+    private var lastProxyEndpointSignature: String?
     private var lastWiFiBandChannel: String?
     private var lastProxyMode: ProxyChannelMode?
     private var lastPhysicalStatus: LayerHealthStatus = .probing
@@ -444,6 +447,7 @@ struct NetworkHealthEvaluator {
         lastNewIncidents.removeAll()
         todaySummary = nil
         lastInterfaceSignature = nil
+        lastProxyEndpointSignature = nil
         lastWiFiBandChannel = nil
         lastProxyMode = nil
         lastPhysicalStatus = .probing
@@ -456,11 +460,28 @@ struct NetworkHealthEvaluator {
     mutating func ingest(_ sample: NetworkProbeSample) -> NetworkHealthSnapshot {
         let ts = sample.timestamp
         let connected = sample.interface.isConnected
+        let ifSig = "\(sample.interface.kind.rawValue):\(sample.interface.name ?? "none"):\(sample.interface.gatewayIP ?? "none")"
+        let proxySig = "\(sample.proxyConfig.mode.rawValue):\(sample.proxyConfig.endpointSummary)"
+
+        // 切换物理网卡/网关时立即清空旧接口遗留的丢包与延迟滑窗，避免切到正常新网络后仍被旧故障拖尾数十秒
+        if let prevIf = lastInterfaceSignature, prevIf != ifSig {
+            gatewayWindow.removeAll()
+            directWindow.removeAll()
+            dnsWindow.removeAll()
+            proxyWindow.removeAll()
+        } else if let prevProxy = lastProxyEndpointSignature, prevProxy != proxySig {
+            // 切换系统代理/TUN 端口或模式时立即重置代理统计滑窗
+            proxyWindow.removeAll()
+        }
+        lastProxyEndpointSignature = proxySig
 
         if connected {
             Self.append(&gatewayWindow, OutcomePoint(timestamp: ts, ok: sample.gatewayReachable, latencyMs: sample.gatewayLatencyMs))
             Self.append(&directWindow, OutcomePoint(timestamp: ts, ok: sample.directReachable, latencyMs: sample.directLatencyMs))
             Self.append(&dnsWindow, OutcomePoint(timestamp: ts, ok: sample.dnsReachable, latencyMs: sample.dnsLatencyMs))
+            Self.pruneRecoveredTail(&gatewayWindow, maxHealthyLatencyMs: 50.0, maxHealthyJitterMs: nil)
+            Self.pruneRecoveredTail(&directWindow, maxHealthyLatencyMs: 120.0, maxHealthyJitterMs: 40.0)
+            Self.pruneRecoveredTail(&dnsWindow, maxHealthyLatencyMs: 250.0, maxHealthyJitterMs: nil)
             if let ms = sample.directLatencyMs {
                 Self.appendHistory(&directHistory, ms)
             }
@@ -473,6 +494,7 @@ struct NetworkHealthEvaluator {
         if sample.proxyConfig.mode.isActive {
             let proxyOk = (sample.proxyReachable == true) && (sample.proxyPortReachable ?? true)
             Self.append(&proxyWindow, OutcomePoint(timestamp: ts, ok: proxyOk, latencyMs: proxyOk ? sample.proxyLatencyMs : nil))
+            Self.pruneRecoveredTail(&proxyWindow, maxHealthyLatencyMs: 600.0, maxHealthyJitterMs: nil)
             if proxyOk, let ms = sample.proxyLatencyMs {
                 Self.appendHistory(&proxyHistory, ms)
             }
@@ -824,13 +846,53 @@ struct NetworkHealthEvaluator {
     }
 
     static func jitterMs(in window: [OutcomePoint]) -> Double? {
-        let latencies = window.compactMap(\.latencyMs)
+        let allLatencies = window.compactMap(\.latencyMs)
+        let latencies = Array(allLatencies.suffix(Self.recentJitterWindowSize))
         guard latencies.count >= 2 else { return nil }
         var sum = 0.0
         for i in 1..<latencies.count {
             sum += abs(latencies[i] - latencies[i - 1])
         }
         return sum / Double(latencies.count - 1)
+    }
+
+    /// 连续 `recoveryStreakThreshold`（3）轮探测全通且延迟/近期抖动完全健康时，快速退火裁掉更早的历史超时与毛刺尾数，
+    /// 使断网恢复或偶发漫游尖峰在 ~4–6 秒内即时转绿，不再被 20 点旧样本拖尾一分多钟。
+    private static func pruneRecoveredTail(
+        _ window: inout [OutcomePoint],
+        maxHealthyLatencyMs: Double,
+        maxHealthyJitterMs: Double?
+    ) {
+        let n = Self.recoveryStreakThreshold
+        guard window.count > n else { return }
+        let tail = Array(window.suffix(n))
+        let allHealthy = tail.allSatisfy { pt in
+            guard pt.ok else { return false }
+            if let ms = pt.latencyMs {
+                return ms < maxHealthyLatencyMs
+            }
+            return true
+        }
+        guard allHealthy else { return }
+        if let maxJ = maxHealthyJitterMs {
+            let lats = tail.compactMap(\.latencyMs)
+            if lats.count >= 2 {
+                var diffSum = 0.0
+                for i in 1..<lats.count {
+                    diffSum += abs(lats[i] - lats[i - 1])
+                }
+                let tailJitter = diffSum / Double(lats.count - 1)
+                if tailJitter >= maxJ { return }
+            }
+        }
+        let hasPriorAnomaly = window.dropLast(n).contains { pt in
+            if !pt.ok { return true }
+            if let ms = pt.latencyMs, ms >= maxHealthyLatencyMs { return true }
+            return false
+        }
+        if hasPriorAnomaly {
+            window = tail
+        }
     }
 
     static func computePhysicalScore(

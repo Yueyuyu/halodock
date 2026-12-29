@@ -26,8 +26,15 @@ namespace CodexCompanion.PulseWebPreview
             private readonly Queue<bool> outcomes = new Queue<bool>();
             private readonly Queue<double> latencies = new Queue<double>();
             private const int MaxSamples = 10;
+            private const int RecoveryStreak = 3;
 
-            public void Add(bool ok, double? latencyMs)
+            public void Clear()
+            {
+                outcomes.Clear();
+                latencies.Clear();
+            }
+
+            public void Add(bool ok, double? latencyMs, double maxHealthyMs)
             {
                 outcomes.Enqueue(ok);
                 while (outcomes.Count > MaxSamples) outcomes.Dequeue();
@@ -35,6 +42,25 @@ namespace CodexCompanion.PulseWebPreview
                 {
                     latencies.Enqueue(latencyMs.Value);
                     while (latencies.Count > MaxSamples) latencies.Dequeue();
+                }
+                if (outcomes.Count > RecoveryStreak)
+                {
+                    bool[] arr = outcomes.ToArray();
+                    bool tailAllOk = true;
+                    for (int i = arr.Length - RecoveryStreak; i < arr.Length; i++)
+                    {
+                        if (!arr[i]) { tailAllOk = false; break; }
+                    }
+                    bool hasOldFail = false;
+                    for (int i = 0; i < arr.Length - RecoveryStreak; i++)
+                    {
+                        if (!arr[i]) { hasOldFail = true; break; }
+                    }
+                    if (tailAllOk && hasOldFail && (!latencyMs.HasValue || latencyMs.Value < maxHealthyMs))
+                    {
+                        outcomes.Clear();
+                        for (int i = 0; i < RecoveryStreak; i++) outcomes.Enqueue(true);
+                    }
                 }
             }
 
@@ -84,6 +110,10 @@ namespace CodexCompanion.PulseWebPreview
         private readonly string historyDir;
 
         private CancellationTokenSource loopCts;
+        private int probeGeneration;
+        private string lastInterfaceSig;
+        private string lastProxySig;
+        private bool networkEventsHooked;
         private bool probing;
         private bool enabled;
         private bool disposed;
@@ -100,6 +130,58 @@ namespace CodexCompanion.PulseWebPreview
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexQuotaOverlay", "network-history")
                 : historyDir;
             currentSnapshot = BuildInitialSnapshot();
+            HookNetworkEvents();
+        }
+
+        private void HookNetworkEvents()
+        {
+            if (networkEventsHooked) return;
+            networkEventsHooked = true;
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnSystemAvailabilityChanged;
+            }
+            catch
+            {
+            }
+        }
+
+        private void UnhookNetworkEvents()
+        {
+            if (!networkEventsHooked) return;
+            networkEventsHooked = false;
+            try
+            {
+                NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= OnSystemAvailabilityChanged;
+            }
+            catch
+            {
+            }
+        }
+
+        private void OnSystemNetworkChanged(object sender, EventArgs e)
+        {
+            TriggerImmediatePreemptProbe();
+        }
+
+        private void OnSystemAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
+        {
+            TriggerImmediatePreemptProbe();
+        }
+
+        private void TriggerImmediatePreemptProbe()
+        {
+            bool shouldRestart = false;
+            lock (syncLock)
+            {
+                if (!disposed && enabled) shouldRestart = true;
+            }
+            if (shouldRestart)
+            {
+                StartLoop();
+            }
         }
 
         internal string HistoryDirectory { get { return historyDir; } }
@@ -134,7 +216,7 @@ namespace CodexCompanion.PulseWebPreview
         internal void ProbeNow()
         {
             if (disposed) return;
-            Task.Run(delegate { RunProbeOnce(); });
+            Task.Run(delegate { RunProbeOnce(true); });
         }
 
         internal void OpenHistoryFolder()
@@ -228,10 +310,12 @@ namespace CodexCompanion.PulseWebPreview
 
             Task.Run(async delegate
             {
+                bool first = true;
                 while (!token.IsCancellationRequested)
                 {
-                    RunProbeOnce();
-                    int waitSec = IsFastCadence() ? 3 : 12;
+                    RunProbeOnce(first);
+                    first = false;
+                    int waitSec = IsFastCadence() ? 2 : 5;
                     try
                     {
                         await Task.Delay(waitSec * 1000, token);
@@ -252,12 +336,16 @@ namespace CodexCompanion.PulseWebPreview
             }
         }
 
-        private void RunProbeOnce()
+        private void RunProbeOnce(bool preempt = false)
         {
+            int gen;
             lock (syncLock)
             {
-                if (disposed || probing) return;
+                if (disposed) return;
+                if (probing && !preempt) return;
                 probing = true;
+                probeGeneration++;
+                gen = probeGeneration;
             }
 
             try
@@ -377,24 +465,24 @@ namespace CodexCompanion.PulseWebPreview
                 bool gwOk = false;
                 if (!string.IsNullOrEmpty(gatewayIP))
                 {
-                    gwMs = PingHost(gatewayIP, 1200);
+                    gwMs = PingHost(gatewayIP, 800);
                     gwOk = gwMs.HasValue;
                 }
 
                 string directTarget = "223.5.5.5";
-                double? directMs = TcpConnectLatency("223.5.5.5", 53, 1800);
+                double? directMs = TcpConnectLatency("223.5.5.5", 53, 1000);
                 if (!directMs.HasValue)
                 {
-                    directMs = PingHost("223.5.5.5", 1600);
+                    directMs = PingHost("223.5.5.5", 900);
                 }
                 if (!directMs.HasValue)
                 {
                     directTarget = "119.29.29.29";
-                    directMs = TcpConnectLatency("119.29.29.29", 53, 1800);
+                    directMs = TcpConnectLatency("119.29.29.29", 53, 1000);
                 }
                 bool directOk = directMs.HasValue;
 
-                double? dnsMs = ProbeDnsLatency("www.baidu.com", 1800);
+                double? dnsMs = ProbeDnsLatency("www.baidu.com", 1000);
                 bool dnsOk = dnsMs.HasValue;
 
                 bool proxyActive = hasSysProxy || hasTun;
@@ -405,11 +493,11 @@ namespace CodexCompanion.PulseWebPreview
                 if (hasSysProxy)
                 {
                     proxyTarget = proxyHost + ":" + proxyPort.ToString(CultureInfo.InvariantCulture);
-                    double? portMs = TcpConnectLatency(proxyHost, proxyPort, 1500);
+                    double? portMs = TcpConnectLatency(proxyHost, proxyPort, 800);
                     proxyPortOk = portMs.HasValue;
                     if (portMs.HasValue)
                     {
-                        proxyMs = ProbeHttpViaSystemProxy("https://www.gstatic.com/generate_204", 2600);
+                        proxyMs = ProbeHttpViaSystemProxy("https://www.gstatic.com/generate_204", 1700);
                         proxyOk = proxyMs.HasValue;
                     }
                     else
@@ -420,17 +508,34 @@ namespace CodexCompanion.PulseWebPreview
                 else if (hasTun)
                 {
                     proxyTarget = "gstatic.com";
-                    proxyMs = ProbeHttpViaSystemProxy("https://www.gstatic.com/generate_204", 2600);
+                    proxyMs = ProbeHttpViaSystemProxy("https://www.gstatic.com/generate_204", 1700);
                     proxyOk = proxyMs.HasValue;
                 }
 
                 // 4. 聚合与智能归因
                 lock (syncLock)
                 {
-                    if (!string.IsNullOrEmpty(gatewayIP)) gatewayWindow.Add(gwOk, gwMs);
-                    directWindow.Add(directOk, directMs);
-                    dnsWindow.Add(dnsOk, dnsMs);
-                    if (proxyActive) proxyWindow.Add(proxyOk == true, proxyMs);
+                    if (gen != probeGeneration) return;
+                    string ifSig = (ifaceKind ?? "") + "|" + (ifaceName ?? "") + "|" + (gatewayIP ?? "");
+                    string prxSig = (proxyMode ?? "") + "|" + (proxyEndpoint ?? "");
+                    if (lastInterfaceSig != null && !string.Equals(lastInterfaceSig, ifSig, StringComparison.Ordinal))
+                    {
+                        gatewayWindow.Clear();
+                        directWindow.Clear();
+                        dnsWindow.Clear();
+                        proxyWindow.Clear();
+                    }
+                    else if (lastProxySig != null && !string.Equals(lastProxySig, prxSig, StringComparison.Ordinal))
+                    {
+                        proxyWindow.Clear();
+                    }
+                    lastInterfaceSig = ifSig;
+                    lastProxySig = prxSig;
+
+                    if (!string.IsNullOrEmpty(gatewayIP)) gatewayWindow.Add(gwOk, gwMs, 50.0);
+                    directWindow.Add(directOk, directMs, 180.0);
+                    dnsWindow.Add(dnsOk, dnsMs, 300.0);
+                    if (proxyActive) proxyWindow.Add(proxyOk == true, proxyMs, 650.0);
 
                     if (directMs.HasValue)
                     {
@@ -497,7 +602,7 @@ namespace CodexCompanion.PulseWebPreview
                     {
                         verdictCode = "physicalJitter";
                         verdictHeadline = "物理链路轻微波动";
-                        verdictDetail = "公网直连延迟偏高或存在丢包，已切换 3s 高频抓拍。";
+                        verdictDetail = "公网直连延迟偏高或存在丢包，已切换 2s 高频抓拍。";
                     }
                     else
                     {
@@ -544,7 +649,7 @@ namespace CodexCompanion.PulseWebPreview
                         physicalStatus = directStatus,
                         proxyStatus = proxyStatus,
                         isFastCadence = fastCadence,
-                        pollingIntervalSeconds = fastCadence ? 3 : 12,
+                        pollingIntervalSeconds = fastCadence ? 2 : 5,
                         directMs = directMs.HasValue ? (double?)Math.Round(directMs.Value, 1) : null,
                         proxyMs = proxyMs.HasValue ? (double?)Math.Round(proxyMs.Value, 1) : null,
                         proxyConfigured = proxyActive,
@@ -574,9 +679,17 @@ namespace CodexCompanion.PulseWebPreview
             }
             finally
             {
-                lock (syncLock) { probing = false; }
+                bool isCurrentGen = false;
+                lock (syncLock)
+                {
+                    if (gen == probeGeneration)
+                    {
+                        probing = false;
+                        isCurrentGen = true;
+                    }
+                }
                 Action cb = Updated;
-                if (cb != null && !disposed) cb();
+                if (isCurrentGen && cb != null && !disposed) cb();
             }
         }
 
@@ -763,6 +876,7 @@ namespace CodexCompanion.PulseWebPreview
 
         public void Dispose()
         {
+            UnhookNetworkEvents();
             lock (syncLock)
             {
                 if (disposed) return;

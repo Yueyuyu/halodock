@@ -878,26 +878,78 @@ enum CoreTests {
         ))
         try check(p1000.proxyStatus == .failed && p1000.verdictCode == .vpnSlow && p1000.railProxyReadout == "1.2s", "proxy >=1000ms turns red failed while showing real latency")
 
-        // 自适应采样频率：正常 12s，异常立即提频 3s，恢复连续 2 轮全绿后回落 12s
-        try check(p600.pollingIntervalSeconds == 12.0 && !p600.isFastCadence, "healthy stays on 12s normal cadence")
-        try check(p750.pollingIntervalSeconds == 3.0 && p750.isFastCadence, "degraded escalates immediately to 3s fast capture")
-        try check(p1000.pollingIntervalSeconds == 3.0 && p1000.isFastCadence, "red proxy stays on 3s fast capture")
+        // 自适应采样频率：正常 5s，异常立即提频 2s，恢复连续 2 轮全绿后回落 5s
+        try check(p600.pollingIntervalSeconds == 5.0 && !p600.isFastCadence, "healthy stays on 5s normal cadence")
+        try check(p750.pollingIntervalSeconds == 2.0 && p750.isFastCadence, "degraded escalates immediately to 2s fast capture")
+        try check(p1000.pollingIntervalSeconds == 2.0 && p1000.isFastCadence, "red proxy stays on 2s fast capture")
         let recover1 = threshEval.ingest(NetworkProbeSample(
-            timestamp: t0.addingTimeInterval(13), interface: ethIface, proxyConfig: sysProxy,
+            timestamp: t0.addingTimeInterval(12), interface: ethIface, proxyConfig: sysProxy,
             gatewayLatencyMs: 2.0, gatewayReachable: true,
             directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
             dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
             proxyPortReachable: true, proxyLatencyMs: 260.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
         ))
-        try check(recover1.proxyStatus == .healthy && recover1.pollingIntervalSeconds == 3.0, "first healthy sample holds 3s confirmation before stepping down")
+        try check(recover1.proxyStatus == .healthy && recover1.pollingIntervalSeconds == 2.0, "first healthy sample holds 2s confirmation before stepping down")
         let recover2 = threshEval.ingest(NetworkProbeSample(
-            timestamp: t0.addingTimeInterval(16), interface: ethIface, proxyConfig: sysProxy,
+            timestamp: t0.addingTimeInterval(14), interface: ethIface, proxyConfig: sysProxy,
             gatewayLatencyMs: 2.0, gatewayReachable: true,
             directLatencyMs: 20.0, directReachable: true, directTarget: "223.5.5.5",
             dnsLatencyMs: 8.0, dnsReachable: true, dnsTarget: "223.5.5.5",
             proxyPortReachable: true, proxyLatencyMs: 250.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
         ))
-        try check(recover2.proxyStatus == .healthy && recover2.pollingIntervalSeconds == 12.0 && !recover2.isFastCadence, "second consecutive healthy sample relaxes back to 12s")
+        try check(recover2.proxyStatus == .healthy && recover2.pollingIntervalSeconds == 5.0 && !recover2.isFastCadence, "second consecutive healthy sample relaxes back to 5s")
+
+        // 切网卡与断网恢复快速识别：
+        // 1) 有线网 en7 连续 14 轮中断后切至健康的 Wi-Fi en0，首轮探测即清空旧网卡遗留丢包并变绿（不再滞留 88s 假红灯 直 丢25%）
+        var switchEval = NetworkHealthEvaluator()
+        for i in 0..<14 {
+            _ = switchEval.ingest(NetworkProbeSample(
+                timestamp: t0.addingTimeInterval(Double(i * 2)), interface: ethIface, proxyConfig: sysProxy,
+                gatewayLatencyMs: 1.1, gatewayReachable: true,
+                directLatencyMs: nil, directReachable: false, directTarget: "223.5.5.5",
+                dnsLatencyMs: nil, dnsReachable: false, dnsTarget: "223.5.5.5",
+                proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+            ))
+        }
+        let afterIfSwitch = switchEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(30), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.7, gatewayReachable: true,
+            directLatencyMs: 28.9, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.3, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 259.4, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(afterIfSwitch.verdictCode == .allHealthy && afterIfSwitch.physicalStatus == .healthy && afterIfSwitch.proxyStatus == .healthy, "switching from dead Ethernet to healthy Wi-Fi turns green on the very first probe")
+        try check(afterIfSwitch.directPublic.lossPercent == 0 && afterIfSwitch.proxyChannel.lossPercent == 0 && afterIfSwitch.railPhysicalReadout == "29ms" && afterIfSwitch.railProxyReadout == "259ms", "clears old interface packet-loss tail immediately on interface switch")
+
+        // 2) 同一网卡发生连续超时或偶发漫游尖峰后，连续 3 轮健康探测快速退火恢复绿灯（~4-6s 内恢复，不再拖尾 60-80s）
+        var sameIfRecoverEval = NetworkHealthEvaluator()
+        for i in 0..<8 {
+            _ = sameIfRecoverEval.ingest(NetworkProbeSample(
+                timestamp: t0.addingTimeInterval(Double(i * 2)), interface: wifiIface, proxyConfig: sysProxy,
+                gatewayLatencyMs: 4.0, gatewayReachable: true,
+                directLatencyMs: nil, directReachable: false, directTarget: "223.5.5.5",
+                dnsLatencyMs: nil, dnsReachable: false, dnsTarget: "223.5.5.5",
+                proxyPortReachable: true, proxyLatencyMs: nil, proxyReachable: false, proxyHTTPStatus: nil, proxyTarget: "www.gstatic.com"
+            ))
+        }
+        var lastRecSnap = sameIfRecoverEval.ingest(NetworkProbeSample(
+            timestamp: t0.addingTimeInterval(18), interface: wifiIface, proxyConfig: sysProxy,
+            gatewayLatencyMs: 3.9, gatewayReachable: true,
+            directLatencyMs: 29.0, directReachable: true, directTarget: "223.5.5.5",
+            dnsLatencyMs: 9.8, dnsReachable: true, dnsTarget: "223.5.5.5",
+            proxyPortReachable: true, proxyLatencyMs: 270.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "www.gstatic.com"
+        ))
+        try check(lastRecSnap.physicalStatus == .failed, "1st healthy probe after 8 timeouts still reflects recent loss before streak confirmation")
+        for step in 1...2 {
+            lastRecSnap = sameIfRecoverEval.ingest(NetworkProbeSample(
+                timestamp: t0.addingTimeInterval(Double(18 + step * 2)), interface: wifiIface, proxyConfig: sysProxy,
+                gatewayLatencyMs: 3.8, gatewayReachable: true,
+                directLatencyMs: 29.2, directReachable: true, directTarget: "119.29.29.29",
+                dnsLatencyMs: 9.6, dnsReachable: true, dnsTarget: "223.5.5.5",
+                proxyPortReachable: true, proxyLatencyMs: 265.0, proxyReachable: true, proxyHTTPStatus: 204, proxyTarget: "cp.cloudflare.com"
+            ))
+        }
+        try check(lastRecSnap.verdictCode == .allHealthy && lastRecSnap.directPublic.lossPercent == 0 && lastRecSnap.proxyChannel.lossPercent == 0, "3 consecutive healthy low-latency probes anneal prior timeout tail to 0% loss")
 
         // 长期按天 JSONL 落盘、重启回载与 30 天自动清理
         let fm = FileManager.default
