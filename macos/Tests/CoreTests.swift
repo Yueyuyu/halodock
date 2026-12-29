@@ -1667,6 +1667,124 @@ enum CoreTests {
         )
         try check(shared5hAttr.hasMultiModelCalibration, "shared 5h window activates multi-model active projection")
         try check(abs((shared5hAttr.activeModelFullCostUSD ?? 0) - 240.0) < 1.0 && abs((shared5hAttr.activeModelRemainingCostUSD ?? 0) - 120.0) < 1.0, "active model remaining capacity accurately reflects 50% of Astra ($120) instead of inflated mixed average ($170)")
+
+        // Mid-cycle quota refill WITHOUT resetsAt changing ("日期没变，额度加满", e.g. Gemini 60.7% -> 100% with same resetsAt)
+        // vs early full reset WITH resetsAt advancing ("日期额度都重置了", e.g. GPT/Codex 63% -> 100% and resetsAt -> now + 7d)
+        let fixedCycleReset = now.addingTimeInterval(3 * 86_400) // e.g. 01-01 09:13
+        let fixedCycleResetMs = Int64((fixedCycleReset.timeIntervalSince1970 * 1000.0).rounded())
+        let refillPreTime = now.addingTimeInterval(-3 * 3600)    // 06:05: rem = 60.7%
+        let refillAtTime = now.addingTimeInterval(-2 * 3600)     // 07:08: rem = 100.0% (resetsAt UNCHANGED!)
+        let refillObsTime = now                                  // 09:21: rem = 97.5% (2.5% used since 07:08)
+        let refillHist: [QuotaHistoryPoint] = [
+            QuotaHistoryPoint(timestampMs: Int64(now.addingTimeInterval(-2 * 86_400).timeIntervalSince1970 * 1000.0), appID: "antigravity", windowID: "Gemini-gemini-weekly-604800", windowLabel: "Gemini 周剩余", remaining: 87, remainingPercent: 87.0, resetsAtMs: fixedCycleResetMs),
+            QuotaHistoryPoint(timestampMs: Int64(refillPreTime.timeIntervalSince1970 * 1000.0), appID: "antigravity", windowID: "Gemini-gemini-weekly-604800", windowLabel: "Gemini 周剩余", remaining: 61, remainingPercent: 60.7, resetsAtMs: fixedCycleResetMs),
+            QuotaHistoryPoint(timestampMs: Int64(refillAtTime.timeIntervalSince1970 * 1000.0), appID: "antigravity", windowID: "Gemini-gemini-weekly-604800", windowLabel: "Gemini 周剩余", remaining: 100, remainingPercent: 100.0, resetsAtMs: fixedCycleResetMs),
+            QuotaHistoryPoint(timestampMs: Int64(refillObsTime.timeIntervalSince1970 * 1000.0), appID: "antigravity", windowID: "Gemini-gemini-weekly-604800", windowLabel: "Gemini 周剩余", remaining: 98, remainingPercent: 97.5, resetsAtMs: fixedCycleResetMs)
+        ]
+        // Pre-refill requests ($475 across 20 events before 07:08) + Post-refill requests ($17.50 across 5 events after 07:08)
+        // Carbon pricing: input $1.25/M, output $10.0/M => 1.75M output tokens = $17.50; 47.5M output tokens = $475.0
+        var refillReqs: [UsageRequestEvent] = []
+        for i in 0..<20 {
+            refillReqs.append(UsageRequestEvent(
+                id: "pre-refill-\(i)", appID: .antigravity,
+                timestamp: now.addingTimeInterval(-30 * 3600 + Double(i) * 600),
+                modelName: "Gemini Carbon", projectLabel: nil,
+                uncachedInputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0,
+                outputTokens: 1_187_500, reasoningTokens: 0, durationSeconds: 2.0,
+                tokensPerSecond: nil, status: .success, retries: 0, errorSummary: nil
+            ))
+        }
+        for i in 0..<5 {
+            refillReqs.append(UsageRequestEvent(
+                id: "post-refill-\(i)", appID: .antigravity,
+                timestamp: refillAtTime.addingTimeInterval(1800 + Double(i) * 600),
+                modelName: "Gemini Carbon", projectLabel: nil,
+                uncachedInputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0,
+                outputTokens: 175_000, reasoningTokens: 0, durationSeconds: 1.5,
+                tokensPerSecond: nil, status: .success, retries: 0, errorSummary: nil
+            ))
+        }
+        let refillBaseSnap = UsageBillingSnapshot(
+            updatedAt: refillObsTime, isScanning: false,
+            requests: refillReqs, errors: [], quotaHistory: refillHist,
+            detectedPlans: [.antigravity: "Google AI Ultra"],
+            pricingRules: ModelPriceRule.defaultRules,
+            requestsByApp: [.antigravity: refillReqs]
+        )
+        let agyRefillLiveQuota = AppQuotaSnapshot(
+            id: .antigravity, isOpen: true, quotaState: .ready, readMode: .auto,
+            windows: [QuotaWindow(id: "Gemini-gemini-weekly-604800", label: "Gemini 周剩余", remaining: 98, remainingPercent: 97.5, reset: fixedCycleReset, group: "Gemini 模型")],
+            sourceLabel: "agy CLI", notice: nil, hasStoredCredential: false, updatedAt: refillObsTime
+        )
+        let refillSummaries = UsageBillingAggregator.buildAppSummaries(
+            snapshot: refillBaseSnap,
+            quotaSnapshots: [.antigravity: agyRefillLiveQuota],
+            appOrder: [.antigravity],
+            now: refillObsTime
+        )
+        let refillWin = refillSummaries[0].windowAttributions[0]
+        try check(refillWin.requestCount == 5 && abs(refillWin.estimatedCostUSD - 17.50) < 0.05, "same-date quota refill counts only post-refill requests ($17.50 / 5 reqs) instead of pre-refill $492.50")
+        try check(abs((refillWin.estimatedFullCostUSD ?? 0) - 700.0) < 1.0, "same-date quota refill estimates ~$700 full weekly capacity instead of inflated $19,700")
+
+        // Self-healing of pre-existing poisoned live record ($19,657 / 25 reqs) in reconcileDailyWeeklyRecords
+        let preRefillDayRec = DailyWeeklyQuotaRecord(
+            dateKey: UsageBillingAggregator.dayKey(for: now.addingTimeInterval(-86_400)),
+            appID: "antigravity", seriesKey: "antigravity::gemini", windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 1_200_000_000, estimatedFullCostUSD: 714.0,
+            usedTokens: 47_500_000, usedCostUSD: 280.6, usedPercent: 39.3, remainingPercent: 60.7,
+            requestCount: 20, resetsAtMs: fixedCycleResetMs, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(now.addingTimeInterval(-86_400).timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 1.0
+        )
+        let poisonedTodayRec = DailyWeeklyQuotaRecord(
+            dateKey: UsageBillingAggregator.dayKey(for: refillObsTime),
+            appID: "antigravity", seriesKey: "antigravity::gemini", windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            estimatedFullTokens: 19_700_000_000, estimatedFullCostUSD: 19_700.0,
+            usedTokens: 49_250_000, usedCostUSD: 492.50, usedPercent: 2.5, remainingPercent: 97.5,
+            requestCount: 25, resetsAtMs: fixedCycleResetMs, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "live",
+            recordedAtMs: Int64(refillObsTime.timeIntervalSince1970 * 1000.0),
+            dominantModel: "Gemini Carbon", dominantModelKey: "gemini-carbon", dominantModelShare: 1.0
+        )
+        let healedList = UsageBillingAggregator.reconcileDailyWeeklyRecords(
+            existing: [preRefillDayRec, poisonedTodayRec],
+            liveIncoming: [],
+            backfillIncoming: [],
+            quotaHistory: refillHist,
+            earliestAppLogByApp: [.antigravity: now.addingTimeInterval(-5 * 86_400)],
+            requestsByApp: [.antigravity: refillReqs],
+            rules: ModelPriceRule.defaultRules
+        )
+        let healedToday = healedList.last!
+        try check(healedToday.requestCount == 5 && abs(healedToday.estimatedFullCostUSD - 700.0) < 1.0, "reconcileDailyWeeklyRecords automatically repairs refill-contaminated live record from $19,700 back to $700")
+        let healedSeries = UsageBillingAggregator.buildWeeklyQuotaSeriesSummaries(
+            records: healedList,
+            appID: .antigravity,
+            quotaHistory: refillHist,
+            requests: refillReqs,
+            earliestAppLog: now.addingTimeInterval(-5 * 86_400)
+        )
+        try check(healedSeries.count == 1 && healedSeries[0].points.last?.isQuotaRefill == true && healedSeries[0].points.last?.isNewCycle == true, "marks same-date quota refill day with isQuotaRefill=true and isNewCycle=true")
+
+        // GPT / Codex early date+quota reset where new resetsAt - 7d slightly precedes the actual reset poll timestamp
+        let codexOldRstMs = Int64(now.addingTimeInterval(5 * 86_400).timeIntervalSince1970 * 1000.0)
+        let codexNewRstDate = now.addingTimeInterval(7 * 86_400 - 600) // nominalStart = now - 10min (07:23)
+        let codexNewRstMs = Int64(codexNewRstDate.timeIntervalSince1970 * 1000.0)
+        let codexOldPoll = now.addingTimeInterval(-300) // 07:28 (still in old cycle at 63%!)
+        let codexResetPoll = now.addingTimeInterval(-120) // 07:31 (reset to 100% with new resetsAt!)
+        let codexAnchor = UsageBillingAggregator.resolveEffectiveWindowCycleAnchor(
+            appID: .codex,
+            nominalStart: codexNewRstDate.addingTimeInterval(-7 * 86_400),
+            obsTime: now,
+            obsResetMs: codexNewRstMs,
+            obsRemainingPercent: 98.0,
+            durationSeconds: 7 * 86_400,
+            modelGroupLabel: nil,
+            quotaHistory: [
+                QuotaHistoryPoint(timestampMs: Int64(codexOldPoll.timeIntervalSince1970 * 1000.0), appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度", remaining: 63, remainingPercent: 63.0, resetsAtMs: codexOldRstMs),
+                QuotaHistoryPoint(timestampMs: Int64(codexResetPoll.timeIntervalSince1970 * 1000.0), appID: "codex", windowID: "codex-primary-10080", windowLabel: "周剩余额度", remaining: 100, remainingPercent: 100.0, resetsAtMs: codexNewRstMs)
+            ]
+        )
+        try check(codexAnchor.start >= codexResetPoll && !codexAnchor.isMidCycleRefill, "date+quota reset clamps start to actual reset transition so pre-reset requests in [nominalStart, resetPoll) do not leak in")
     }
 
     static func platformFeaturesTests() throws {

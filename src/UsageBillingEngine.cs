@@ -1780,12 +1780,27 @@ namespace CodexQuotaOverlay
                         long durMs = InferWindowDurationMs(win.Label, win.ShortTag);
                         double remPct = win.RemainingPercent > 0 || win.Remaining == 0 ? win.RemainingPercent : (double)win.Remaining;
                         bool isFullUnticking = remPct >= 99.95 && !win.ResetsAtMs.HasValue;
-                        long winStartMs = (win.ResetsAtMs.HasValue && win.ResetsAtMs.Value > nowMs)
+                        long nominalStartMs = (win.ResetsAtMs.HasValue && win.ResetsAtMs.Value > nowMs)
                             ? (win.ResetsAtMs.Value - durMs)
                             : (nowMs - durMs);
                         string group = !string.IsNullOrEmpty(win.Group)
                             ? win.Group
                             : (appId == "antigravity" ? InferAntigravityGroup(win.Label) : null);
+                        long winStartMs;
+                        double baseUsedFrac;
+                        bool isMidCycleRefill;
+                        ResolveEffectiveWindowCycleAnchor(
+                            appId,
+                            nominalStartMs,
+                            nowMs,
+                            win.ResetsAtMs,
+                            (double?)remPct,
+                            durMs,
+                            group,
+                            history,
+                            out winStartMs,
+                            out baseUsedFrac,
+                            out isMidCycleRefill);
                         long wTokens = 0;
                         double wCost = 0;
                         int wCount = 0;
@@ -1828,7 +1843,8 @@ namespace CodexQuotaOverlay
                             poolSlices = CombineWeeklyObservationSlices(dailySlices, poolSlices);
                         }
                         string friendlyTitle = FriendlyWindowTitle(win.Label, durMs, group);
-                        double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
+                        double totalUsedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
+                        double usedFrac = Math.Max(0.0, totalUsedFrac - Math.Min(totalUsedFrac, baseUsedFrac));
                         double remFrac = Math.Max(0.0, Math.Min(1.0, remPct / 100.0));
                         if (poolSlices.Count == 0 && !isFullUnticking && wFallbacks.Count == 0 && usedFrac >= 0.03 && winModels.Slices.Length > 0 && appEarliestMs.HasValue)
                         {
@@ -1942,6 +1958,7 @@ namespace CodexQuotaOverlay
                         row["remainingPercent"] = Math.Round(remPct, 1);
                         row["usedPercent"] = Math.Round(usedFrac * 100.0, 1);
                         row["resetsAtMs"] = win.ResetsAtMs;
+                        row["effectiveWindowStartMs"] = winStartMs;
                         row["durationMs"] = durMs;
                         row["modelGroupLabel"] = group;
                         row["totalTokens"] = wTokens;
@@ -2045,7 +2062,10 @@ namespace CodexQuotaOverlay
                     long earliestAppMs;
                     if (resetsVal.HasValue && earliestAppLogByApp.TryGetValue(appId, out earliestAppMs))
                     {
-                        if (!HasCycleLogCoverage(resetsVal.Value - durMsVal, earliestAppMs, history, appId, grpLabel))
+                        long effStartMs = (wa.ContainsKey("effectiveWindowStartMs") && wa["effectiveWindowStartMs"] is long)
+                            ? (long)wa["effectiveWindowStartMs"]
+                            : (resetsVal.Value - durMsVal);
+                        if (!HasCycleLogCoverage(effStartMs, earliestAppMs, history, appId, grpLabel))
                         {
                             continue;
                         }
@@ -2102,7 +2122,7 @@ namespace CodexQuotaOverlay
             List<UsageDailyWeeklyQuotaRecord> persistedDaily;
             lock (syncLock)
             {
-                persistedDaily = ReconcileDailyWeeklyLocked(combinedLiveIncoming, backfilledDaily, history, earliestAppLogByApp, now);
+                persistedDaily = ReconcileDailyWeeklyLocked(combinedLiveIncoming, backfilledDaily, history, earliestAppLogByApp, reqs, activeRules, now);
             }
             for (int i = 0; i < appSummaries.Count; i++)
             {
@@ -3320,6 +3340,122 @@ namespace CodexQuotaOverlay
             return (s.ModelCosts.TryGetValue(col, out v) && v > 0) ? v : 0.0;
         }
 
+        private static void ResolveEffectiveWindowCycleAnchor(
+            string appId,
+            long nominalStartMs,
+            long obsTimeMs,
+            long? obsResetMs,
+            double? obsRemainingPercent,
+            long durationMs,
+            string modelGroupLabel,
+            List<UsageQuotaHistoryPoint> history,
+            out long effectiveStartMs,
+            out double baseUsedFraction,
+            out bool isMidCycleRefill)
+        {
+            effectiveStartMs = nominalStartMs;
+            baseUsedFraction = 0.0;
+            isMidCycleRefill = false;
+            if (history == null || history.Count == 0 || string.IsNullOrEmpty(appId)) return;
+
+            bool isWeekly = IsWeeklyDurationMs(durationMs);
+            long lookbackStartMs = nominalStartMs - 24L * 3600000L;
+            long upperObsMs = obsTimeMs + 5000L;
+
+            List<UsageQuotaHistoryPoint> pts = new List<UsageQuotaHistoryPoint>();
+            for (int i = 0; i < history.Count; i++)
+            {
+                UsageQuotaHistoryPoint pt = history[i];
+                if (pt == null || !string.Equals(pt.appID, appId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!pt.resetsAtMs.HasValue && pt.EffectiveRemainingPercent >= 99.95) continue;
+                if (pt.timestampMs < lookbackStartMs || pt.timestampMs > upperObsMs) continue;
+                long ptDur = InferWindowDurationMs(pt.windowLabel, pt.windowID);
+                if (isWeekly)
+                {
+                    if (!IsWeeklyDurationMs(ptDur)) continue;
+                }
+                else
+                {
+                    if (Math.Abs(ptDur - durationMs) > Math.Max(1800000L, (long)(durationMs * 0.25))) continue;
+                }
+                if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), modelGroupLabel, StringComparison.Ordinal)) continue;
+                }
+                pts.Add(pt);
+            }
+            if (pts.Count == 0) return;
+            pts.Sort(delegate(UsageQuotaHistoryPoint a, UsageQuotaHistoryPoint b) { return a.timestampMs.CompareTo(b.timestampMs); });
+
+            for (int i = 1; i < pts.Count; i++)
+            {
+                UsageQuotaHistoryPoint prev = pts[i - 1];
+                UsageQuotaHistoryPoint cur = pts[i];
+                if (cur.timestampMs < nominalStartMs - 300000L) continue;
+                double prevRem = prev.EffectiveRemainingPercent;
+                double curRem = cur.EffectiveRemainingPercent;
+
+                if (obsResetMs.HasValue && prev.resetsAtMs.HasValue && cur.resetsAtMs.HasValue &&
+                    Math.Abs(prev.resetsAtMs.Value - obsResetMs.Value) > 3600000L &&
+                    Math.Abs(cur.resetsAtMs.Value - obsResetMs.Value) <= 3600000L)
+                {
+                    effectiveStartMs = Math.Max(effectiveStartMs, curRem >= 99.5 ? cur.timestampMs : prev.timestampMs);
+                    baseUsedFraction = 0.0;
+                    isMidCycleRefill = false;
+                    continue;
+                }
+
+                if (obsResetMs.HasValue)
+                {
+                    if (cur.resetsAtMs.HasValue && Math.Abs(cur.resetsAtMs.Value - obsResetMs.Value) > 3600000L) continue;
+                    if (prev.resetsAtMs.HasValue && cur.resetsAtMs.HasValue && Math.Abs(cur.resetsAtMs.Value - prev.resetsAtMs.Value) > 3600000L) continue;
+                }
+
+                double deltaRem = curRem - prevRem;
+                bool isRefillJump = (deltaRem >= 5.0) || (curRem >= 98.5 && deltaRem >= 2.5);
+                if (isRefillJump && cur.timestampMs >= nominalStartMs)
+                {
+                    effectiveStartMs = cur.timestampMs;
+                    baseUsedFraction = curRem >= 99.5 ? 0.0 : Math.Max(0.0, Math.Min(1.0, (100.0 - curRem) / 100.0));
+                    isMidCycleRefill = true;
+                }
+            }
+
+            if (obsRemainingPercent.HasValue && pts.Count > 0)
+            {
+                UsageQuotaHistoryPoint lastPt = pts[pts.Count - 1];
+                if (lastPt.timestampMs < obsTimeMs && lastPt.timestampMs >= nominalStartMs)
+                {
+                    bool sameTarget = !obsResetMs.HasValue || !lastPt.resetsAtMs.HasValue ||
+                        Math.Abs(lastPt.resetsAtMs.Value - obsResetMs.Value) <= 3600000L;
+                    if (sameTarget)
+                    {
+                        double obsRem = obsRemainingPercent.Value;
+                        double deltaToObs = obsRem - lastPt.EffectiveRemainingPercent;
+                        if ((deltaToObs >= 5.0) || (obsRem >= 98.5 && deltaToObs >= 2.5))
+                        {
+                            effectiveStartMs = obsRem >= 99.5 ? obsTimeMs : lastPt.timestampMs;
+                            baseUsedFraction = obsRem >= 90.0 ? 0.0 : Math.Max(0.0, Math.Min(1.0, (100.0 - obsRem) / 100.0));
+                            isMidCycleRefill = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        private static bool IsSameScheduleQuotaRefill(UsageDailyWeeklyQuotaRecord prev, UsageDailyWeeklyQuotaRecord cur)
+        {
+            if (prev == null || cur == null) return false;
+            if (prev.resetsAtMs.HasValue && cur.resetsAtMs.HasValue && Math.Abs(cur.resetsAtMs.Value - prev.resetsAtMs.Value) > 24L * 3600000L)
+            {
+                return false;
+            }
+            if (prev.usedPercent - cur.usedPercent >= 5.0) return true;
+            if (cur.usedPercent <= 2.0 && prev.usedPercent - cur.usedPercent >= 2.5) return true;
+            if (prev.usedCostUSD >= 5.0 && cur.usedCostUSD < prev.usedCostUSD * 0.65 && cur.usedPercent < prev.usedPercent - 1.5) return true;
+            return false;
+        }
+
         private static List<PoolObservationSlice> ExtractHistoryMacroSlices(
             string appId,
             List<UsageQuotaHistoryPoint> history,
@@ -3343,6 +3479,7 @@ namespace CodexQuotaOverlay
             {
                 UsageQuotaHistoryPoint pt = history[i];
                 if (pt == null || !string.Equals(pt.appID, appId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!pt.resetsAtMs.HasValue && pt.EffectiveRemainingPercent >= 99.95) continue;
                 if (!string.IsNullOrEmpty(beforeDateKey) && string.Compare(FormatLocalDayKeyFromMs(pt.timestampMs), beforeDateKey, StringComparison.Ordinal) >= 0) continue;
                 long dur = InferWindowDurationMs(pt.windowLabel, pt.windowID);
                 if (isWeekly)
@@ -3369,11 +3506,15 @@ namespace CodexQuotaOverlay
             double anchorUsed = 0.0;
             long? anchorResetMs = null;
             bool anchoredAtZero = false;
+            long? prevPtMs = null;
+            long subCycleOffset = 0L;
 
             for (int i = 0; i < pts.Count; i++)
             {
                 UsageQuotaHistoryPoint pt = pts[i];
                 long ptMs = pt.timestampMs;
+                long? lastSeenPtMs = prevPtMs;
+                prevPtMs = ptMs;
                 double u = Math.Max(0.0, Math.Min(1.0, (100.0 - pt.EffectiveRemainingPercent) / 100.0));
                 long? rst = pt.resetsAtMs;
 
@@ -3392,15 +3533,36 @@ namespace CodexQuotaOverlay
 
                 if (!sameCycle)
                 {
+                    bool sameScheduleRefill = anchorResetMs.HasValue && rst.HasValue &&
+                        Math.Abs(rst.Value - anchorResetMs.Value) <= 3600000L && u < anchorUsed - 0.015;
+                    if (sameScheduleRefill)
+                    {
+                        subCycleOffset++;
+                        anchorMs = ptMs;
+                        anchorUsed = u;
+                        anchorResetMs = rst;
+                        anchoredAtZero = (u <= 0.005);
+                        continue;
+                    }
+                    subCycleOffset = 0L;
                     if (rst.HasValue)
                     {
-                        long winStart = rst.Value - targetDurationMs;
-                        if (earliestAppLogMs.HasValue && winStart >= earliestAppLogMs.Value - covTolMs)
+                        long rawWinStart = rst.Value - targetDurationMs;
+                        long clampedWinStart = lastSeenPtMs.HasValue ? Math.Max(rawWinStart, lastSeenPtMs.Value) : rawWinStart;
+                        if (lastSeenPtMs.HasValue && u <= 0.005)
                         {
-                            anchorMs = winStart;
-                            anchorUsed = 0.0;
+                            anchorMs = ptMs;
+                            anchorUsed = u;
                             anchorResetMs = rst;
                             anchoredAtZero = true;
+                            continue;
+                        }
+                        else if (earliestAppLogMs.HasValue && clampedWinStart >= earliestAppLogMs.Value - covTolMs)
+                        {
+                            anchorMs = clampedWinStart;
+                            anchorUsed = 0.0;
+                            anchorResetMs = rst;
+                            anchoredAtZero = (clampedWinStart == rawWinStart);
                         }
                         else
                         {
@@ -3457,7 +3619,8 @@ namespace CodexQuotaOverlay
 
                 if (!sawFallback && reqCnt >= 3 && sliceSumCost > 0.0001)
                 {
-                    long bucket = (rst.HasValue ? rst.Value : ptMs) / (isWeekly ? (24L * 3600000L) : 3600000L);
+                    long rawBucket = (rst.HasValue ? rst.Value : ptMs) / (isWeekly ? (24L * 3600000L) : 3600000L);
+                    long bucket = rawBucket * 16L + subCycleOffset;
                     outList.Add(new PoolObservationSlice
                     {
                         CycleBucket = bucket,
@@ -3483,23 +3646,25 @@ namespace CodexQuotaOverlay
             sorted.Sort(delegate(UsageDailyWeeklyQuotaRecord a, UsageDailyWeeklyQuotaRecord b) { return string.Compare(a.dateKey, b.dateKey, StringComparison.Ordinal); });
 
             long? curBucket = null;
-            long? prevResetMs = null;
+            UsageDailyWeeklyQuotaRecord prevRec = null;
             double prevUsed = 0.0;
             Dictionary<string, double> prevCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, long> prevToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             double prevUnattr = 0.0;
             long synthIdx = 1L;
+            long subCycleOffset = 0L;
 
             for (int i = 0; i < sorted.Count; i++)
             {
                 UsageDailyWeeklyQuotaRecord rec = sorted[i];
                 if (rec == null) continue;
+                bool sameScheduleRefill = prevRec != null && IsSameScheduleQuotaRefill(prevRec, rec);
                 bool sameCycle = false;
-                if (curBucket.HasValue)
+                if (curBucket.HasValue && prevRec != null && !sameScheduleRefill)
                 {
-                    if (prevResetMs.HasValue && rec.resetsAtMs.HasValue)
+                    if (prevRec.resetsAtMs.HasValue && rec.resetsAtMs.HasValue)
                     {
-                        sameCycle = Math.Abs(rec.resetsAtMs.Value - prevResetMs.Value) <= 24L * 3600L * 1000L;
+                        sameCycle = Math.Abs(rec.resetsAtMs.Value - prevRec.resetsAtMs.Value) <= 24L * 3600L * 1000L;
                     }
                     else
                     {
@@ -3508,14 +3673,16 @@ namespace CodexQuotaOverlay
                 }
                 if (!sameCycle)
                 {
+                    if (sameScheduleRefill) subCycleOffset++;
+                    else subCycleOffset = 0L;
                     synthIdx++;
-                    curBucket = rec.resetsAtMs.HasValue ? (rec.resetsAtMs.Value / (24L * 3600000L)) : (-synthIdx);
-                    prevResetMs = rec.resetsAtMs;
+                    curBucket = rec.resetsAtMs.HasValue ? ((rec.resetsAtMs.Value / (24L * 3600000L)) * 16L + subCycleOffset) : (-synthIdx);
                     prevUsed = 0.0;
                     prevCosts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                     prevToks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
                     prevUnattr = 0.0;
                 }
+                prevRec = rec;
                 if (rec.hasFallbackPricing) continue;
                 double u = Math.Max(0.0, Math.Min(1.0, rec.usedPercent / 100.0));
                 double du = u - prevUsed;
@@ -3643,7 +3810,22 @@ namespace CodexQuotaOverlay
                 if (!rec.resetsAtMs.HasValue || string.IsNullOrEmpty(rec.appID)) continue;
                 long earliestMs;
                 if (earliestByApp == null || !earliestByApp.TryGetValue(rec.appID, out earliestMs)) continue;
-                long winStartMs = rec.resetsAtMs.Value - 7L * 86400L * 1000L;
+                long nominalStartMs = rec.resetsAtMs.Value - 7L * 86400L * 1000L;
+                long winStartMs;
+                double anchorBaseUsed;
+                bool anchorMidRefill;
+                ResolveEffectiveWindowCycleAnchor(
+                    rec.appID,
+                    nominalStartMs,
+                    rec.recordedAtMs,
+                    rec.resetsAtMs,
+                    (double?)rec.remainingPercent,
+                    7L * 86400L * 1000L,
+                    rec.modelGroupLabel,
+                    history,
+                    out winStartMs,
+                    out anchorBaseUsed,
+                    out anchorMidRefill);
                 if (!HasCycleLogCoverage(winStartMs, earliestMs, history, rec.appID, rec.modelGroupLabel)) continue;
 
                 long recEndMs = rec.recordedAtMs + 60000L;
@@ -3716,16 +3898,112 @@ namespace CodexQuotaOverlay
             return false;
         }
 
+        private static UsageDailyWeeklyQuotaRecord RepairRefillContaminatedLiveRecord(
+            UsageDailyWeeklyQuotaRecord rec,
+            List<UsageRequestRecord> allReqs,
+            Dictionary<string, long> earliestByApp,
+            List<UsageQuotaHistoryPoint> history,
+            IList<UsagePriceRule> rules)
+        {
+            if (rec == null || !string.Equals(rec.sampleSource, "live", StringComparison.Ordinal)) return rec;
+            if (!rec.resetsAtMs.HasValue || string.IsNullOrEmpty(rec.appID)) return rec;
+            if (allReqs == null || allReqs.Count == 0 || history == null || history.Count == 0) return rec;
+            long earliestMs;
+            if (earliestByApp == null || !earliestByApp.TryGetValue(rec.appID, out earliestMs)) return rec;
+
+            long nominalStartMs = rec.resetsAtMs.Value - 7L * 86400L * 1000L;
+            long anchorStartMs;
+            double anchorBaseUsed;
+            bool anchorMidRefill;
+            ResolveEffectiveWindowCycleAnchor(
+                rec.appID,
+                nominalStartMs,
+                rec.recordedAtMs,
+                rec.resetsAtMs,
+                (double?)rec.remainingPercent,
+                7L * 86400L * 1000L,
+                rec.modelGroupLabel,
+                history,
+                out anchorStartMs,
+                out anchorBaseUsed,
+                out anchorMidRefill);
+
+            if (anchorStartMs <= nominalStartMs + 300000L) return rec;
+            if (!HasCycleLogCoverage(anchorStartMs, earliestMs, history, rec.appID, rec.modelGroupLabel)) return rec;
+
+            IList<UsagePriceRule> activeRules = (rules != null && rules.Count > 0) ? rules : UsagePricingCatalog.CreateDefaults();
+            long upperEndMs = rec.recordedAtMs + 60000L;
+            long actualTokens = 0L;
+            double actualCost = 0.0;
+            int actualCount = 0;
+            bool actualFallback = false;
+            List<UsageRequestRecord> matched = new List<UsageRequestRecord>();
+            for (int k = 0; k < allReqs.Count; k++)
+            {
+                UsageRequestRecord r = allReqs[k];
+                if (!string.Equals(r.AppId, rec.appID, StringComparison.OrdinalIgnoreCase)) continue;
+                if (r.TimestampMs < anchorStartMs || r.TimestampMs > upperEndMs) continue;
+                if (!MatchesModelGroup(r.ModelName, rec.modelGroupLabel)) continue;
+                double c = UsagePricingCatalog.EstimateCostUSD(r.ModelName, r.UncachedInputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, activeRules, r.ServiceTier);
+                actualTokens += r.TotalTokens;
+                actualCost += c;
+                actualCount++;
+                matched.Add(r);
+                if (!actualFallback && !UsagePricingCatalog.IsGenericPlaceholderModel(r.ModelName) && UsagePricingCatalog.Resolve(r.ModelName, activeRules).IsFallback)
+                {
+                    actualFallback = true;
+                }
+            }
+            bool contaminated = (rec.requestCount > actualCount + 5) || (rec.usedCostUSD > actualCost * 1.25 + 1.0);
+            if (!contaminated) return rec;
+
+            double totalUsedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - rec.remainingPercent) / 100.0));
+            double effUsedFrac = Math.Max(0.0, totalUsedFrac - Math.Min(totalUsedFrac, anchorBaseUsed));
+            if (effUsedFrac < 0.01 || actualCount < 3 || actualTokens <= 0 || actualCost <= 0) return null;
+
+            double fullTok = (double)actualTokens / effUsedFrac;
+            double fullUsd = actualCost / effUsedFrac;
+            if (double.IsNaN(fullTok) || double.IsInfinity(fullTok) || fullTok <= 0 || double.IsNaN(fullUsd) || double.IsInfinity(fullUsd) || fullUsd <= 0) return null;
+
+            WindowModelBreakdown bd = AnalyzeWindowModels(matched, activeRules);
+            return new UsageDailyWeeklyQuotaRecord
+            {
+                dateKey = rec.dateKey,
+                appID = rec.appID,
+                seriesKey = rec.seriesKey,
+                windowLabel = rec.windowLabel,
+                modelGroupLabel = rec.modelGroupLabel,
+                estimatedFullTokens = (long)Math.Round(fullTok),
+                estimatedFullCostUSD = Math.Round(fullUsd, 4),
+                usedTokens = actualTokens,
+                usedCostUSD = Math.Round(actualCost, 4),
+                usedPercent = Math.Round(effUsedFrac * 100.0, 1),
+                remainingPercent = rec.remainingPercent,
+                requestCount = actualCount,
+                resetsAtMs = rec.resetsAtMs,
+                planLabel = rec.planLabel,
+                hasFallbackPricing = actualFallback,
+                sampleSource = rec.sampleSource,
+                recordedAtMs = rec.recordedAtMs,
+                dominantModel = bd.DominantName,
+                dominantModelKey = bd.DominantKey,
+                dominantModelShare = bd.DominantShare,
+                modelSlices = bd.Slices
+            };
+        }
+
         private List<UsageDailyWeeklyQuotaRecord> ReconcileDailyWeeklyLocked(
             List<UsageDailyWeeklyQuotaRecord> liveIncoming,
             List<UsageDailyWeeklyQuotaRecord> backfillIncoming,
             List<UsageQuotaHistoryPoint> history,
             Dictionary<string, long> earliestAppLogByApp,
+            List<UsageRequestRecord> allReqs,
+            IList<UsagePriceRule> rules,
             DateTimeOffset now)
         {
             EnsureDailyWeeklyLoadedLocked(now);
             List<UsageDailyWeeklyQuotaRecord> merged = PruneDailyWeeklyList(
-                ReconcileDailyWeeklyRecords(dailyWeeklyRecords, liveIncoming, backfillIncoming, history, earliestAppLogByApp),
+                ReconcileDailyWeeklyRecords(dailyWeeklyRecords, liveIncoming, backfillIncoming, history, earliestAppLogByApp, allReqs, rules),
                 now);
             bool changed = !AreDailyWeeklyListsEqual(dailyWeeklyRecords, merged);
             if (changed)
@@ -3741,7 +4019,9 @@ namespace CodexQuotaOverlay
             List<UsageDailyWeeklyQuotaRecord> liveIncoming,
             List<UsageDailyWeeklyQuotaRecord> backfillIncoming,
             List<UsageQuotaHistoryPoint> history,
-            Dictionary<string, long> earliestAppLogByApp)
+            Dictionary<string, long> earliestAppLogByApp,
+            List<UsageRequestRecord> allReqs = null,
+            IList<UsagePriceRule> rules = null)
         {
             Dictionary<string, string[]> boundsByApp = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
             if (history != null)
@@ -3773,7 +4053,8 @@ namespace CodexQuotaOverlay
                     if (r == null) continue;
                     if (!string.Equals(r.sampleSource, "backfill", StringComparison.Ordinal))
                     {
-                        retained.Add(r);
+                        UsageDailyWeeklyQuotaRecord repaired = RepairRefillContaminatedLiveRecord(r, allReqs, earliestAppLogByApp, history, rules);
+                        if (repaired != null) retained.Add(repaired);
                         continue;
                     }
                     long earliestMs;
@@ -3802,7 +4083,14 @@ namespace CodexQuotaOverlay
             }
             List<UsageDailyWeeklyQuotaRecord> incoming = new List<UsageDailyWeeklyQuotaRecord>();
             if (backfillIncoming != null) incoming.AddRange(backfillIncoming);
-            if (liveIncoming != null) incoming.AddRange(liveIncoming);
+            if (liveIncoming != null)
+            {
+                for (int i = 0; i < liveIncoming.Count; i++)
+                {
+                    UsageDailyWeeklyQuotaRecord rep = RepairRefillContaminatedLiveRecord(liveIncoming[i], allReqs, earliestAppLogByApp, history, rules);
+                    if (rep != null) incoming.Add(rep);
+                }
+            }
             return MergeDailyWeeklyRecords(retained, incoming);
         }
 
@@ -3937,10 +4225,20 @@ namespace CodexQuotaOverlay
                         map[cand.RecordId] = cand;
                         continue;
                     }
-                    bool sameCycle = !cur.resetsAtMs.HasValue || !cand.resetsAtMs.HasValue || Math.Abs(cur.resetsAtMs.Value - cand.resetsAtMs.Value) <= 3600000L;
-                    if (sameCycle)
+                    bool sameSchedule = !cur.resetsAtMs.HasValue || !cand.resetsAtMs.HasValue || Math.Abs(cur.resetsAtMs.Value - cand.resetsAtMs.Value) <= 3600000L;
+                    if (sameSchedule)
                     {
-                        if (cand.recordedAtMs >= cur.recordedAtMs) map[cand.RecordId] = cand;
+                        if (cand.recordedAtMs >= cur.recordedAtMs)
+                        {
+                            if (IsSameScheduleQuotaRefill(cur, cand))
+                            {
+                                if (cand.usedPercent >= 10.0 || cur.usedPercent < 10.0) map[cand.RecordId] = cand;
+                            }
+                            else
+                            {
+                                map[cand.RecordId] = cand;
+                            }
+                        }
                     }
                     else if (cur.resetsAtMs.HasValue && cand.resetsAtMs.HasValue && cand.resetsAtMs.Value > cur.resetsAtMs.Value)
                     {
@@ -4057,9 +4355,26 @@ namespace CodexQuotaOverlay
                 items.Sort(delegate(WeeklyHistoryCandidate a, WeeklyHistoryCandidate b) { return a.Point.timestampMs.CompareTo(b.Point.timestampMs); });
                 List<long> cycleOrder = new List<long>();
                 Dictionary<long, List<WeeklyHistoryCandidate>> byCycle = new Dictionary<long, List<WeeklyHistoryCandidate>>();
+                long subEpoch = 0L;
+                WeeklyHistoryCandidate prevCand = null;
                 for (int i = 0; i < items.Count; i++)
                 {
-                    long bucket = (items[i].Point.resetsAtMs.HasValue ? items[i].Point.resetsAtMs.Value : 0L) / 3600000L;
+                    if (prevCand != null)
+                    {
+                        long pRst = prevCand.Point.resetsAtMs.HasValue ? prevCand.Point.resetsAtMs.Value : 0L;
+                        long cRst = items[i].Point.resetsAtMs.HasValue ? items[i].Point.resetsAtMs.Value : 0L;
+                        double dRem = items[i].Point.EffectiveRemainingPercent - prevCand.Point.EffectiveRemainingPercent;
+                        if (Math.Abs(cRst - pRst) <= 3600000L && (dRem >= 5.0 || (items[i].Point.EffectiveRemainingPercent >= 98.5 && dRem >= 2.5)))
+                        {
+                            subEpoch++;
+                        }
+                        else if (Math.Abs(cRst - pRst) > 3600000L)
+                        {
+                            subEpoch = 0L;
+                        }
+                    }
+                    prevCand = items[i];
+                    long bucket = ((items[i].Point.resetsAtMs.HasValue ? items[i].Point.resetsAtMs.Value : 0L) / 3600000L) * 16L + subEpoch;
                     List<WeeklyHistoryCandidate> cList;
                     if (!byCycle.TryGetValue(bucket, out cList))
                     {
@@ -4088,7 +4403,23 @@ namespace CodexQuotaOverlay
                 if (!picked.Point.resetsAtMs.HasValue) continue;
 
                 long resetsMs = picked.Point.resetsAtMs.Value;
-                long windowStartMs = resetsMs - 7L * 86400L * 1000L;
+                long nominalStartMs = resetsMs - 7L * 86400L * 1000L;
+                double remPct = picked.Point.EffectiveRemainingPercent;
+                long windowStartMs;
+                double anchorBaseUsedFrac;
+                bool anchorIsMidRefill;
+                ResolveEffectiveWindowCycleAnchor(
+                    picked.AppId,
+                    nominalStartMs,
+                    picked.Point.timestampMs,
+                    (long?)resetsMs,
+                    (double?)remPct,
+                    7L * 86400L * 1000L,
+                    picked.GroupLabel,
+                    history,
+                    out windowStartMs,
+                    out anchorBaseUsedFrac,
+                    out anchorIsMidRefill);
                 if (windowStartMs < logHorizonStartMs) continue;
                 long earliestMs;
                 if (!earliestReqByApp.TryGetValue(picked.AppId, out earliestMs) ||
@@ -4097,8 +4428,8 @@ namespace CodexQuotaOverlay
                     continue;
                 }
 
-                double remPct = picked.Point.EffectiveRemainingPercent;
-                double usedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
+                double totalUsedFrac = Math.Max(0.0, Math.Min(1.0, (100.0 - remPct) / 100.0));
+                double usedFrac = Math.Max(0.0, totalUsedFrac - Math.Min(totalUsedFrac, anchorBaseUsedFrac));
                 if (usedFrac < 0.01) continue;
 
                 long wTokens = 0;
@@ -4255,6 +4586,8 @@ namespace CodexQuotaOverlay
         {
             public UsageDailyWeeklyQuotaRecord Record;
             public bool IsNewCycle;
+            public bool IsQuotaRefill;
+            public int CycleIndex;
             public bool IsModelMixMismatch;
             public double? EtaCost;
             public double? EtaTok;
@@ -4387,12 +4720,16 @@ namespace CodexQuotaOverlay
                 string baseDomName = baseTopCal != null ? baseTopCal.modelName : (recentPool.Count > 0 ? recentPool[recentPool.Count - 1].dominantModel : null);
 
                 List<WeeklyPointEvalItem> evalPts = new List<WeeklyPointEvalItem>(sorted.Count);
+                int runningCycleIndex = 0;
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     UsageDailyWeeklyQuotaRecord rec = sorted[i];
                     UsageDailyWeeklyQuotaRecord prev = i > 0 ? sorted[i - 1] : null;
-                    bool isNewCycle = prev != null && prev.resetsAtMs.HasValue && rec.resetsAtMs.HasValue &&
+                    bool scheduleNewCycle = prev != null && prev.resetsAtMs.HasValue && rec.resetsAtMs.HasValue &&
                         Math.Abs(rec.resetsAtMs.Value - prev.resetsAtMs.Value) > 24L * 3600L * 1000L;
+                    bool quotaRefilled = prev != null && !scheduleNewCycle && IsSameScheduleQuotaRefill(prev, rec);
+                    bool isNewCycle = scheduleNewCycle || quotaRefilled;
+                    if (i > 0 && isNewCycle) runningCycleIndex++;
 
                     string margName = rec.dominantModel;
                     string margKey = rec.dominantModelKey;
@@ -4456,6 +4793,8 @@ namespace CodexQuotaOverlay
                     {
                         Record = rec,
                         IsNewCycle = isNewCycle,
+                        IsQuotaRefill = quotaRefilled,
+                        CycleIndex = runningCycleIndex,
                         IsModelMixMismatch = mismatch,
                         EtaCost = ec,
                         EtaTok = et,
@@ -4518,34 +4857,23 @@ namespace CodexQuotaOverlay
 
                 double? vsPrevCycleCost = null;
                 double? vsPrevCycleTok = null;
-                if (latest.resetsAtMs.HasValue && evalPts.Count > 1)
+                if (latestPt.CycleIndex >= 1 && evalPts.Count > 1)
                 {
-                    List<WeeklyPointEvalItem> earlierPts = new List<WeeklyPointEvalItem>();
+                    int targetPrevIdx = latestPt.CycleIndex - 1;
+                    WeeklyPointEvalItem bestPrev = null;
                     for (int i = 0; i < evalPts.Count - 1; i++)
                     {
-                        if (evalPts[i].Record.resetsAtMs.HasValue && Math.Abs(latest.resetsAtMs.Value - evalPts[i].Record.resetsAtMs.Value) > 24L * 3600L * 1000L)
-                        {
-                            earlierPts.Add(evalPts[i]);
-                        }
+                        WeeklyPointEvalItem cand = evalPts[i];
+                        if (cand.CycleIndex != targetPrevIdx) continue;
+                        if (cand.Record.IsLowConfidence || !cand.EtaCost.HasValue) continue;
+                        if (bestPrev == null || cand.Record.usedPercent > bestPrev.Record.usedPercent) bestPrev = cand;
                     }
-                    if (earlierPts.Count > 0)
+                    if (bestPrev != null && latestPt.EtaCost.HasValue && bestPrev.EtaCost.HasValue)
                     {
-                        long prevReset = earlierPts[earlierPts.Count - 1].Record.resetsAtMs.Value;
-                        WeeklyPointEvalItem bestPrev = null;
-                        for (int i = 0; i < earlierPts.Count; i++)
-                        {
-                            WeeklyPointEvalItem cand = earlierPts[i];
-                            if (Math.Abs(cand.Record.resetsAtMs.Value - prevReset) > 24L * 3600L * 1000L) continue;
-                            if (cand.Record.IsLowConfidence || !cand.EtaCost.HasValue) continue;
-                            if (bestPrev == null || cand.Record.usedPercent > bestPrev.Record.usedPercent) bestPrev = cand;
-                        }
-                        if (bestPrev != null && latestPt.EtaCost.HasValue && bestPrev.EtaCost.HasValue)
-                        {
-                            vsPrevCycleCost = PercentChange(latestPt.EtaCost.Value, bestPrev.EtaCost.Value);
-                            vsPrevCycleTok = (latestPt.EtaTok.HasValue && bestPrev.EtaTok.HasValue)
-                                ? PercentChange(latestPt.EtaTok.Value, bestPrev.EtaTok.Value)
-                                : vsPrevCycleCost;
-                        }
+                        vsPrevCycleCost = PercentChange(latestPt.EtaCost.Value, bestPrev.EtaCost.Value);
+                        vsPrevCycleTok = (latestPt.EtaTok.HasValue && bestPrev.EtaTok.HasValue)
+                            ? PercentChange(latestPt.EtaTok.Value, bestPrev.EtaTok.Value)
+                            : vsPrevCycleCost;
                     }
                 }
 
@@ -4572,6 +4900,7 @@ namespace CodexQuotaOverlay
                         roundingUncertaintyPct = rec.RoundingUncertaintyPct,
                         sampleSource = rec.sampleSource,
                         isNewCycle = ep.IsNewCycle,
+                        isQuotaRefill = ep.IsQuotaRefill,
                         dominantModel = rec.dominantModel,
                         dominantModelKey = rec.dominantModelKey,
                         dominantModelShare = rec.dominantModelShare,

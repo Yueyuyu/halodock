@@ -1056,7 +1056,8 @@ struct UsageBillingSectionView: View {
         var pillTexts: [String] = []
         if let mixLabel = formatModelMixLabel(for: rec) { pillTexts.append(mixLabel) }
         if marginalShifted, let mName = pt.marginalModelName { pillTexts.append("当日 \(shortDominantModelTag(mName))") }
-        if pt.isNewCycle { pillTexts.append("新周期") }
+        if pt.isQuotaRefill { pillTexts.append("额度重置") }
+        else if pt.isNewCycle { pillTexts.append("新周期") }
         if rec.isLowConfidence { pillTexts.append("低样本") }
         if rec.hasFallbackPricing { pillTexts.append("估算价") }
         if rec.sampleSource == "backfill" { pillTexts.append("回填") }
@@ -1080,7 +1081,9 @@ struct UsageBillingSectionView: View {
         if marginalShifted, let mName = pt.marginalModelName {
             StatusPill(text: "当日 \(shortDominantModelTag(mName))", color: palette.accentBlue)
         }
-        if pt.isNewCycle {
+        if pt.isQuotaRefill {
+            StatusPill(text: "额度重置", color: palette.cyan)
+        } else if pt.isNewCycle {
             StatusPill(text: "新周期", color: palette.cyan)
         }
         if rec.isLowConfidence {
@@ -1153,7 +1156,7 @@ struct UsageBillingSectionView: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .foregroundStyle((pt.isModelMixMismatch || rec.isLowConfidence || rec.hasFallbackPricing) ? palette.inkSecondary : deltaColor(delta))
-                .frame(width: 48, alignment: .trailing)
+                .frame(minWidth: 50, alignment: .trailing)
                 .fixedSize(horizontal: true, vertical: false)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1241,7 +1244,9 @@ struct UsageBillingSectionView: View {
         if let plan = rec.planLabel {
             parts.append("套餐：\(plan)")
         }
-        if pt.isNewCycle {
+        if pt.isQuotaRefill {
+            parts.append("标记：周期内额度重置/加满（重置日期未变，已按回满后新起点重新累计）")
+        } else if pt.isNewCycle {
             parts.append("标记：新周周期首日记录")
         }
         if pt.isModelMixMismatch {

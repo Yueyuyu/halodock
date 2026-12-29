@@ -1008,7 +1008,8 @@ namespace CodexCompanion.PulseWebPreview {
       if (pt.marginalModelKey && pt.dominantModelKey && String(pt.marginalModelKey).toLowerCase() !== String(pt.dominantModelKey).toLowerCase() && Number(pt.marginalModelShare || 0) >= 0.55 && pt.marginalModelName) {
         badges += ' <span class=""pill blue"">' + esc('当日 ' + shortDomModel(pt.marginalModelName)) + '</span>';
       }
-      if (pt.isNewCycle) badges += ' <span class=""pill blue"">新周期</span>';
+      if (pt.isQuotaRefill) badges += ' <span class=""pill blue"">额度重置</span>';
+      else if (pt.isNewCycle) badges += ' <span class=""pill blue"">新周期</span>';
       if (pt.isLowConfidence) badges += ' <span class=""pill amber"">低样本</span>';
       if (pt.hasFallbackPricing) badges += ' <span class=""pill amber"">估算价</span>';
       if (pt.sampleSource === 'backfill') badges += ' <span class=""pill"">回填</span>';

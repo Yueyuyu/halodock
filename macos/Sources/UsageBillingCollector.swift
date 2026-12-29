@@ -844,6 +844,8 @@ final class DailyWeeklyQuotaStore {
         backfillIncoming: [DailyWeeklyQuotaRecord],
         quotaHistory: [QuotaHistoryPoint],
         earliestAppLogByApp: [PulseAppID: Date],
+        requestsByApp: [PulseAppID: [UsageRequestEvent]] = [:],
+        rules: [ModelPriceRule] = ModelPriceRule.defaultRules,
         now: Date = Date()
     ) -> [DailyWeeklyQuotaRecord] {
         lock.lock()
@@ -854,7 +856,9 @@ final class DailyWeeklyQuotaStore {
             liveIncoming: liveIncoming,
             backfillIncoming: backfillIncoming,
             quotaHistory: quotaHistory,
-            earliestAppLogByApp: earliestAppLogByApp
+            earliestAppLogByApp: earliestAppLogByApp,
+            requestsByApp: requestsByApp,
+            rules: rules
         )
         prune(&merged, now: now)
         if merged != records {
@@ -1250,6 +1254,8 @@ final class UsageBillingCollector: @unchecked Sendable {
             backfillIncoming: backfilledDaily,
             quotaHistory: history,
             earliestAppLogByApp: earliestAppLogByApp,
+            requestsByApp: reqsByApp,
+            rules: activeRules,
             now: now
         )
 

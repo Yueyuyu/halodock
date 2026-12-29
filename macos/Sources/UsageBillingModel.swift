@@ -1253,6 +1253,7 @@ struct DailyWeeklyQuotaPointSummary: Identifiable, Equatable, Sendable {
     let deltaVsPreviousTokensPct: Double?
     let deltaVsBaselineTokensPct: Double?
     let isNewCycle: Bool
+    let isQuotaRefill: Bool
     let isModelMixMismatch: Bool
     let costEfficiencyRatio: Double?
     let tokenEfficiencyRatio: Double?
@@ -1394,6 +1395,8 @@ struct WindowUsageAttribution: Identifiable, Equatable {
     let resetsAt: Date?
     let durationSeconds: TimeInterval
     let modelGroupLabel: String?
+    let effectiveWindowStart: Date?
+    let baseUsedFraction: Double
     /// 本周期内实际已消耗的 Token 与折合美元
     let totalTokens: Int
     let estimatedCostUSD: Double
@@ -1443,6 +1446,11 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         max(0.0, min(1.0, (100.0 - remainingPercent) / 100.0))
     }
 
+    var effectiveUsedFraction: Double {
+        let total = usedFraction
+        return max(0.0, total - max(0.0, min(total, baseUsedFraction)))
+    }
+
     init(
         id: String,
         appID: PulseAppID,
@@ -1453,6 +1461,8 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         resetsAt: Date?,
         durationSeconds: TimeInterval,
         modelGroupLabel: String?,
+        effectiveWindowStart: Date? = nil,
+        baseUsedFraction: Double = 0.0,
         totalTokens: Int,
         estimatedCostUSD: Double,
         cacheSavingsUSD: Double,
@@ -1478,6 +1488,9 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         self.resetsAt = resetsAt
         self.durationSeconds = durationSeconds
         self.modelGroupLabel = modelGroupLabel
+        self.effectiveWindowStart = effectiveWindowStart
+        let clampedBase = max(0.0, min(1.0, baseUsedFraction))
+        self.baseUsedFraction = clampedBase
         self.totalTokens = totalTokens
         self.estimatedCostUSD = estimatedCostUSD
         self.cacheSavingsUSD = cacheSavingsUSD
@@ -1495,7 +1508,8 @@ struct WindowUsageAttribution: Identifiable, Equatable {
         self.activeModelKey = effActiveKey
         self.activeModelName = effActiveName
 
-        let usedFrac = max(0.0, min(1.0, (100.0 - resolvedPct) / 100.0))
+        let totalUsedFrac = max(0.0, min(1.0, (100.0 - resolvedPct) / 100.0))
+        let usedFrac = max(0.0, totalUsedFrac - min(totalUsedFrac, clampedBase))
         let remFrac = max(0.0, min(1.0, resolvedPct / 100.0))
         if !isUnthrottledCompanion && hasLocalTokenData && usedFrac >= 0.01 && requestCount >= 3 && totalTokens > 0 {
             let fullTok = Double(totalTokens) / usedFrac
@@ -2343,6 +2357,136 @@ enum UsageBillingAggregator {
         }
     }
 
+    struct EffectiveWindowCycleAnchor: Equatable, Sendable {
+        let start: Date
+        let baseUsedFraction: Double
+        let isMidCycleRefill: Bool
+    }
+
+    /// 识别额度窗口的真实有效起算锚点：
+    /// 1. 常规/提前「日期+额度」双重置（如 GPT/Codex `resetsAt` 推进至 `now + 7d`）：将起点钳制到最后一次旧周期采样之后，避免 `resetsAt - 7d` 混入重置前几分钟的旧周期请求；
+    /// 2. 周期内「重置日期未变、额度直接加满/回充」（如 Gemini `resetsAt` 保持不变但剩余比例从 `60.7%` 跳回 `100%`）：将有效起算点推进至回充时刻，彻底杜绝把回充前数日累计消耗除以回充后微小已用比例而算出数千/上万美元虚高值。
+    static func resolveEffectiveWindowCycleAnchor(
+        appID: PulseAppID,
+        nominalStart: Date,
+        obsTime: Date,
+        obsResetMs: Int64?,
+        obsRemainingPercent: Double? = nil,
+        durationSeconds: TimeInterval,
+        modelGroupLabel: String?,
+        quotaHistory: [QuotaHistoryPoint]
+    ) -> EffectiveWindowCycleAnchor {
+        guard !quotaHistory.isEmpty else {
+            return EffectiveWindowCycleAnchor(start: nominalStart, baseUsedFraction: 0.0, isMidCycleRefill: false)
+        }
+        let isWeekly = isWeeklyWindow(durationSeconds: durationSeconds)
+        let lookbackStart = nominalStart.addingTimeInterval(-24 * 3_600)
+        let upperObs = obsTime.addingTimeInterval(5)
+
+        let pts = quotaHistory.filter { pt in
+            guard pt.appID == appID.rawValue else { return false }
+            guard !(pt.resetsAtMs == nil && pt.effectiveRemainingPercent >= 99.95) else { return false }
+            let t = pt.timestamp
+            guard t >= lookbackStart && t <= upperObs else { return false }
+            let ptDur = inferWindowDurationSeconds(label: pt.windowLabel, shortTag: pt.windowID)
+            if isWeekly {
+                guard isWeeklyWindow(durationSeconds: ptDur) else { return false }
+            } else {
+                guard abs(ptDur - durationSeconds) <= max(1_800, durationSeconds * 0.25) else { return false }
+            }
+            if appID == .antigravity {
+                guard inferAntigravityGroup(from: pt.windowLabel) == modelGroupLabel else { return false }
+            }
+            return true
+        }.sorted { $0.timestampMs < $1.timestampMs }
+
+        guard !pts.isEmpty else {
+            return EffectiveWindowCycleAnchor(start: nominalStart, baseUsedFraction: 0.0, isMidCycleRefill: false)
+        }
+
+        var effectiveStart = nominalStart
+        var baseUsed = 0.0
+        var midCycleRefill = false
+
+        if pts.count >= 2 {
+            for idx in 1..<pts.count {
+                let prev = pts[idx - 1]
+                let cur = pts[idx]
+                let curTime = cur.timestamp
+                guard curTime >= nominalStart.addingTimeInterval(-300) else { continue }
+                let prevRem = prev.effectiveRemainingPercent
+                let curRem = cur.effectiveRemainingPercent
+
+                // 情况 A：重置时间戳跳变进入当前目标周期（日期与额度一并重置）
+                if let targetRst = obsResetMs,
+                   let prevRst = prev.resetsAtMs,
+                   let curRst = cur.resetsAtMs,
+                   abs(prevRst - targetRst) > 3_600_000,
+                   abs(curRst - targetRst) <= 3_600_000 {
+                    if curRem >= 99.5 {
+                        effectiveStart = max(effectiveStart, curTime)
+                    } else {
+                        effectiveStart = max(effectiveStart, prev.timestamp)
+                    }
+                    baseUsed = 0.0
+                    midCycleRefill = false
+                    continue
+                }
+
+                // 情况 B：重置时间戳未变，但剩余额度显著跳升（周期内官方加满 / 回充）
+                if let targetRst = obsResetMs {
+                    if let curRst = cur.resetsAtMs, abs(curRst - targetRst) > 3_600_000 {
+                        continue
+                    }
+                    if let prevRst = prev.resetsAtMs, let curRst = cur.resetsAtMs, abs(curRst - prevRst) > 3_600_000 {
+                        continue
+                    }
+                }
+                let deltaRem = curRem - prevRem
+                let isRefillJump = (deltaRem >= 5.0) || (curRem >= 98.5 && deltaRem >= 2.5)
+                if isRefillJump && curTime >= nominalStart {
+                    effectiveStart = curTime
+                    baseUsed = curRem >= 99.5 ? 0.0 : max(0.0, min(1.0, (100.0 - curRem) / 100.0))
+                    midCycleRefill = true
+                }
+            }
+        }
+
+        // 兜底：最新实时快照刚发生回充、尚未落盘进 quotaHistory 时直接对比最后一条同周期历史点
+        if let obsRem = obsRemainingPercent, let lastPt = pts.last, lastPt.timestamp < obsTime {
+            let sameTargetSchedule: Bool = {
+                guard let targetRst = obsResetMs, let lastRst = lastPt.resetsAtMs else { return true }
+                return abs(lastRst - targetRst) <= 3_600_000
+            }()
+            if sameTargetSchedule && lastPt.timestamp >= nominalStart {
+                let deltaToObs = obsRem - lastPt.effectiveRemainingPercent
+                if (deltaToObs >= 5.0) || (obsRem >= 98.5 && deltaToObs >= 2.5) {
+                    effectiveStart = obsRem >= 99.5 ? obsTime : lastPt.timestamp
+                    baseUsed = obsRem >= 90.0 ? 0.0 : max(0.0, min(1.0, (100.0 - obsRem) / 100.0))
+                    midCycleRefill = true
+                }
+            }
+        }
+
+        return EffectiveWindowCycleAnchor(
+            start: effectiveStart,
+            baseUsedFraction: baseUsed,
+            isMidCycleRefill: midCycleRefill
+        )
+    }
+
+    private static func isSameScheduleQuotaRefill(prev: DailyWeeklyQuotaRecord, cur: DailyWeeklyQuotaRecord) -> Bool {
+        if let a = prev.resetsAtMs, let b = cur.resetsAtMs, abs(b - a) > 24 * 3_600 * 1000 {
+            return false
+        }
+        if prev.usedPercent - cur.usedPercent >= 5.0 { return true }
+        if cur.usedPercent <= 2.0 && prev.usedPercent - cur.usedPercent >= 2.5 { return true }
+        if prev.usedCostUSD >= 5.0 && cur.usedCostUSD < prev.usedCostUSD * 0.65 && cur.usedPercent < prev.usedPercent - 1.5 {
+            return true
+        }
+        return false
+    }
+
     private static func extractHistoryMacroSlices(
         appID: PulseAppID,
         quotaHistory: [QuotaHistoryPoint],
@@ -2362,6 +2506,7 @@ enum UsageBillingAggregator {
 
         let matchingPts = quotaHistory.filter { pt in
             guard pt.appID == appID.rawValue else { return false }
+            guard !(pt.resetsAtMs == nil && pt.effectiveRemainingPercent >= 99.95) else { return false }
             if let beforeDateKey, dayKey(for: pt.timestamp, calendar: calendar) >= beforeDateKey {
                 return false
             }
@@ -2385,9 +2530,12 @@ enum UsageBillingAggregator {
         var anchorUsed: Double = 0.0
         var anchorResetMs: Int64? = nil
         var anchoredAtCycleZero = false
+        var prevPtTime: Date? = nil
+        var subCycleOffset: Int64 = 0
 
         for pt in matchingPts {
             let ptTime = pt.timestamp
+            defer { prevPtTime = ptTime }
             let rem = pt.effectiveRemainingPercent
             let u = max(0.0, min(1.0, (100.0 - rem) / 100.0))
             let rst = pt.resetsAtMs
@@ -2402,13 +2550,34 @@ enum UsageBillingAggregator {
             }()
 
             if !isSameCycle {
+                let isSameScheduleRefill: Bool = {
+                    guard let aRst = anchorResetMs, let bRst = rst else { return false }
+                    return abs(bRst - aRst) <= 3_600_000 && u < anchorUsed - 0.015
+                }()
+                if isSameScheduleRefill {
+                    // 周期内重置日期未变但额度回充：严禁倒退回 rst - 7d，必须从回充点重新起算并切分独立子周期桶
+                    subCycleOffset += 1
+                    anchorTime = ptTime
+                    anchorUsed = u
+                    anchorResetMs = rst
+                    anchoredAtCycleZero = (u <= 0.005)
+                    continue
+                }
+                subCycleOffset = 0
                 if let rstMs = rst {
-                    let winStart = Date(timeIntervalSince1970: Double(rstMs) / 1000.0).addingTimeInterval(-targetDurationSeconds)
-                    if let earliest = earliestAppLog, winStart >= earliest.addingTimeInterval(-coverageTol) {
-                        anchorTime = winStart
-                        anchorUsed = 0.0
+                    let rawWinStart = Date(timeIntervalSince1970: Double(rstMs) / 1000.0).addingTimeInterval(-targetDurationSeconds)
+                    let clampedWinStart = prevPtTime.map { max(rawWinStart, $0) } ?? rawWinStart
+                    if prevPtTime != nil && u <= 0.005 {
+                        anchorTime = ptTime
+                        anchorUsed = u
                         anchorResetMs = rstMs
                         anchoredAtCycleZero = true
+                        continue
+                    } else if let earliest = earliestAppLog, clampedWinStart >= earliest.addingTimeInterval(-coverageTol) {
+                        anchorTime = clampedWinStart
+                        anchorUsed = 0.0
+                        anchorResetMs = rstMs
+                        anchoredAtCycleZero = (clampedWinStart == rawWinStart)
                     } else {
                         anchorTime = ptTime
                         anchorUsed = u
@@ -2457,7 +2626,8 @@ enum UsageBillingAggregator {
             }
 
             if !sawFallback, reqCount >= 3, mCosts.values.reduce(0.0, +) > 0.0001 {
-                let bucket = (rst ?? Int64(ptTime.timeIntervalSince1970 * 1000.0)) / (isWeekly ? (24 * 3_600_000) : 3_600_000)
+                let rawBucket = (rst ?? Int64(ptTime.timeIntervalSince1970 * 1000.0)) / (isWeekly ? (24 * 3_600_000) : 3_600_000)
+                let bucket = rawBucket * 16 + subCycleOffset
                 out.append(PoolObservationSlice(
                     cycleBucket: bucket,
                     deltaUsedFraction: du,
@@ -2482,31 +2652,39 @@ enum UsageBillingAggregator {
         var out: [PoolObservationSlice] = []
 
         var currentBucket: Int64? = nil
-        var prevResetMs: Int64? = nil
+        var prevRecord: DailyWeeklyQuotaRecord? = nil
         var prevUsedFrac: Double = 0.0
         var prevCosts: [String: Double] = [:]
         var prevToks: [String: Int] = [:]
         var prevUnattr: Double = 0.0
         var syntheticCycleIndex: Int64 = 1
+        var subCycleOffset: Int64 = 0
 
         for rec in sorted {
+            let sameScheduleRefill = prevRecord.map { isSameScheduleQuotaRefill(prev: $0, cur: rec) } ?? false
             let isSameCycle: Bool = {
-                guard currentBucket != nil else { return false }
-                if let a = prevResetMs, let b = rec.resetsAtMs {
+                guard currentBucket != nil, let prev = prevRecord else { return false }
+                if sameScheduleRefill { return false }
+                if let a = prev.resetsAtMs, let b = rec.resetsAtMs {
                     return abs(b - a) <= 24 * 3_600 * 1000
                 }
                 return (rec.usedPercent / 100.0) >= (prevUsedFrac - 0.01)
             }()
 
             if !isSameCycle {
+                if sameScheduleRefill {
+                    subCycleOffset += 1
+                } else {
+                    subCycleOffset = 0
+                }
                 syntheticCycleIndex += 1
-                currentBucket = rec.resetsAtMs.map { $0 / (24 * 3_600_000) } ?? (-syntheticCycleIndex)
-                prevResetMs = rec.resetsAtMs
+                currentBucket = rec.resetsAtMs.map { ($0 / (24 * 3_600_000)) * 16 + subCycleOffset } ?? (-syntheticCycleIndex)
                 prevUsedFrac = 0.0
                 prevCosts = [:]
                 prevToks = [:]
                 prevUnattr = 0.0
             }
+            prevRecord = rec
 
             guard !rec.hasFallbackPricing else { continue }
             let u = max(0.0, min(1.0, rec.usedPercent / 100.0))
@@ -2550,7 +2728,6 @@ enum UsageBillingAggregator {
                 prevCosts = curCosts
                 prevToks = curToks
                 prevUnattr = curUnattr
-                prevResetMs = rec.resetsAtMs ?? prevResetMs
             }
         }
         return out
@@ -2607,7 +2784,19 @@ enum UsageBillingAggregator {
                 return rec
             }
             let resetsDate = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0)
-            let winStart = resetsDate.addingTimeInterval(-7 * 86_400)
+            let nominalStart = resetsDate.addingTimeInterval(-7 * 86_400)
+            let recObsDate = Date(timeIntervalSince1970: Double(rec.recordedAtMs) / 1000.0)
+            let anchor = resolveEffectiveWindowCycleAnchor(
+                appID: appID,
+                nominalStart: nominalStart,
+                obsTime: recObsDate,
+                obsResetMs: resetsMs,
+                obsRemainingPercent: rec.remainingPercent,
+                durationSeconds: 7 * 86_400,
+                modelGroupLabel: rec.modelGroupLabel,
+                quotaHistory: quotaHistory
+            )
+            let winStart = anchor.start
             guard hasCycleLogCoverage(
                 windowStart: winStart,
                 earliestAppLog: earliestAppLogByApp[appID],
@@ -2617,7 +2806,7 @@ enum UsageBillingAggregator {
             ) else {
                 return rec
             }
-            let recEnd = Date(timeIntervalSince1970: Double(rec.recordedAtMs) / 1000.0).addingTimeInterval(60)
+            let recEnd = recObsDate.addingTimeInterval(60)
             let matched = appReqs.filter {
                 $0.timestamp >= winStart && $0.timestamp <= recEnd && matchesModelGroup(modelName: $0.modelName, groupLabel: rec.modelGroupLabel)
             }
@@ -2667,7 +2856,7 @@ enum UsageBillingAggregator {
                   let fullTok = win.estimatedFullTokens, fullTok > 0,
                   let fullUsd = win.estimatedFullCostUSD, fullUsd > 0 else { continue }
             if let resetsAt = win.resetsAt, let earliest = earliestAppLogByApp[win.appID] {
-                let winStart = resetsAt.addingTimeInterval(-win.durationSeconds)
+                let winStart = win.effectiveWindowStart ?? resetsAt.addingTimeInterval(-win.durationSeconds)
                 guard hasCycleLogCoverage(
                     windowStart: winStart,
                     earliestAppLog: earliest,
@@ -2688,7 +2877,7 @@ enum UsageBillingAggregator {
                 estimatedFullCostUSD: (fullUsd * 10000.0).rounded() / 10000.0,
                 usedTokens: win.totalTokens,
                 usedCostUSD: (win.estimatedCostUSD * 10000.0).rounded() / 10000.0,
-                usedPercent: ((win.usedFraction * 100.0) * 10.0).rounded() / 10.0,
+                usedPercent: ((win.effectiveUsedFraction * 100.0) * 10.0).rounded() / 10.0,
                 remainingPercent: (win.remainingPercent * 10.0).rounded() / 10.0,
                 requestCount: win.requestCount,
                 resetsAtMs: win.resetsAt.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) },
@@ -2760,13 +2949,20 @@ enum UsageBillingAggregator {
                 continue
             }
             // 两条均为 live
-            let sameCycle: Bool = {
+            let sameSchedule: Bool = {
                 guard let a = cur.resetsAtMs, let b = cand.resetsAtMs else { return true }
                 return abs(a - b) <= 3_600_000
             }()
-            if sameCycle {
+            if sameSchedule {
                 if cand.recordedAtMs >= cur.recordedAtMs {
-                    map[cand.id] = cand
+                    // 若同日内发生「日期未变、额度回满」，与跨周期重置对齐：待回充后已用 >= 10%（或原样本本身 < 10%）再切换，避免首条极低样本覆盖当日高置信度观测
+                    if isSameScheduleQuotaRefill(prev: cur, cur: cand) {
+                        if cand.usedPercent >= 10.0 || cur.usedPercent < 10.0 {
+                            map[cand.id] = cand
+                        }
+                    } else {
+                        map[cand.id] = cand
+                    }
                 }
             } else if let a = cur.resetsAtMs, let b = cand.resetsAtMs, b > a {
                 // 新周期：新周期已用 >= 10% 或旧样本本身不足 10% 时切到新周期
@@ -2784,14 +2980,112 @@ enum UsageBillingAggregator {
         }
     }
 
+    /// 自动修复旧版本在「周期内日期未变、额度回充」场景下误把回充前累计消耗并入回充后记录的存量 live 归档。
+    static func repairRefillContaminatedLiveRecord(
+        _ rec: DailyWeeklyQuotaRecord,
+        requestsByApp: [PulseAppID: [UsageRequestEvent]],
+        earliestAppLogByApp: [PulseAppID: Date],
+        quotaHistory: [QuotaHistoryPoint],
+        rules: [ModelPriceRule]
+    ) -> DailyWeeklyQuotaRecord? {
+        guard rec.sampleSource == "live",
+              let appID = PulseAppID(rawValue: rec.appID),
+              let resetsMs = rec.resetsAtMs,
+              let appReqs = requestsByApp[appID], !appReqs.isEmpty,
+              !quotaHistory.isEmpty else {
+            return rec
+        }
+        let nominalStart = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0).addingTimeInterval(-7 * 86_400)
+        let obsDate = Date(timeIntervalSince1970: Double(rec.recordedAtMs) / 1000.0)
+        let anchor = resolveEffectiveWindowCycleAnchor(
+            appID: appID,
+            nominalStart: nominalStart,
+            obsTime: obsDate,
+            obsResetMs: resetsMs,
+            obsRemainingPercent: rec.remainingPercent,
+            durationSeconds: 7 * 86_400,
+            modelGroupLabel: rec.modelGroupLabel,
+            quotaHistory: quotaHistory
+        )
+        guard anchor.start > nominalStart.addingTimeInterval(300) else {
+            return rec
+        }
+        guard hasCycleLogCoverage(
+            windowStart: anchor.start,
+            earliestAppLog: earliestAppLogByApp[appID],
+            quotaHistory: quotaHistory,
+            appID: appID,
+            groupLabel: rec.modelGroupLabel
+        ) else {
+            return rec
+        }
+
+        let upperEnd = obsDate.addingTimeInterval(60)
+        var actualTokens = 0
+        var actualCost = 0.0
+        var actualCount = 0
+        var actualFallback = false
+        var matched: [UsageRequestEvent] = []
+        for r in appReqs where r.timestamp >= anchor.start && r.timestamp <= upperEnd {
+            guard matchesModelGroup(modelName: r.modelName, groupLabel: rec.modelGroupLabel) else { continue }
+            let c = r.estimatedCostUSD(rules: rules)
+            actualTokens += r.totalTokens
+            actualCost += c
+            actualCount += 1
+            matched.append(r)
+            if !actualFallback, !ModelPricingEngine.isGenericPlaceholderModel(r.modelName), r.resolvedMatchKind(rules: rules).isFallback {
+                actualFallback = true
+            }
+        }
+        let contaminated = (rec.requestCount > actualCount + 5) || (rec.usedCostUSD > actualCost * 1.25 + 1.0)
+        guard contaminated else { return rec }
+
+        let totalUsedFrac = max(0.0, min(1.0, (100.0 - rec.remainingPercent) / 100.0))
+        let effUsedFrac = max(0.0, totalUsedFrac - min(totalUsedFrac, anchor.baseUsedFraction))
+        guard effUsedFrac >= 0.01, actualCount >= 3, actualTokens > 0, actualCost > 0 else {
+            return nil
+        }
+        let fullTok = Double(actualTokens) / effUsedFrac
+        let fullUsd = actualCost / effUsedFrac
+        guard fullTok.isFinite, fullTok > 0, fullTok < Double(Int.max / 2), fullUsd.isFinite, fullUsd > 0 else {
+            return nil
+        }
+        let analysis = analyzeWindowModels(requests: matched, rules: rules)
+        return DailyWeeklyQuotaRecord(
+            dateKey: rec.dateKey,
+            appID: rec.appID,
+            seriesKey: rec.seriesKey,
+            windowLabel: rec.windowLabel,
+            modelGroupLabel: rec.modelGroupLabel,
+            estimatedFullTokens: Int(fullTok.rounded()),
+            estimatedFullCostUSD: (fullUsd * 10000.0).rounded() / 10000.0,
+            usedTokens: actualTokens,
+            usedCostUSD: (actualCost * 10000.0).rounded() / 10000.0,
+            usedPercent: ((effUsedFrac * 100.0) * 10.0).rounded() / 10.0,
+            remainingPercent: rec.remainingPercent,
+            requestCount: actualCount,
+            resetsAtMs: rec.resetsAtMs,
+            planLabel: rec.planLabel,
+            hasFallbackPricing: actualFallback,
+            sampleSource: rec.sampleSource,
+            recordedAtMs: rec.recordedAtMs,
+            dominantModel: analysis.dominantName,
+            dominantModelKey: analysis.dominantKey,
+            dominantModelShare: analysis.dominantShare,
+            modelSlices: analysis.slices
+        )
+    }
+
     /// 对齐本轮重算的回填结果与历史持久化记录：
-    /// 自动清理当前历史扫描范围内已失效的旧 backfill 脏点（如半截缺日志周期），同时完整保留所有 live 记录与超出 30 天历史视野的旧归档。
+    /// 自动清理当前历史扫描范围内已失效的旧 backfill 脏点（如半截缺日志周期）并自愈周期内回充污染的存量 live 记录，同时完整保留正常 live 记录与超出 30 天历史视野的旧归档。
     static func reconcileDailyWeeklyRecords(
         existing: [DailyWeeklyQuotaRecord],
         liveIncoming: [DailyWeeklyQuotaRecord],
         backfillIncoming: [DailyWeeklyQuotaRecord],
         quotaHistory: [QuotaHistoryPoint],
         earliestAppLogByApp: [PulseAppID: Date],
+        requestsByApp: [PulseAppID: [UsageRequestEvent]] = [:],
+        rules: [ModelPriceRule] = ModelPriceRule.defaultRules,
         calendar: Calendar = .current
     ) -> [DailyWeeklyQuotaRecord] {
         var historyBoundsByApp: [String: (minKey: String, maxKey: String)] = [:]
@@ -2804,17 +3098,26 @@ enum UsageBillingAggregator {
             }
         }
 
-        let retainedExisting = existing.filter { rec in
-            guard rec.sampleSource == "backfill" else { return true }
+        let retainedExisting: [DailyWeeklyQuotaRecord] = existing.compactMap { rec in
+            if rec.sampleSource == "live" {
+                return repairRefillContaminatedLiveRecord(
+                    rec,
+                    requestsByApp: requestsByApp,
+                    earliestAppLogByApp: earliestAppLogByApp,
+                    quotaHistory: quotaHistory,
+                    rules: rules
+                )
+            }
+            guard rec.sampleSource == "backfill" else { return rec }
             guard let appID = PulseAppID(rawValue: rec.appID),
                   let earliest = earliestAppLogByApp[appID] else {
                 // 本次未扫到该应用本地日志时，保留既有历史归档不误删
-                return true
+                return rec
             }
             if let bounds = historyBoundsByApp[rec.appID],
                rec.dateKey >= bounds.minKey && rec.dateKey <= bounds.maxKey {
                 // 该日处于本次 quotaHistory 覆盖范围内且具备本地日志，由最新 backfillIncoming 权威重建
-                return false
+                return nil
             }
             if let resetsMs = rec.resetsAtMs {
                 let winStart = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0).addingTimeInterval(-7 * 86_400)
@@ -2825,13 +3128,23 @@ enum UsageBillingAggregator {
                     appID: appID,
                     groupLabel: rec.modelGroupLabel
                 ) {
-                    return false
+                    return nil
                 }
             }
-            return true
+            return rec
         }
 
-        return mergeDailyWeeklyRecords(existing: retainedExisting, incoming: backfillIncoming + liveIncoming)
+        let sanitizedLiveIncoming: [DailyWeeklyQuotaRecord] = liveIncoming.compactMap { rec in
+            repairRefillContaminatedLiveRecord(
+                rec,
+                requestsByApp: requestsByApp,
+                earliestAppLogByApp: earliestAppLogByApp,
+                quotaHistory: quotaHistory,
+                rules: rules
+            )
+        }
+
+        return mergeDailyWeeklyRecords(existing: retainedExisting, incoming: backfillIncoming + sanitizedLiveIncoming)
     }
 
     /// 结合已有 `quota-history.jsonl` 与本地请求日志，为缺失历史日自动回填每日预估周额度（仅回填完整 7 天周期被本机日志完整覆盖的日期）。
@@ -2900,11 +3213,24 @@ enum UsageBillingAggregator {
         var backfilled: [DailyWeeklyQuotaRecord] = []
         for (key, items) in grouped {
             let sorted = items.sorted { $0.point.timestampMs < $1.point.timestampMs }
-            // 按周期（resetsAt 四舍五入到小时）归组，优先取当日最晚周期中已达 >=10% 消耗的最新点，其次 >=5%，否则取当日最新点
+            // 按周期（resetsAt 四舍五入到小时 + 同日回充子周期）归组，优先取当日最晚周期中已达 >=10% 消耗的最新点，其次 >=5%，否则取当日最新点
             var cycleOrder: [Int64] = []
             var byCycle: [Int64: [WeeklyHistoryCandidate]] = [:]
+            var subEpoch: Int64 = 0
+            var prevCand: WeeklyHistoryCandidate? = nil
             for item in sorted {
-                let bucket = (item.point.resetsAtMs ?? 0) / 3_600_000
+                if let prev = prevCand {
+                    let prevRst = prev.point.resetsAtMs ?? 0
+                    let curRst = item.point.resetsAtMs ?? 0
+                    let dRem = item.point.effectiveRemainingPercent - prev.point.effectiveRemainingPercent
+                    if abs(curRst - prevRst) <= 3_600_000 && (dRem >= 5.0 || (item.point.effectiveRemainingPercent >= 98.5 && dRem >= 2.5)) {
+                        subEpoch += 1
+                    } else if abs(curRst - prevRst) > 3_600_000 {
+                        subEpoch = 0
+                    }
+                }
+                prevCand = item
+                let bucket = ((item.point.resetsAtMs ?? 0) / 3_600_000) * 16 + subEpoch
                 if byCycle[bucket] == nil { cycleOrder.append(bucket) }
                 byCycle[bucket, default: []].append(item)
             }
@@ -2928,8 +3254,20 @@ enum UsageBillingAggregator {
 
             let ptDate = picked.point.timestamp
             let resetsDate = Date(timeIntervalSince1970: Double(resetsMs) / 1000.0)
-            let windowStart = resetsDate.addingTimeInterval(-7 * 86_400)
-            // 仅当完整周周期起点落在日志扫描视野内且被该应用本机最早日志覆盖时才回填，杜绝缺日志半截周期产生极低假值
+            let nominalStart = resetsDate.addingTimeInterval(-7 * 86_400)
+            let remPct = picked.point.effectiveRemainingPercent
+            let anchor = resolveEffectiveWindowCycleAnchor(
+                appID: key.appID,
+                nominalStart: nominalStart,
+                obsTime: ptDate,
+                obsResetMs: resetsMs,
+                obsRemainingPercent: remPct,
+                durationSeconds: 7 * 86_400,
+                modelGroupLabel: picked.groupLabel,
+                quotaHistory: quotaHistory
+            )
+            let windowStart = anchor.start
+            // 仅当有效周期起点落在日志扫描视野内且被该应用本机最早日志覆盖时才回填，杜绝缺日志半截周期产生极低假值
             guard windowStart >= logHorizonStart,
                   hasCycleLogCoverage(
                     windowStart: windowStart,
@@ -2939,8 +3277,8 @@ enum UsageBillingAggregator {
                     groupLabel: picked.groupLabel
                   ) else { continue }
 
-            let remPct = picked.point.effectiveRemainingPercent
-            let usedFrac = max(0.0, min(1.0, (100.0 - remPct) / 100.0))
+            let totalUsedFrac = max(0.0, min(1.0, (100.0 - remPct) / 100.0))
+            let usedFrac = max(0.0, totalUsedFrac - min(totalUsedFrac, anchor.baseUsedFraction))
             guard usedFrac >= 0.01 else { continue }
 
             var wTokens = 0
@@ -3188,13 +3526,24 @@ enum UsageBillingAggregator {
 
             // 3. 逐日计算当日边际主导模型与扣额权重归一化效率比 η_d
             var points: [DailyWeeklyQuotaPointSummary] = []
+            var pointCycleIndices: [Int] = []
+            var runningCycleIndex = 0
             for idx in sorted.indices {
                 let rec = sorted[idx]
                 let prev = idx > 0 ? sorted[idx - 1] : nil
-                let isNewCycle: Bool = {
+                let scheduleNewCycle: Bool = {
                     guard let prev, let a = prev.resetsAtMs, let b = rec.resetsAtMs else { return false }
                     return abs(b - a) > 24 * 3_600 * 1000
                 }()
+                let quotaRefilled: Bool = {
+                    guard let prev, !scheduleNewCycle else { return false }
+                    return isSameScheduleQuotaRefill(prev: prev, cur: rec)
+                }()
+                let isNewCycle = scheduleNewCycle || quotaRefilled
+                if idx > 0 && isNewCycle {
+                    runningCycleIndex += 1
+                }
+                pointCycleIndices.append(runningCycleIndex)
 
                 // 计算同周期内的单日边际新增模型（识别今天刚切到新模型的情况）
                 var margName = rec.dominantModel
@@ -3286,6 +3635,7 @@ enum UsageBillingAggregator {
                     deltaVsPreviousTokensPct: dPrevTok,
                     deltaVsBaselineTokensPct: dBaseTok,
                     isNewCycle: isNewCycle,
+                    isQuotaRefill: quotaRefilled,
                     isModelMixMismatch: mismatch,
                     costEfficiencyRatio: etaCost,
                     tokenEfficiencyRatio: etaTok,
@@ -3338,17 +3688,14 @@ enum UsageBillingAggregator {
                 return latest.estimatedFullTokens
             }()
 
-            // 上一周周期对比：基于归一化扣额效率比 η 比较，彻底消除跨周期换模型（如上周期 Carbon、本周期 Neon）产生的虚假暴涨/暴跌
+            // 上一周周期（或回充前上一子周期）对比：基于归一化扣额效率比 η 比较，彻底消除跨周期换模型产生的虚假暴涨/暴跌
             let (vsPrevCycleCost, vsPrevCycleTok): (Double?, Double?) = {
-                guard let latestReset = latest.resetsAtMs else { return (nil, nil) }
-                let earlierPts = points.dropLast().filter { pt in
-                    guard let rReset = pt.record.resetsAtMs else { return false }
-                    return abs(latestReset - rReset) > 24 * 3_600 * 1000
-                }
-                guard let prevReset = earlierPts.last?.record.resetsAtMs else { return (nil, nil) }
-                let samePrevCycle = earlierPts.filter { pt in
-                    guard let rReset = pt.record.resetsAtMs else { return false }
-                    return abs(rReset - prevReset) <= 24 * 3_600 * 1000
+                let latestCycleIdx = pointCycleIndices.last ?? 0
+                guard latestCycleIdx >= 1 else { return (nil, nil) }
+                let targetPrevCycleIdx = latestCycleIdx - 1
+                var samePrevCycle: [DailyWeeklyQuotaPointSummary] = []
+                for (pIdx, pt) in points.enumerated() where pointCycleIndices[pIdx] == targetPrevCycleIdx {
+                    samePrevCycle.append(pt)
                 }
                 let calibratedPrev = samePrevCycle.filter { !$0.record.isLowConfidence && $0.costEfficiencyRatio != nil }
                 if let bestPrev = calibratedPrev.max(by: { $0.record.usedPercent < $1.record.usedPercent }),
@@ -3541,13 +3888,25 @@ enum UsageBillingAggregator {
                 let dur = inferWindowDurationSeconds(label: win.label, shortTag: win.shortTag)
                 let isWeekly = isWeeklyWindow(durationSeconds: dur)
                 let isFullUnticking = (win.remainingPercent >= 99.95 && win.reset == nil)
-                let windowStart: Date
+                let nominalStart: Date
                 if let reset = win.reset, reset > now {
-                    windowStart = reset.addingTimeInterval(-dur)
+                    nominalStart = reset.addingTimeInterval(-dur)
                 } else {
-                    windowStart = now.addingTimeInterval(-dur)
+                    nominalStart = now.addingTimeInterval(-dur)
                 }
                 let group: String? = win.group ?? (appID == .antigravity ? Self.inferAntigravityGroup(from: win.label) : nil)
+                let winResetMs = win.reset.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) }
+                let cycleAnchor = resolveEffectiveWindowCycleAnchor(
+                    appID: appID,
+                    nominalStart: nominalStart,
+                    obsTime: now,
+                    obsResetMs: winResetMs,
+                    obsRemainingPercent: win.remainingPercent,
+                    durationSeconds: dur,
+                    modelGroupLabel: group,
+                    quotaHistory: snapshot.quotaHistory
+                )
+                let windowStart = cycleAnchor.start
                 var wTokens = 0
                 var wCost = 0.0
                 var wSavings = 0.0
@@ -3587,7 +3946,8 @@ enum UsageBillingAggregator {
                     let dailySlices = extractDailyRecordCycleSlices(records: seriesRecords)
                     poolSlices = combineWeeklyObservationSlices(dailySlices: dailySlices, historySlices: poolSlices)
                 }
-                let usedFracNow = max(0.0, min(1.0, (100.0 - win.remainingPercent) / 100.0))
+                let rawUsedFracNow = max(0.0, min(1.0, (100.0 - win.remainingPercent) / 100.0))
+                let usedFracNow = max(0.0, rawUsedFracNow - min(rawUsedFracNow, cycleAnchor.baseUsedFraction))
                 if poolSlices.isEmpty, !isFullUnticking, wFallbackSet.isEmpty, usedFracNow >= 0.03, !modelAnalysis.slices.isEmpty {
                     let covTol: TimeInterval = isWeekly ? (6 * 3_600) : 1_800
                     if let earliest = earliestAppLog, windowStart >= earliest.addingTimeInterval(-covTol) {
@@ -3624,6 +3984,8 @@ enum UsageBillingAggregator {
                     resetsAt: win.reset,
                     durationSeconds: dur,
                     modelGroupLabel: group,
+                    effectiveWindowStart: windowStart,
+                    baseUsedFraction: cycleAnchor.baseUsedFraction,
                     totalTokens: wTokens,
                     estimatedCostUSD: wCost,
                     cacheSavingsUSD: wSavings,
