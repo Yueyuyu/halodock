@@ -2895,6 +2895,19 @@ namespace CodexQuotaOverlay
             return null;
         }
 
+        private static bool IsSameAntigravityGroup(string lhs, string rhs)
+        {
+            string normL = InferAntigravityGroup(lhs);
+            if (normL == null && lhs != null) normL = lhs.Trim();
+            string normR = InferAntigravityGroup(rhs);
+            if (normR == null && rhs != null) normR = rhs.Trim();
+            bool emptyL = string.IsNullOrEmpty(normL);
+            bool emptyR = string.IsNullOrEmpty(normR);
+            if (emptyL && emptyR) return true;
+            if (emptyL || emptyR) return false;
+            return string.Equals(normL, normR, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool MatchesModelGroup(string modelName, string group)
         {
             if (string.IsNullOrWhiteSpace(group)) return true;
@@ -3380,7 +3393,7 @@ namespace CodexQuotaOverlay
                 }
                 if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), modelGroupLabel, StringComparison.Ordinal)) continue;
+                    if (!IsSameAntigravityGroup(pt.windowLabel, modelGroupLabel)) continue;
                 }
                 pts.Add(pt);
             }
@@ -3492,7 +3505,7 @@ namespace CodexQuotaOverlay
                 }
                 if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), modelGroupLabel, StringComparison.Ordinal)) continue;
+                    if (!IsSameAntigravityGroup(pt.windowLabel, modelGroupLabel)) continue;
                 }
                 pts.Add(pt);
             }
@@ -3887,7 +3900,7 @@ namespace CodexQuotaOverlay
                 if (!IsWeeklyDurationMs(durMs)) continue;
                 if (string.Equals(appId, "antigravity", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!string.Equals(InferAntigravityGroup(pt.windowLabel), groupLabel, StringComparison.Ordinal)) continue;
+                    if (!IsSameAntigravityGroup(pt.windowLabel, groupLabel)) continue;
                 }
                 if (pt.timestampMs >= windowStartMs && pt.timestampMs <= upper && pt.EffectiveRemainingPercent >= 99.5)
                 {

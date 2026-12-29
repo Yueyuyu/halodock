@@ -2114,8 +2114,7 @@ enum UsageBillingAggregator {
             let dur = inferWindowDurationSeconds(label: pt.windowLabel, shortTag: pt.windowID)
             guard isWeeklyWindow(durationSeconds: dur) else { continue }
             if appID == .antigravity {
-                let ptGroup = inferAntigravityGroup(from: pt.windowLabel)
-                if ptGroup != groupLabel { continue }
+                if !isSameAntigravityGroup(pt.windowLabel, groupLabel) { continue }
             }
             let ts = pt.timestamp
             if ts >= windowStart && ts <= upper && pt.effectiveRemainingPercent >= 99.5 {
@@ -2395,7 +2394,7 @@ enum UsageBillingAggregator {
                 guard abs(ptDur - durationSeconds) <= max(1_800, durationSeconds * 0.25) else { return false }
             }
             if appID == .antigravity {
-                guard inferAntigravityGroup(from: pt.windowLabel) == modelGroupLabel else { return false }
+                guard isSameAntigravityGroup(pt.windowLabel, modelGroupLabel) else { return false }
             }
             return true
         }.sorted { $0.timestampMs < $1.timestampMs }
@@ -2517,7 +2516,7 @@ enum UsageBillingAggregator {
                 guard abs(dur - targetDurationSeconds) <= max(1_800, targetDurationSeconds * 0.25) else { return false }
             }
             if appID == .antigravity {
-                guard inferAntigravityGroup(from: pt.windowLabel) == modelGroupLabel else { return false }
+                guard isSameAntigravityGroup(pt.windowLabel, modelGroupLabel) else { return false }
             }
             return true
         }.sorted { $0.timestampMs < $1.timestampMs }
@@ -3793,6 +3792,16 @@ enum UsageBillingAggregator {
         if lower.contains("gemini") { return "Gemini 模型" }
         if lower.contains("claude") || lower.contains("gpt") { return "Claude / GPT 模型" }
         return nil
+    }
+
+    static func isSameAntigravityGroup(_ lhs: String?, _ rhs: String?) -> Bool {
+        let normL = lhs.flatMap { inferAntigravityGroup(from: $0) ?? $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let normR = rhs.flatMap { inferAntigravityGroup(from: $0) ?? $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let emptyL = (normL == nil || normL!.isEmpty)
+        let emptyR = (normR == nil || normR!.isEmpty)
+        if emptyL && emptyR { return true }
+        guard let l = normL, let r = normR, !emptyL, !emptyR else { return false }
+        return l.caseInsensitiveCompare(r) == .orderedSame
     }
 
     static func matchesModelGroup(modelName: String, groupLabel: String?) -> Bool {

@@ -1713,7 +1713,7 @@ enum CoreTests {
         )
         let agyRefillLiveQuota = AppQuotaSnapshot(
             id: .antigravity, isOpen: true, quotaState: .ready, readMode: .auto,
-            windows: [QuotaWindow(id: "Gemini-gemini-weekly-604800", label: "Gemini 周剩余", remaining: 98, remainingPercent: 97.5, reset: fixedCycleReset, group: "Gemini 模型")],
+            windows: [QuotaWindow(id: "Gemini-gemini-weekly-604800", label: "Gemini 周剩余", remaining: 98, remainingPercent: 97.5, reset: fixedCycleReset, group: "Gemini")],
             sourceLabel: "agy CLI", notice: nil, hasStoredCredential: false, updatedAt: refillObsTime
         )
         let refillSummaries = UsageBillingAggregator.buildAppSummaries(
@@ -1738,7 +1738,7 @@ enum CoreTests {
         )
         let poisonedTodayRec = DailyWeeklyQuotaRecord(
             dateKey: UsageBillingAggregator.dayKey(for: refillObsTime),
-            appID: "antigravity", seriesKey: "antigravity::gemini", windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini 模型",
+            appID: "antigravity", seriesKey: "antigravity::gemini", windowLabel: "Gemini 模型 · 周限额", modelGroupLabel: "Gemini",
             estimatedFullTokens: 19_700_000_000, estimatedFullCostUSD: 19_700.0,
             usedTokens: 49_250_000, usedCostUSD: 492.50, usedPercent: 2.5, remainingPercent: 97.5,
             requestCount: 25, resetsAtMs: fixedCycleResetMs, planLabel: "Google AI Ultra", hasFallbackPricing: false, sampleSource: "live",
