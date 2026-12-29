@@ -3740,7 +3740,6 @@ namespace CodexQuotaOverlay
                     prevCosts = curCosts;
                     prevToks = curToks;
                     prevUnattr = curUnattr;
-                    if (rec.resetsAtMs.HasValue) prevResetMs = rec.resetsAtMs;
                 }
             }
             return outList;
